@@ -191,7 +191,9 @@ import UIKit
         private weak var containerView: VideoDetailCommentsTableContainerView?
         private weak var tableView: VideoDetailCommentsTableView?
         private var dataSource: UITableViewDiffableDataSource<Int, Item>?
-        private var storeCancellable, translationCancellable: AnyCancellable?
+        private var storeCancellable, translationCancellable, likeCancellable: AnyCancellable?
+        private var cachedLongPressActionsEnabled = false
+        private var cachedInteractionAccountScope = "guest"
         private var deferredSeedTask: Task<Void, Never>?
         private var prefetchTask: Task<Void, Never>?
         private var pendingDeferredSeedItems: [Item] = []
@@ -225,6 +227,7 @@ import UIKit
         private var lastEmptyStateMinimumHeight: CGFloat = 0
         private var suppressionScopeID = UUID()
         private(set) var diffableApplyCountForTesting = 0
+        var lastPrefetchBatchIDsForTesting: [Int] { lastPrefetchBatchIDs }
         var seededHeightCountForTesting: Int { seededHeights.count }
         var cachedHeightCountForTesting: Int { cachedRowHeights.count }
         func seededHeightForTesting(commentID: Int) -> CGFloat? { seededHeights[.comment(commentID)] }
@@ -291,6 +294,7 @@ import UIKit
                 enabled: props.showsBottomEdgeEffect, isActiveContent: props.isActive)
             container.sheetChrome.attach(to: props.sheetDriver)
             syncTabSwipeRegistration(tableView: view, container: container, resetTransform: false)
+            refreshInteractionContextCache()
             subscribeToStore()
             refreshSnapshot(reloadData: true)
             lastSelectedSort = props.store.selectedSort
@@ -306,6 +310,8 @@ import UIKit
             storeCancellable = nil
             translationCancellable?.cancel()
             translationCancellable = nil
+            likeCancellable?.cancel()
+            likeCancellable = nil
             deferredSeedTask?.cancel()
             deferredSeedTask = nil
             prefetchTask?.cancel()
@@ -344,6 +350,7 @@ import UIKit
             let previousGrabberPadding = self.props.sheetDriver?.configuration.isCompactStacked == true
             let storeChanged = props.store !== self.props.store
             self.props = props
+            refreshInteractionContextCache()
             let currentGrabberPadding = props.sheetDriver?.configuration.isCompactStacked == true
             container.sheetChrome.setActiveTab(props.isActive)
             container.sheetChrome.attach(to: props.sheetDriver)
@@ -457,6 +464,23 @@ import UIKit
                 .sink { [weak self] rpid in
                     self?.invalidateAndReloadCommentHeight(rpid)
                 }
+            likeCancellable = CommentLikeStateStore.shared.didChange.sink { [weak self] change in
+                self?.handleExternalLikeStateChange(key: change.key, state: change.state)
+            }
+        }
+        private func refreshInteractionContextCache() {
+            cachedLongPressActionsEnabled = UserDefaults.standard.bool(
+                forKey: CommentInteractionSettings.longPressActionsEnabledKey)
+            let snap = props.cellEnvironment.dependencies.sessionStore.credentialSnapshot(
+                for: .interaction, multiAccountEnabled: props.cellEnvironment.libraryStore.multiAccountEnabled)
+            cachedInteractionAccountScope = snap.accountMID.map(String.init) ?? "guest"
+        }
+        private func handleExternalLikeStateChange(key: CommentLikeEntryKey, state: CommentLikeDisplayState) {
+            guard let dataSource, let tableView,
+                let indexPath = dataSource.indexPath(for: .comment(key.rpid)),
+                let cell = tableView.cellForRow(at: indexPath) as? VideoDetailCommentNativeTableViewCell
+            else { return }
+            cell.applyExternalLikeStateChange(key: key, state: state)
         }
         private func trackLoadMoreStateTransition(_ state: LoadingState) {
             let previous = previousLoadMoreState
@@ -511,6 +535,7 @@ import UIKit
         }
         private func refreshSnapshot(reloadData: Bool = false) {
             guard let dataSource else { return }
+            refreshInteractionContextCache()
             let store = props.store
             let newItemsByID = Self.makeItemsByID(store.commentItems)
             let previousItemsByID = itemsByID
@@ -634,6 +659,7 @@ import UIKit
             lastFooterSignature = footerSignature
             if sortChanged { scheduleLayoutAdjustment() }
             lastSelectedSort = store.selectedSort
+            preheatViewportMedia(items: items)
         }
         private static func makeItemsByID(_ commentItems: [VideoDetailCommentDisplayItem]) -> [Int:
             VideoDetailCommentDisplayItem]
@@ -691,6 +717,8 @@ import UIKit
                         cellEnvironment: props.cellEnvironment,
                         ownerMID: props.ownerMID,
                         displayScale: displayScale,
+                        longPressActionsEnabled: cachedLongPressActionsEnabled,
+                        interactionAccountScope: cachedInteractionAccountScope,
                         showReplies: { actions.showReplies(displayItem.comment) },
                         showReplyInThread: { targetReply in
                             actions.showReply(displayItem.comment, targetReply: targetReply)
@@ -863,6 +891,7 @@ import UIKit
                 }
             }
             seedMissingItems(items: items, width: tableView.bounds.width, forceEvenIfInactive: forceEvenIfInactive)
+            preheatViewportMedia(items: items)
         }
         private func scheduleLayoutAdjustment() {
             guard !layoutAdjustmentScheduled else { return }
@@ -1235,22 +1264,25 @@ import UIKit
             else { return }
             seedMissingItems(items: items, width: tableView.bounds.width)
         }
-        func tableView(_ tableView: UITableView, prefetchRowsAt indexPaths: [IndexPath]) {
+        private func preheatViewportMedia(items: [Item]) {
             guard props.isActive, !FastScrollImageLoadSuppressionPolicy.suppressesNetworkLoads(phase: lastPhase),
-                let dataSource
+                !items.isEmpty
             else { return }
+            let startIndex = max(0, tableView?.indexPathsForVisibleRows?.map(\.row).min() ?? 0)
+            guard startIndex < items.count else { return }
             var commentIDs: [Int] = []
             var comments: [Comment] = []
-            commentIDs.reserveCapacity(min(indexPaths.count, VideoDetailCommentTablePrefetchPolicy.maxRowsPerBatch))
-            comments.reserveCapacity(min(indexPaths.count, VideoDetailCommentTablePrefetchPolicy.maxRowsPerBatch))
-            for indexPath in indexPaths {
+            commentIDs.reserveCapacity(VideoDetailCommentTablePrefetchPolicy.maxRowsPerBatch)
+            comments.reserveCapacity(VideoDetailCommentTablePrefetchPolicy.maxRowsPerBatch)
+            for item in items[startIndex...] {
                 guard comments.count < VideoDetailCommentTablePrefetchPolicy.maxRowsPerBatch else { break }
-                guard let item = dataSource.itemIdentifier(for: indexPath), case .comment(let id) = item,
-                    let displayItem = itemsByID[id]
-                else { continue }
+                guard case .comment(let id) = item, let displayItem = itemsByID[id] else { continue }
                 commentIDs.append(id)
                 comments.append(displayItem.comment)
             }
+            scheduleMediaPrefetch(commentIDs: commentIDs, comments: comments)
+        }
+        private func scheduleMediaPrefetch(commentIDs: [Int], comments: [Comment]) {
             guard !commentIDs.isEmpty, commentIDs != lastPrefetchBatchIDs else { return }
             let batch = VideoDetailCommentTablePrefetchPolicy.extractMedia(from: comments)
             guard !batch.isEmpty else { return }
@@ -1273,6 +1305,24 @@ import UIKit
                 }()
                 _ = await (avatarsTask, emotesTask, picturesTask)
             }
+        }
+        func tableView(_ tableView: UITableView, prefetchRowsAt indexPaths: [IndexPath]) {
+            guard props.isActive, !FastScrollImageLoadSuppressionPolicy.suppressesNetworkLoads(phase: lastPhase),
+                let dataSource
+            else { return }
+            var commentIDs: [Int] = []
+            var comments: [Comment] = []
+            commentIDs.reserveCapacity(min(indexPaths.count, VideoDetailCommentTablePrefetchPolicy.maxRowsPerBatch))
+            comments.reserveCapacity(min(indexPaths.count, VideoDetailCommentTablePrefetchPolicy.maxRowsPerBatch))
+            for indexPath in indexPaths {
+                guard comments.count < VideoDetailCommentTablePrefetchPolicy.maxRowsPerBatch else { break }
+                guard let item = dataSource.itemIdentifier(for: indexPath), case .comment(let id) = item,
+                    let displayItem = itemsByID[id]
+                else { continue }
+                commentIDs.append(id)
+                comments.append(displayItem.comment)
+            }
+            scheduleMediaPrefetch(commentIDs: commentIDs, comments: comments)
         }
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             guard !isApplyingSwipeScrollOffset else { return }

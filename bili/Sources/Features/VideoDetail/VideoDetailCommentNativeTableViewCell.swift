@@ -577,7 +577,7 @@ struct VideoDetailCommentNativeMeasuredLayout {
             badgeText: badgeText, overflowCountText: overflowText, accessibilityLabel: a11y)
     }
 
-    private static func measureAttributedTextHeight(
+    static func measureAttributedTextHeight(
         _ attributedText: NSAttributedString,
         width: CGFloat,
         lineLimit: Int?,
@@ -586,6 +586,13 @@ struct VideoDetailCommentNativeMeasuredLayout {
         fallbackLineHeight: CGFloat
     ) -> CGFloat {
         guard attributedText.length > 0 else { return ceil(fallbackLineHeight) }
+        let raw = attributedText.string
+        if !raw.contains("\u{FFFC}"), !raw.contains("\n"), !raw.contains("\r") {
+            let singleLineSize = attributedText.size()
+            if singleLineSize.width <= floor(width) - 4 {
+                return max(ceil(singleLineSize.height), ceil(fallbackLineHeight))
+            }
+        }
         sizingLabel.numberOfLines = lineLimit ?? 0
         sizingLabel.lineBreakMode = lineBreakMode
         sizingLabel.lineBreakStrategy = lineBreakStrategy
@@ -837,10 +844,30 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
     private var bodyEmoteTasks: [URL: Task<Void, Never>] = [:]
     private var replyEmoteTasks: [URL: Task<Void, Never>] = [:]
 
+    private struct ConfigureSignature: Equatable {
+        let displayItem: VideoDetailCommentDisplayItem
+        let totalHeight: CGFloat
+        let tableWidth: CGFloat
+        let horizontalPadding: CGFloat
+        let likeButtonTrailingPadding: CGFloat
+        let style: CommentSectionStyle
+        let ownerMID: Int?
+        let contentSizeCategory: UIContentSizeCategory
+        let appTintColor: Color
+        let isTextExpanded: Bool
+        let isTranslated: Bool
+        let isTranslationLoading: Bool
+        let longPressActionsEnabled: Bool
+        let canFullRowTapReply: Bool
+        let likeEntryKey: CommentLikeEntryKey?
+        let likeDisplayState: CommentLikeDisplayState
+    }
+
     private var likeEntryKey: CommentLikeEntryKey?
     private var likeDisplayState = CommentLikeDisplayState(isLiked: false, likeCount: 0)
     private var isMutatingLike = false
-    private var likeCancellable: AnyCancellable?
+    private var lastConfigureSignature: ConfigureSignature?
+    private(set) var configureSkipCountForTesting = 0
 
     private var onShowReplies: (() -> Void)?
     private var onShowReplyInThread: ((Comment) -> Void)?
@@ -969,14 +996,6 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
 
         contentView.addInteraction(UIContextMenuInteraction(delegate: self))
 
-        likeCancellable = CommentLikeStateStore.shared.didChange.sink { [weak self] change in
-            guard let self, let key = self.likeEntryKey, change.key == key else { return }
-            if self.likeDisplayState != change.state {
-                self.likeDisplayState = change.state
-                self.refreshLikeAppearance()
-                self.setNeedsLayout()
-            }
-        }
         previewActiveCancellable = previewGroup.$activeItemID.sink { [weak self] activeID in
             guard let self else { return }
             for tile in self.pictureTilePool where !tile.isHidden {
@@ -997,6 +1016,17 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
         cancelEmoteTasks()
         for tile in pictureTilePool { tile.reset() }
         isMutatingLike = false
+        lastConfigureSignature = nil
+    }
+
+    func applyExternalLikeStateChange(key: CommentLikeEntryKey, state: CommentLikeDisplayState) {
+        guard likeEntryKey == key else { return }
+        if likeDisplayState != state {
+            likeDisplayState = state
+            lastConfigureSignature = nil
+            refreshLikeAppearance()
+            setNeedsLayout()
+        }
     }
 
     private func cancelEmoteTasks() {
@@ -1013,6 +1043,8 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
         cellEnvironment: VideoDetailCommentsCellEnvironment,
         ownerMID: Int?,
         displayScale: CGFloat,
+        longPressActionsEnabled: Bool? = nil,
+        interactionAccountScope: String? = nil,
         showReplies: @escaping () -> Void,
         showReplyInThread: @escaping (Comment) -> Void,
         replyToComment: ((Comment) -> Void)?,
@@ -1032,12 +1064,55 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
 
         let comment = displayItem.comment
         let display = displayItem.display
+        let resolvedLongPress =
+            longPressActionsEnabled
+            ?? UserDefaults.standard.bool(forKey: CommentInteractionSettings.longPressActionsEnabledKey)
+        let canFullRowTapReply = !resolvedLongPress && replyToComment != nil
+        let accountScope: String =
+            interactionAccountScope ?? {
+                let snap = cellEnvironment.dependencies.sessionStore.credentialSnapshot(
+                    for: .interaction, multiAccountEnabled: cellEnvironment.libraryStore.multiAccountEnabled)
+                return snap.accountMID.map(String.init) ?? "guest"
+            }()
+        let resolvedLikeKey: CommentLikeEntryKey? =
+            if let target = cellEnvironment.commentLikeTarget, comment.rpid > 0 {
+                CommentLikeEntryKey(accountScope: accountScope, oid: target.oid, type: target.type, rpid: comment.rpid)
+            } else {
+                nil
+            }
+        let resolvedLikeState = CommentLikeStateStore.shared.resolvedState(for: comment, key: resolvedLikeKey)
+        let signature = ConfigureSignature(
+            displayItem: displayItem,
+            totalHeight: layout.totalHeight,
+            tableWidth: layout.tableWidth,
+            horizontalPadding: layout.horizontalPadding,
+            likeButtonTrailingPadding: layout.likeButtonTrailingPadding,
+            style: layout.style,
+            ownerMID: ownerMID,
+            contentSizeCategory: typography.contentSizeCategory,
+            appTintColor: cellEnvironment.appTintColor,
+            isTextExpanded: onExpandText == nil,
+            isTranslated: layout.isTranslated,
+            isTranslationLoading: layout.isTranslationLoading,
+            longPressActionsEnabled: resolvedLongPress,
+            canFullRowTapReply: canFullRowTapReply,
+            likeEntryKey: resolvedLikeKey,
+            likeDisplayState: resolvedLikeState)
+
+        let hasPendingVisualAssets =
+            !layout.bodyMissingImageURLs.isEmpty
+            || layout.replyPreviews.contains(where: { !$0.missingImageURLs.isEmpty })
+            || (display.avatarURLString != nil && avatarImageView.image == nil)
+        if !hasPendingVisualAssets, lastConfigureSignature == signature {
+            configureSkipCountForTesting += 1
+            return
+        }
+        lastConfigureSignature = signature
+
         let appTintUIColor = UIColor(cellEnvironment.appTintColor)
         let rowBg = layout.style == .grouped ? UIColor(VideoDetailTheme.surface) : .clear
         contentView.backgroundColor = rowBg
 
-        let longPressEnabled = UserDefaults.standard.bool(forKey: CommentInteractionSettings.longPressActionsEnabledKey)
-        let canFullRowTapReply = !longPressEnabled && replyToComment != nil
         fullRowTapButton.isUserInteractionEnabled = canFullRowTapReply
         fullRowTapButton.isAccessibilityElement = canFullRowTapReply
         fullRowTapButton.accessibilityTraits = .button
@@ -1067,22 +1142,10 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
         }
 
         // Like state
-        let accountScope: String = {
-            let snap = cellEnvironment.dependencies.sessionStore.credentialSnapshot(
-                for: .interaction, multiAccountEnabled: cellEnvironment.libraryStore.multiAccountEnabled)
-            return snap.accountMID.map(String.init) ?? "guest"
-        }()
-        if let target = cellEnvironment.commentLikeTarget, comment.rpid > 0 {
-            likeEntryKey = CommentLikeEntryKey(
-                accountScope: accountScope, oid: target.oid, type: target.type, rpid: comment.rpid)
-            likeControl.isUserInteractionEnabled = true
-            likeControl.isAccessibilityElement = true
-        } else {
-            likeEntryKey = nil
-            likeControl.isUserInteractionEnabled = false
-            likeControl.isAccessibilityElement = false
-        }
-        likeDisplayState = CommentLikeStateStore.shared.resolvedState(for: comment, key: likeEntryKey)
+        likeEntryKey = resolvedLikeKey
+        likeControl.isUserInteractionEnabled = resolvedLikeKey != nil
+        likeControl.isAccessibilityElement = resolvedLikeKey != nil
+        likeDisplayState = resolvedLikeState
         refreshLikeAppearance()
 
         // Body rich text

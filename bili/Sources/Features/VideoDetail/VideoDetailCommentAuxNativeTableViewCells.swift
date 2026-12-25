@@ -54,6 +54,11 @@ private final class CommentComposerNativeTriggerControl: UIControl {
         return label
     }()
 
+    private static let disabledFillColor = UIColor { traits in
+        let base = UIColor.secondarySystemFill.resolvedColor(with: traits)
+        return base.withAlphaComponent(base.cgColor.alpha * 0.65)
+    }
+
     private var showsLockIcon = false
     private var isDisabledStyle = false
 
@@ -85,7 +90,7 @@ private final class CommentComposerNativeTriggerControl: UIControl {
         isDisabledStyle = isInputDisabled
         isEnabled = isInteractive && !isInputDisabled
 
-        backgroundColor = UIColor.secondarySystemFill.withAlphaComponent(isInputDisabled ? 0.65 : 1.0)
+        backgroundColor = isInputDisabled ? Self.disabledFillColor : .secondarySystemFill
         if isInputDisabled {
             let iconFont = CommentAuxNativeTypography.captionFont(for: contentSizeCategory, weight: .semibold)
             let symbolConfig = UIImage.SymbolConfiguration(font: iconFont)

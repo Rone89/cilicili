@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1158`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1159`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,23 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：修复评论输入框胶囊色值 + 评论区第三阶段流畅度深挖：单订阅点赞分发、签名跳过冗余重配、单行算高快路径与视口媒体主动预热，Build 1159）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1159`。
+- **真机实测问题（Build 1158，`RCe2027`）**：评论页顶部「写评论…」输入胶囊背景呈现不透明深灰色；根因是 `CommentComposerNativeTriggerControl` 调用了 `UIColor.secondarySystemFill.withAlphaComponent(1.0)`，直接覆写了系统填充色本身的半透明通道（浅色约 `0.16`）为 `1.0`。
+- **已实现改动**：
+  1. **修复评论输入框胶囊背景色**（`bili/Sources/Features/VideoDetail/VideoDetailCommentAuxNativeTableViewCells.swift`）：正常态直接使用 `.secondarySystemFill`（与右侧排序胶囊完全一致），禁评态改为按系统解析后 `cgColor.alpha * 0.65` 乘法动态降透明。
+  2. **原生评论 Cell 热路径瘦身**（`bili/Sources/Features/VideoDetail/VideoDetailCommentNativeTableViewCell.swift`）：
+     - 移除每个 Cell 各自持有的 `CommentLikeStateStore.shared.didChange` Combine 订阅，改为对外暴露 `applyExternalLikeStateChange(key:state:)`；
+     - 引入 `ConfigureSignature` 签名比对（在无待补头像/表情前提下命中签名直接跳过重复赋文、卡片、图片与楼中楼重排），并将 `longPressActionsEnabled` 与 `interactionAccountScope` 改为由宿主统一透传，滚动期间零 `UserDefaults` / `sessionStore` 读取；
+     - `VideoDetailCommentNativeLayoutCalculator.measureAttributedTextHeight` 新增无附件无换行的单行纯文本快路径（直接 `attributedText.size()` 跳过 `UILabel.sizeThatFits` 与 `NSLayoutManager` 构建）。
+  3. **宿主单订阅点赞精准分发与首屏/激活态媒体主动预热**（`bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift`）：
+     - `Coordinator` 统一持有单条 `likeCancellable`，收到点赞变更时 O(1) 定位并局部刷新对应可见 `VideoDetailCommentNativeTableViewCell`；
+     - 抽取共享 `scheduleMediaPrefetch`，在 `refreshSnapshot` 与 `relayoutForVisibilityIfNeeded` 处于激活态时通过 `preheatViewportMedia(items:)` 主动预热首屏/视口内评论头像、表情与配图。
+  4. **补齐专项回归测试**（`biliTests/PhaseNineCommentRenderingAndTableOptimizationTests.swift`）：新增 `testComposerPillPreservesSecondarySystemFillAlphaAndPhaseThreePerfOptimizationsWork`，覆盖输入框正常/禁评双态透明色值、单行算高与 `UILabel.sizeThatFits` 像素对齐、单订阅外部点赞同步、激活态媒体主动预热与 `ConfigureSignature` 跳过计数。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1159`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：5 组共 **49/49 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`PhaseNineCommentRenderingAndTableOptimizationTests`（12/12）、`CommentPhaseThreeEnhancementTests`（2/2）、`DynamicInteractionAndDetailTests/testCommentsSkeletonFitsDuoSplitColumnWithoutEdgeClipping`（1/1）、`VideoPlaybackOrderPolicyTests`（22/22）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1159` 随后安装至真机 `RCe2027` 实测（顶部输入胶囊与排序胶囊色彩一致度、快速滚动与点赞/分页流畅度）。
 
 ### 本轮更新（2026-12-25：评论页纯 UIKit 化第二阶段——全部辅助行纯 UIKit Cell 化并彻底清零评论页 `UIHostingController`，Build 1158）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1158`。

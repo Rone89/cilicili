@@ -786,6 +786,147 @@ import XCTest
         assertZeroHostingViews(in: tableView, context: "loaded.noMore")
     }
 
+    func testComposerPillPreservesSecondarySystemFillAlphaAndPhaseThreePerfOptimizationsWork() async throws {
+        // 1. Composer capsule color parity with UIColor.secondarySystemFill (never opaque 1.0 gray)
+        let lightTraits = UITraitCollection(userInterfaceStyle: .light)
+        let expectedEnabledAlpha = UIColor.secondarySystemFill.resolvedColor(with: lightTraits).cgColor.alpha
+        XCTAssertLessThan(expectedEnabledAlpha, 0.35)
+
+        let headerCell = VideoDetailCommentHeaderNativeTableViewCell(style: .default, reuseIdentifier: "header-color")
+        headerCell.configure(
+            selectedSort: .hot, replyCountText: "404", isInputDisabled: false, disabledPlaceholder: nil,
+            horizontalPadding: 16, contentSizeCategory: .large, onOpenCommentComposer: {}, selectSort: { _ in })
+        func findControl(id: String, in view: UIView) -> UIControl? {
+            if let c = view as? UIControl, c.accessibilityIdentifier == id { return c }
+            for sub in view.subviews { if let found = findControl(id: id, in: sub) { return found } }
+            return nil
+        }
+        let composer = try XCTUnwrap(findControl(id: "comments.header", in: headerCell.contentView))
+        let enabledResolvedAlpha = try XCTUnwrap(composer.backgroundColor?.resolvedColor(with: lightTraits).cgColor.alpha)
+        XCTAssertEqual(enabledResolvedAlpha, expectedEnabledAlpha, accuracy: 0.005)
+
+        headerCell.configure(
+            selectedSort: .hot, replyCountText: "404", isInputDisabled: true, disabledPlaceholder: "已关闭",
+            horizontalPadding: 16, contentSizeCategory: .large, onOpenCommentComposer: {}, selectSort: { _ in })
+        let disabledResolvedAlpha = try XCTUnwrap(composer.backgroundColor?.resolvedColor(with: lightTraits).cgColor.alpha)
+        XCTAssertEqual(disabledResolvedAlpha, expectedEnabledAlpha * 0.65, accuracy: 0.005)
+
+        // 2. Single-line fast-path text height matches UILabel.sizeThatFits
+        let font = UIFont.systemFont(ofSize: 15)
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 3
+        let shortAttr = NSAttributedString(
+            string: "哈哈哈哈太强了", attributes: [.font: font, .paragraphStyle: style])
+        let fastHeight = VideoDetailCommentNativeLayoutCalculator.measureAttributedTextHeight(
+            shortAttr, width: 320, lineLimit: 6, lineBreakMode: .byTruncatingTail, lineBreakStrategy: .pushOut,
+            fallbackLineHeight: font.lineHeight)
+        let refLabel = UILabel()
+        refLabel.numberOfLines = 6
+        refLabel.lineBreakMode = .byTruncatingTail
+        refLabel.lineBreakStrategy = .pushOut
+        refLabel.attributedText = shortAttr
+        let refHeight = max(
+            ceil(refLabel.sizeThatFits(CGSize(width: 320, height: CGFloat.greatestFiniteMagnitude)).height),
+            ceil(font.lineHeight))
+        XCTAssertEqual(fastHeight, refHeight, accuracy: 0.5)
+
+        // 3. Coordinator single-subscription like sync + active viewport media preheat + signature skip
+        let suiteName = "PhaseThreePerfTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let dependencies = AppDependencies()
+        let store = VideoDetailCommentsRenderStore()
+        let likeTarget = try XCTUnwrap(
+            CommentLikeTarget(oid: "998877", type: 1, referer: "https://www.bilibili.com/video/BV1perf"))
+        let comment = Comment(
+            rpid: 7701,
+            member: CommentMember(mid: "11", uname: "测试用户", avatar: "https://i0.hdslb.com/bfs/face/test7701.jpg"),
+            content: CommentContent(message: "测试点赞分发与预热"),
+            like: 12,
+            likeState: 0)
+        store.setSnapshot(
+            VideoDetailCommentsRenderSnapshot(
+                comments: [comment], state: .loaded, selectedSort: .hot, didCompleteInitialLoad: true,
+                hasMoreComments: false))
+        let actions = VideoDetailCommentsSectionActions(
+            beginInitialCommentsLoad: {}, selectCommentSort: { _ in }, retryComments: {}, loadMoreComments: {},
+            showReplies: { _ in }, replyToComment: nil, openCommentComposer: {}, showAllComments: nil)
+        let cellEnv = VideoDetailCommentsCellEnvironment(
+            dependencies: dependencies, libraryStore: libraryStore, appTintColor: .pink,
+            commentBodyCollapseLineLimit: 6, commentInlineReplyExpandThreshold: 3, commentLikeTarget: likeTarget,
+            commentTimestampJumpContext: nil, commentModerationContext: nil, commentActionCoordinator: nil,
+            openAppURL: nil)
+        let hostView = VideoDetailCommentsTableViewHost(
+            store: store, actions: actions, style: .plain, horizontalPadding: 16, ownerMID: nil,
+            diagnosticsMetricsID: "BV1phase3perf", cellEnvironment: cellEnv,
+            context: VideoDetailCommentsPageContext(
+                tab: .comments, topInset: 0, bottomInset: 40, minimumPlayerHeight: 56, standardHorizontalInset: 16,
+                isActive: true, tabSwipeDriver: nil, sheetDriver: nil, showsBottomEdgeEffect: false,
+                scrollAdjustment: nil, onScrollOffsetChange: nil, onScrollPhaseChange: nil))
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        let hostController = UIHostingController(rootView: hostView)
+        window.rootViewController = hostController
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        window.setNeedsLayout()
+        window.layoutIfNeeded()
+        await Task.yield()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        window.layoutIfNeeded()
+
+        let tableView = try XCTUnwrap(findTableView(in: hostController.view))
+        let coordinator = try XCTUnwrap(tableView.delegate as? VideoDetailCommentsTableViewHost.Coordinator)
+        XCTAssertEqual(coordinator.lastPrefetchBatchIDsForTesting, [7701])
+
+        let cell = try XCTUnwrap(
+            tableView.cellForRow(at: IndexPath(row: 1, section: 0)) as? VideoDetailCommentNativeTableViewCell)
+        let accountScope =
+            dependencies.sessionStore.credentialSnapshot(
+                for: .interaction, multiAccountEnabled: libraryStore.multiAccountEnabled
+            ).accountMID.map(String.init) ?? "guest"
+        let likeKey = CommentLikeEntryKey(accountScope: accountScope, oid: likeTarget.oid, type: likeTarget.type, rpid: 7701)
+        CommentLikeStateStore.shared.setOverride(CommentLikeDisplayState(isLiked: true, likeCount: 13), for: likeKey)
+        await Task.yield()
+
+        func findLabel(containing text: String, in view: UIView) -> UILabel? {
+            if let l = view as? UILabel, (l.text ?? "").contains(text) { return l }
+            for sub in view.subviews { if let found = findLabel(containing: text, in: sub) { return found } }
+            return nil
+        }
+        XCTAssertNotNil(findLabel(containing: "13", in: cell.contentView))
+
+        // Verify redundant configure with identical signature skips heavy UI work (no avatar URL so no pending asset)
+        let noAvatarItem = VideoDetailCommentDisplayItem(
+            comment: Comment(
+                rpid: 7702, member: CommentMember(mid: "12", uname: "纯文本", avatar: nil),
+                content: CommentContent(message: "短评")))
+        let typography = VideoDetailCommentNativeTypographyCache(contentSizeCategory: .large)
+        let layout = VideoDetailCommentNativeLayoutCalculator.measure(
+            displayItem: noAvatarItem, isTextExpanded: false, tableWidth: 390, horizontalPadding: 16,
+            likeButtonTrailingPadding: 0, style: .plain, ownerMID: nil, typography: typography,
+            appTintUIColor: .systemPink, collapseLineLimit: 6, inlineReplyExpandThreshold: 3,
+            videoDurationSeconds: nil, displayScale: 3)
+        let standaloneCell = VideoDetailCommentNativeTableViewCell(style: .default, reuseIdentifier: "skip-test")
+        standaloneCell.configure(
+            displayItem: noAvatarItem, layout: layout, typography: typography, cellEnvironment: cellEnv,
+            ownerMID: nil, displayScale: 3, longPressActionsEnabled: false, interactionAccountScope: "guest",
+            showReplies: {}, showReplyInThread: { _ in }, replyToComment: nil, onExpandText: nil,
+            onTranslationStateChanged: {})
+        XCTAssertEqual(standaloneCell.configureSkipCountForTesting, 0)
+        standaloneCell.configure(
+            displayItem: noAvatarItem, layout: layout, typography: typography, cellEnvironment: cellEnv,
+            ownerMID: nil, displayScale: 3, longPressActionsEnabled: false, interactionAccountScope: "guest",
+            showReplies: {}, showReplyInThread: { _ in }, replyToComment: nil, onExpandText: nil,
+            onTranslationStateChanged: {})
+        XCTAssertEqual(standaloneCell.configureSkipCountForTesting, 1)
+    }
+
     private func findTableView(in root: UIView) -> UITableView? {
         if let table = root as? UITableView { return table }
         for child in root.subviews {
