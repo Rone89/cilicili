@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1163`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1164`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,20 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：动态 / 专栏 / 竖屏短视频评论弹窗全面纯 UIKit `UITableView` 化，拉齐全 App 评论体验，Build 1164）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1164`。
+- **已实现改动**：
+  1. **扩展纯 UIKit 评论宿主支持独立弹窗模式**（`VideoDetailCommentsSectionView.swift`、`VideoDetailCommentsTableViewHost.swift`、`VideoDetailCommentThreadNativeTableViewHost.swift`、`VideoDetailCommentStoreAndActions.swift`、`VideoDetailCommentSheets.swift`）：
+     - 为 `VideoDetailCommentsPageContext` 与 `VideoDetailCommentsTableViewHost` 新增 `usesAutomaticSheetSafeArea` 独立弹窗模式：跳过视频详情专用的 `sheetChrome` 外层包装，直接让 `VideoDetailCommentsTableView` 成为 `NavigationStack` 追踪滚动视图，原生启用 `contentInsetAdjustmentBehavior = .automatic` 与 `topEdgeEffect.style = .soft`；
+     - 为 `VideoDetailCommentDisplayModel` 与 `VideoDetailCommentDialogDisplayItem` 新增 O(1) 展示模型字段拷贝构造，零重复日期/计数格式化；为 `VideoDetailCommentThreadTableViewHost` 透传 `accessibilityIdentifier` 并保留 `dynamic.comment.reply.showDialog.<id>` 标识。
+  2. **动态 / 专栏 / 竖屏评论三大弹窗全面切至纯 UIKit `UITableView`**（`bili/Sources/Features/Dynamic/DynamicComments.swift`）：
+     - `DynamicCommentsSheet` 切至 `DynamicCommentsSheetNativeHost`（复用 `VideoDetailCommentsTableViewHost`：0 `UIHostingController`、`.soft` 顶部边缘效果、5 行提前无感分页、O(1)/O(Δ) 增量同步、600 条多行算高缓存、2ms 滚动预排版、单订阅点赞/翻译局部更新）；
+     - `DynamicCommentRepliesRootHost` 与 `DynamicCommentDialogPageView` 切至 `VideoDetailCommentThreadTableViewHost`（复用纯 UIKit 线性/树形/对话全模式、`topEdgeEffect.style = .soft`、4 行自动续页与锚点高亮滚动），保留内嵌文章/动态详情视图所需的 `DynamicCommentsSheetContent` 等组件。
+  3. **补齐专项回归测试**（`biliTests/PhaseNineCommentRenderingAndTableOptimizationTests.swift`）：新增 `testDynamicCommentsSheetNativeHostUsesPureUIKitTableViewWithSoftTopEdgeEffect`，校验动态主评论 `UITableView` 零 `UIHostingView`、`.soft` 顶部边缘效果、`.automatic` 安全区适配及 O(1) 展示模型桥接。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1164`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：5 组共 **53/53 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`PhaseNineCommentRenderingAndTableOptimizationTests`（16/16）、`CommentPhaseThreeEnhancementTests`（2/2）、`DynamicInteractionAndDetailTests/testCommentsSkeletonFitsDuoSplitColumnWithoutEdgeClipping`（1/1）、`VideoPlaybackOrderPolicyTests`（22/22）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1164` 随后安装至真机 `RCe2027` 实测（动态/竖屏短视频评论弹窗、楼中楼及查看对话页 120Hz 滑动、`.soft` 顶部柔和模糊与提前自动续页手感）。
 
 ### 本轮更新（2026-12-25：全应用设置图标统一为 `gear` + 评论弹窗顶部 `.soft` 边缘效果 + 评论区第五阶段性能优化，Build 1163）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1163`。

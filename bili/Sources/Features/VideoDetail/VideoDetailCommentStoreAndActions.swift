@@ -68,6 +68,21 @@ nonisolated struct VideoDetailCommentDisplayModel: Equatable {
         visibleReplyCount = comment.replyCount ?? comment.replies?.count ?? 0
         pictures = comment.content?.pictures ?? []
     }
+    init(from dynamicDisplay: DynamicCommentRowDisplayModel) {
+        authorName = dynamicDisplay.authorName
+        authorOwner = dynamicDisplay.authorOwner
+        avatarURLString = dynamicDisplay.avatarURLString
+        isVIPAuthor = dynamicDisplay.isVIPAuthor
+        timeText = dynamicDisplay.timeText
+        likeText = dynamicDisplay.likeText
+        isLiked = dynamicDisplay.isLiked
+        isPinned = dynamicDisplay.isPinned
+        isUpLiked = dynamicDisplay.isUpLiked
+        isUpReplied = dynamicDisplay.isUpReplied
+        replyPreviews = dynamicDisplay.replyPreviews
+        visibleReplyCount = dynamicDisplay.visibleReplyCount
+        pictures = dynamicDisplay.pictures
+    }
     nonisolated func isVideoUploader(ownerMID: Int?) -> Bool {
         guard let ownerMID, ownerMID > 0 else { return false }
         return authorOwner?.mid == ownerMID

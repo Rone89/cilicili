@@ -10,6 +10,11 @@ nonisolated struct VideoDetailCommentDialogDisplayItem: Identifiable, Equatable 
         self.reply = reply
         display = VideoDetailCommentDisplayModel(comment: reply)
     }
+    init(reply: Comment, display: VideoDetailCommentDisplayModel) {
+        id = reply.id
+        self.reply = reply
+        self.display = display
+    }
 }
 
 private struct CommentReplyItemRowBody: View {

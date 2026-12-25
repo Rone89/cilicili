@@ -1293,6 +1293,71 @@ import XCTest
         XCTAssertLessThanOrEqual(VideoDetailCommentHeightSeedingPolicy.prefetchFrameBudgetSeconds, 0.0025)
     }
 
+    func testDynamicCommentsSheetNativeHostUsesPureUIKitTableViewWithSoftTopEdgeEffect() async throws {
+        let suiteName = "PhaseSixDynamicCommentsPureUIKitTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let dependencies = AppDependencies()
+        let viewModel = DynamicCommentsViewModel(
+            commentOID: "90001", commentType: 17, replyCount: 12, api: dependencies.api)
+
+        let host = DynamicCommentsSheetNativeHost(
+            viewModel: viewModel,
+            ownerMID: 42,
+            diagnosticsMetricsID: "dyn:test",
+            selectSort: { _ in },
+            showReplies: { _ in },
+            showReplyInThread: { _, _ in },
+            openCommentComposer: {},
+            replyToComment: { _, _ in }
+        )
+        .environmentObject(dependencies)
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        let hostVC = UIHostingController(rootView: host)
+        window.rootViewController = hostVC
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        window.layoutIfNeeded()
+        await Task.yield()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        window.layoutIfNeeded()
+
+        let tableView = try XCTUnwrap(findTableView(in: hostVC.view) as? VideoDetailCommentsTableView)
+        XCTAssertEqual(tableView.accessibilityIdentifier, "dynamic.comments.scroll")
+        XCTAssertEqual(tableView.contentInsetAdjustmentBehavior, .automatic)
+        XCTAssertEqual(tableView.topEdgeEffect.style, .soft)
+        XCTAssertFalse(tableView.topEdgeEffect.isHidden)
+
+        // Ensure zero SwiftUI hosting views exist inside the dynamic comments UITableView
+        func walk(_ view: UIView) {
+            let className = NSStringFromClass(type(of: view))
+            XCTAssertFalse(
+                className.contains("UIHostingView") || className.contains("HostingView"),
+                "Dynamic comments UITableView must contain zero SwiftUI hosting views, found \(className)")
+            for sub in view.subviews { walk(sub) }
+        }
+        walk(tableView)
+
+        // Verify O(1) display model bridge preserves all fields
+        let sample = Comment(
+            rpid: 501, member: CommentMember(mid: "42", uname: "动态作者", avatar: "https://i0.hdslb.com/bfs/face/a.jpg"),
+            content: CommentContent(message: "动态评论测试"), like: 88, replyCount: 4, likeState: 1, isPinned: true,
+            isUpLiked: true)
+        let dynamicDisplay = DynamicCommentRowDisplayModel(comment: sample)
+        let bridged = VideoDetailCommentDisplayModel(from: dynamicDisplay)
+        XCTAssertEqual(bridged.authorName, dynamicDisplay.authorName)
+        XCTAssertEqual(bridged.timeText, dynamicDisplay.timeText)
+        XCTAssertEqual(bridged.likeText, dynamicDisplay.likeText)
+        XCTAssertEqual(bridged.isLiked, dynamicDisplay.isLiked)
+        XCTAssertEqual(bridged.isPinned, dynamicDisplay.isPinned)
+        XCTAssertEqual(bridged.visibleReplyCount, dynamicDisplay.visibleReplyCount)
+    }
+
     private func findTableView(in root: UIView) -> UITableView? {
         if let table = root as? UITableView { return table }
         for child in root.subviews {

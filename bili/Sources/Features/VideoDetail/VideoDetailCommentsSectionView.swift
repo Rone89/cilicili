@@ -541,6 +541,8 @@ struct VideoDetailLoadedCommentsContentPage: View {
     var trailingHorizontalInset: CGFloat? = nil
     let isActive: Bool
     var showsInlineHeader: Bool = true
+    var usesAutomaticSheetSafeArea: Bool = false
+    var tableAccessibilityIdentifier: String = "comments.list"
     let tabSwipeDriver: VideoDetailTabSwipeDriver?
     var contentTapGuard: VideoDetailContentTapGuard? = nil
     let sheetDriver: VideoDetailContentSheetDriver?

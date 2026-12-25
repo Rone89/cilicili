@@ -1748,6 +1748,7 @@ final class VideoDetailCommentThreadItemNativeTableViewCell: UITableViewCell, UI
                 config.attributedTitle = attributed
                 dialogButton.configuration = config
                 dialogButton.accessibilityLabel = "查看对话"
+                dialogButton.accessibilityIdentifier = "dynamic.comment.reply.showDialog.\(comment.id)"
             }
         }
 
@@ -2368,11 +2369,13 @@ struct VideoDetailCommentThreadTableViewHost: UIViewRepresentable {
     let mode: ContentMode
     let horizontalPadding: CGFloat
     let cellEnvironment: VideoDetailCommentThreadCellEnvironment
+    var accessibilityIdentifier: String? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(props: self) }
 
     func makeUIView(context: Context) -> VideoDetailCommentThreadTableView {
         let tableView = VideoDetailCommentThreadTableView(frame: .zero, style: .plain)
+        tableView.accessibilityIdentifier = accessibilityIdentifier
         tableView.backgroundColor = .clear
         tableView.separatorStyle = .none
         tableView.rowHeight = UITableView.automaticDimension

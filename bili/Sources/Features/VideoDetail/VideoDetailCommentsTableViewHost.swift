@@ -33,7 +33,8 @@ import UIKit
         tableView.delegate = context.coordinator
         tableView.prefetchDataSource = context.coordinator
         let container = VideoDetailCommentsTableContainerView(
-            tableView: tableView, contentTapGuard: self.context.contentTapGuard)
+            tableView: tableView, contentTapGuard: self.context.contentTapGuard,
+            usesStandaloneSheetLayout: self.context.usesAutomaticSheetSafeArea)
         context.coordinator.attach(to: tableView, in: container, scrollAdjustment: self.context.scrollAdjustment)
         return container
     }
@@ -56,6 +57,8 @@ import UIKit
             topInset: context.topInset, bottomInset: context.bottomInset,
             minimumPlayerHeight: context.minimumPlayerHeight, isActive: context.isActive,
             showsInlineHeader: context.showsInlineHeader,
+            usesAutomaticSheetSafeArea: context.usesAutomaticSheetSafeArea,
+            tableAccessibilityIdentifier: context.tableAccessibilityIdentifier,
             tabSwipeDriver: context.tabSwipeDriver, sheetDriver: context.sheetDriver,
             showsBottomEdgeEffect: context.showsBottomEdgeEffect, onScrollOffsetChange: context.onScrollOffsetChange,
             onScrollPhaseChange: context.onScrollPhaseChange)
@@ -67,15 +70,32 @@ import UIKit
     let slideView = UIView()
     let tableView: VideoDetailCommentsTableView
     let touchTravelObserver: VideoDetailTouchTravelObserverGestureRecognizer
-    init(tableView: VideoDetailCommentsTableView, contentTapGuard: VideoDetailContentTapGuard? = nil) {
+    let usesStandaloneSheetLayout: Bool
+    init(
+        tableView: VideoDetailCommentsTableView, contentTapGuard: VideoDetailContentTapGuard? = nil,
+        usesStandaloneSheetLayout: Bool = false
+    ) {
         self.tableView = tableView
         self.touchTravelObserver = VideoDetailTouchTravelObserverGestureRecognizer(tapGuard: contentTapGuard)
+        self.usesStandaloneSheetLayout = usesStandaloneSheetLayout
         super.init(frame: .zero)
         backgroundColor = .clear
         isOpaque = false
-        slideView.backgroundColor = UIColor(VideoDetailTheme.background)
-        slideView.addGestureRecognizer(touchTravelObserver)
-        sheetChrome.install(in: self, wrapping: slideView, innerScrollView: tableView)
+        if usesStandaloneSheetLayout {
+            slideView.backgroundColor = .clear
+            slideView.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(slideView)
+            NSLayoutConstraint.activate([
+                slideView.leadingAnchor.constraint(equalTo: leadingAnchor),
+                slideView.trailingAnchor.constraint(equalTo: trailingAnchor),
+                slideView.topAnchor.constraint(equalTo: topAnchor),
+                slideView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            ])
+        } else {
+            slideView.backgroundColor = UIColor(VideoDetailTheme.background)
+            slideView.addGestureRecognizer(touchTravelObserver)
+            sheetChrome.install(in: self, wrapping: slideView, innerScrollView: tableView)
+        }
         tableView.translatesAutoresizingMaskIntoConstraints = false
         slideView.addSubview(tableView)
         NSLayoutConstraint.activate([
@@ -88,7 +108,9 @@ import UIKit
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func layoutSubviews() {
         super.layoutSubviews()
-        sheetChrome.layoutDidChange(bounds: bounds)
+        if !usesStandaloneSheetLayout {
+            sheetChrome.layoutDidChange(bounds: bounds)
+        }
     }
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !slideView.isHidden, slideView.isUserInteractionEnabled else { return nil }
@@ -160,6 +182,8 @@ import UIKit
             let topInset, bottomInset, minimumPlayerHeight: CGFloat
             let isActive: Bool
             let showsInlineHeader: Bool
+            let usesAutomaticSheetSafeArea: Bool
+            let tableAccessibilityIdentifier: String
             let tabSwipeDriver: VideoDetailTabSwipeDriver?
             let sheetDriver: VideoDetailContentSheetDriver?
             let showsBottomEdgeEffect: Bool
@@ -285,21 +309,33 @@ import UIKit
                 return self.dequeueAndConfigureCell(in: tableView, at: indexPath, for: item)
             }
             self.dataSource = dataSource
-            appliedTopInset = props.sheetDriver != nil ? 0 : max(props.topInset, 0)
-            view.contentInset = UIEdgeInsets(top: appliedTopInset, left: 0, bottom: max(props.bottomInset, 0), right: 0)
-            view.verticalScrollIndicatorInsets.top = appliedTopInset
-            view.contentOffset = CGPoint(x: 0, y: -appliedTopInset)
-            container.sheetChrome.setActiveTab(props.isActive)
-            container.sheetChrome.configureBottomEdgeEffect(
-                enabled: props.showsBottomEdgeEffect, isActiveContent: props.isActive)
-            container.sheetChrome.attach(to: props.sheetDriver)
+            view.accessibilityIdentifier = props.tableAccessibilityIdentifier
+            if props.usesAutomaticSheetSafeArea {
+                appliedTopInset = 0
+                view.contentInsetAdjustmentBehavior = .automatic
+                view.insetsContentViewsToSafeArea = true
+                view.showsVerticalScrollIndicator = true
+                view.topEdgeEffect.style = .soft
+                view.topEdgeEffect.isHidden = false
+            } else {
+                appliedTopInset = props.sheetDriver != nil ? 0 : max(props.topInset, 0)
+                view.contentInset = UIEdgeInsets(top: appliedTopInset, left: 0, bottom: max(props.bottomInset, 0), right: 0)
+                view.verticalScrollIndicatorInsets.top = appliedTopInset
+                view.contentOffset = CGPoint(x: 0, y: -appliedTopInset)
+                container.sheetChrome.setActiveTab(props.isActive)
+                container.sheetChrome.configureBottomEdgeEffect(
+                    enabled: props.showsBottomEdgeEffect, isActiveContent: props.isActive)
+                container.sheetChrome.attach(to: props.sheetDriver)
+            }
             syncTabSwipeRegistration(tableView: view, container: container, resetTransform: false)
             refreshInteractionContextCache()
             subscribeToStore()
             refreshSnapshot(reloadData: true)
             lastSelectedSort = props.store.selectedSort
-            pendingVirtualOffset = 0
-            if let scrollAdjustment, scrollAdjustment.tab == props.tab { pendingScrollAdjustment = scrollAdjustment }
+            if !props.usesAutomaticSheetSafeArea {
+                pendingVirtualOffset = 0
+                if let scrollAdjustment, scrollAdjustment.tab == props.tab { pendingScrollAdjustment = scrollAdjustment }
+            }
             scheduleLayoutAdjustment()
         }
         func detach(from container: VideoDetailCommentsTableContainerView) {
@@ -352,14 +388,16 @@ import UIKit
             self.props = props
             refreshInteractionContextCache()
             let currentGrabberPadding = props.sheetDriver?.configuration.isCompactStacked == true
-            container.sheetChrome.setActiveTab(props.isActive)
-            container.sheetChrome.attach(to: props.sheetDriver)
+            if !props.usesAutomaticSheetSafeArea {
+                container.sheetChrome.setActiveTab(props.isActive)
+                container.sheetChrome.attach(to: props.sheetDriver)
+            }
             let headerPaddingChanged = previousGrabberPadding != currentGrabberPadding
             if previousDriver !== props.tabSwipeDriver {
                 previousDriver?.unregisterCommentsViews(slideView: container.slideView)
             }
             syncTabSwipeRegistration(tableView: tableView, container: container, resetTransform: true)
-            if props.tabSwipeDriver?.isTransitionActive != true {
+            if !props.usesAutomaticSheetSafeArea, props.tabSwipeDriver?.isTransitionActive != true {
                 container.sheetChrome.configureBottomEdgeEffect(
                     enabled: props.showsBottomEdgeEffect, isActiveContent: props.isActive)
             }
@@ -949,6 +987,7 @@ import UIKit
             dataSource.apply(snapshot, animatingDifferences: false)
         }
         private func updateBottomInsetForMinimumContentHeight(in tableView: UITableView) {
+            guard !props.usesAutomaticSheetSafeArea else { return }
             let baseBottomInset = max(props.bottomInset, 0)
             let targetBottomInset: CGFloat
             if props.sheetDriver != nil {
@@ -970,7 +1009,7 @@ import UIKit
             tableView.verticalScrollIndicatorInsets.bottom = baseBottomInset
         }
         private func applyTopInsetIfNeeded() {
-            guard props.sheetDriver == nil, let tableView else { return }
+            guard !props.usesAutomaticSheetSafeArea, props.sheetDriver == nil, let tableView else { return }
             let newTopInset = max(props.topInset, 0)
             guard abs(newTopInset - appliedTopInset) > 0.5 else { return }
             appliedTopInset = newTopInset
