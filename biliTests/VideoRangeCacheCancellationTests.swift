@@ -49,6 +49,70 @@ final class VideoRangeCacheCancellationTests: XCTestCase {
         XCTAssertEqual(received, expected)
         await cache.clear()
     }
+    func testVideoRangeStreamCacheCollectorConcurrentAppendCancelAndFinishDoNotLeakFiles() async throws {
+        let fm = FileManager.default
+        let cacheDirectory = fm.temporaryDirectory.appendingPathComponent(
+            "cc.bili.hls-stream-cache", isDirectory: true)
+        let beforeFiles = Set(
+            (try? fm.contentsOfDirectory(at: cacheDirectory, includingPropertiesForKeys: nil).map(\.lastPathComponent))
+                ?? [])
+        let chunk = Data(repeating: 0xAB, count: 8 * 1024)
+
+        for iteration in 0..<40 {
+            let isFileBacked = iteration.isMultiple(of: 2)
+            let range = isFileBacked
+                ? HTTPByteRange(start: 0, endInclusive: 1_600_000 - 1)
+                : HTTPByteRange(start: 0, endInclusive: 64 * 1024 - 1)
+            let cacheLimit: Int64 = isFileBacked ? 2_000_000 : 128 * 1024
+            let collector = try XCTUnwrap(VideoRangeStreamCacheCollector(range: range, cacheLimit: cacheLimit))
+            let finishedPayload = await withTaskGroup(of: VideoRangeStreamCachePayload?.self) { group in
+                for _ in 0..<8 {
+                    group.addTask {
+                        try? collector.append(chunk)
+                        return nil
+                    }
+                }
+                group.addTask {
+                    collector.cancel()
+                    return nil
+                }
+                group.addTask {
+                    try? collector.finish()
+                }
+                var payload: VideoRangeStreamCachePayload?
+                for await item in group where item != nil {
+                    payload = item
+                }
+                return payload
+            }
+            finishedPayload?.cleanup()
+            collector.cancel()
+        }
+
+        // Verify deterministic concurrent appends produce exact byte count without corruption.
+        let exactCollector = try XCTUnwrap(
+            VideoRangeStreamCacheCollector(
+                range: HTTPByteRange(start: 0, endInclusive: 1_600_000 - 1), cacheLimit: 2_000_000))
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<12 {
+                group.addTask {
+                    try? exactCollector.append(chunk)
+                }
+            }
+        }
+        let exactPayload = try XCTUnwrap(try exactCollector.finish())
+        defer { exactPayload.cleanup() }
+        XCTAssertEqual(try exactPayload.loadData().count, 12 * chunk.count)
+        XCTAssertNil(try exactCollector.finish())
+        exactCollector.cancel()
+        XCTAssertEqual(exactPayload.byteCount, 12 * chunk.count)
+        exactPayload.cleanup()
+
+        let afterFiles = Set(
+            (try? fm.contentsOfDirectory(at: cacheDirectory, includingPropertiesForKeys: nil).map(\.lastPathComponent))
+                ?? [])
+        XCTAssertEqual(afterFiles.subtracting(beforeFiles), [], "Temp files leaked from VideoRangeStreamCacheCollector")
+    }
     private func makeCache() -> VideoRangeCache {
         VideoRangeCache(
             rootURL: FileManager.default.temporaryDirectory.appendingPathComponent(

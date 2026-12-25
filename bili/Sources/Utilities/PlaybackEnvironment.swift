@@ -6,6 +6,7 @@ import Network
 import QuartzCore
 import UIKit
 import VideoToolbox
+import os
 
 nonisolated struct PlaybackEnvironment: Sendable {
     enum NetworkClass: String, Sendable, Equatable {
@@ -162,25 +163,34 @@ nonisolated enum PlaybackCodecPolicy {
     nonisolated static var requiresAACAudioPlayback: Bool { true }
 }
 
-final class NetworkPathSnapshot: @unchecked Sendable {
+nonisolated final class NetworkPathSnapshot: Sendable {
+    private struct State: Sendable {
+        var cachedClass: PlaybackEnvironment.NetworkClass = .unknown
+        var cachedUsesCellular = false
+        var cachedNetworkUnavailable: Bool?
+        var cachedPathStatus: String = "unknown"
+        var primaryUnavailable: Bool?
+        var primaryHasPhysicalInterface = false
+        var physicalUnavailable: [String: Bool] = [:]
+        #if DEBUG
+            var cachedDiagnosticsFlags: (isConstrained: Bool, isExpensive: Bool)?
+        #endif
+        func resolvedUnavailable() -> Bool? {
+            PlaybackConnectivityPolicy.isUnavailable(primary: primaryUnavailable,
+                primaryHasPhysicalInterface: primaryHasPhysicalInterface, wifi: physicalUnavailable["wifi"],
+                cellular: physicalUnavailable["cellular"], wired: physicalUnavailable["wired"])
+        }
+    }
     nonisolated static let shared = NetworkPathSnapshot()
     nonisolated private let monitor = NWPathMonitor()
     nonisolated private let wifiMonitor = NWPathMonitor(requiredInterfaceType: .wifi)
     nonisolated private let cellularMonitor = NWPathMonitor(requiredInterfaceType: .cellular)
     nonisolated private let wiredMonitor = NWPathMonitor(requiredInterfaceType: .wiredEthernet)
     nonisolated private let queue = DispatchQueue(label: "cc.bili.network-path")
-    nonisolated private let lock = NSLock()
-    nonisolated(unsafe) private var cachedClass: PlaybackEnvironment.NetworkClass = .unknown
-    nonisolated(unsafe) private var cachedUsesCellular = false
-    nonisolated(unsafe) private var cachedNetworkUnavailable: Bool?
-    nonisolated(unsafe) private var cachedPathStatus: String = "unknown"
-    nonisolated(unsafe) private var primaryUnavailable: Bool?
-    nonisolated(unsafe) private var primaryHasPhysicalInterface = false
-    nonisolated(unsafe) private var physicalUnavailable: [String: Bool] = [:]
+    nonisolated private let state = OSAllocatedUnfairLock(initialState: State())
     #if DEBUG
-        nonisolated(unsafe) private var cachedDiagnosticsFlags: (isConstrained: Bool, isExpensive: Bool)?
         nonisolated var recoveryDiagnosticsFlags: (isConstrained: Bool, isExpensive: Bool)? {
-            lock.withLock { cachedDiagnosticsFlags }
+            state.withLock { $0.cachedDiagnosticsFlags }
         }
     #endif
     nonisolated private init() {
@@ -190,31 +200,26 @@ final class NetworkPathSnapshot: @unchecked Sendable {
         startPhysicalMonitor(cellularMonitor, name: "cellular")
         startPhysicalMonitor(wiredMonitor, name: "wired")
     }
-    nonisolated var currentNetworkClass: PlaybackEnvironment.NetworkClass { lock.withLock { cachedClass } }
-    nonisolated var usesCellular: Bool { lock.withLock { cachedUsesCellular } }
-    nonisolated var networkUnavailable: Bool? { lock.withLock { cachedNetworkUnavailable } }
-    nonisolated var diagnosticPathStatus: String { lock.withLock { cachedPathStatus } }
+    nonisolated var currentNetworkClass: PlaybackEnvironment.NetworkClass { state.withLock { $0.cachedClass } }
+    nonisolated var usesCellular: Bool { state.withLock { $0.cachedUsesCellular } }
+    nonisolated var networkUnavailable: Bool? { state.withLock { $0.cachedNetworkUnavailable } }
+    nonisolated var diagnosticPathStatus: String { state.withLock { $0.cachedPathStatus } }
     nonisolated var diagnosticConnectivityEvidence: String {
-        lock.withLock {
-            "primaryHasPhysicalInterface=\(primaryHasPhysicalInterface) "
+        state.withLock { s in
+            "primaryHasPhysicalInterface=\(s.primaryHasPhysicalInterface) "
                 + ["wifi", "cellular", "wired"].map { name in
-                    "\(name)=\(physicalUnavailable[name].map { $0 ? "unsatisfied" : "notUnsatisfied" } ?? "unknown")"
+                    "\(name)=\(s.physicalUnavailable[name].map { $0 ? "unsatisfied" : "notUnsatisfied" } ?? "unknown")"
                 }.joined(separator: " ")
         }
-    }
-    nonisolated private func resolvedUnavailable() -> Bool? {
-        PlaybackConnectivityPolicy.isUnavailable(primary: primaryUnavailable,
-            primaryHasPhysicalInterface: primaryHasPhysicalInterface, wifi: physicalUnavailable["wifi"],
-            cellular: physicalUnavailable["cellular"], wired: physicalUnavailable["wired"])
     }
     nonisolated private func startPhysicalMonitor(_ monitor: NWPathMonitor, name: String) {
         monitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
-            let changed = self.lock.withLock {
-                self.physicalUnavailable[name] = path.status == .unsatisfied
-                let resolved = self.resolvedUnavailable()
-                let changed = self.cachedNetworkUnavailable != resolved
-                self.cachedNetworkUnavailable = resolved
+            let changed = self.state.withLock { s in
+                s.physicalUnavailable[name] = path.status == .unsatisfied
+                let resolved = s.resolvedUnavailable()
+                let changed = s.cachedNetworkUnavailable != resolved
+                s.cachedNetworkUnavailable = resolved
                 return changed
             }
             if changed {
@@ -242,21 +247,21 @@ final class NetworkPathSnapshot: @unchecked Sendable {
             case .requiresConnection: "requiresConnection"
             @unknown default: "unknown"
             }
-        let (didChange, connectivityChanged) = lock.withLock {
-            cachedPathStatus = pathStatus
-            primaryHasPhysicalInterface = path.availableInterfaces.contains {
+        let (didChange, connectivityChanged) = state.withLock { s in
+            s.cachedPathStatus = pathStatus
+            s.primaryHasPhysicalInterface = path.availableInterfaces.contains {
                 $0.type == .wifi || $0.type == .cellular || $0.type == .wiredEthernet
             }
-            primaryUnavailable = path.status == .unsatisfied
-            let resolved = resolvedUnavailable()
-            let connectivityChanged = cachedNetworkUnavailable != resolved
-            cachedNetworkUnavailable = resolved
+            s.primaryUnavailable = path.status == .unsatisfied
+            let resolved = s.resolvedUnavailable()
+            let connectivityChanged = s.cachedNetworkUnavailable != resolved
+            s.cachedNetworkUnavailable = resolved
             #if DEBUG
-                cachedDiagnosticsFlags = (path.isConstrained, path.isExpensive)
+                s.cachedDiagnosticsFlags = (path.isConstrained, path.isExpensive)
             #endif
-            let didChange = cachedClass != value || cachedUsesCellular != usesCellular
-            cachedClass = value
-            cachedUsesCellular = usesCellular
+            let didChange = s.cachedClass != value || s.cachedUsesCellular != usesCellular
+            s.cachedClass = value
+            s.cachedUsesCellular = usesCellular
             return (didChange, connectivityChanged)
         }
         if connectivityChanged {
@@ -498,26 +503,37 @@ nonisolated struct AppMemoryPressureCooldownPolicy: Sendable {
 }
 
 final class AppMemoryPressureMonitor: @unchecked Sendable {
+    private struct State {
+        var source: DispatchSourceMemoryPressure?
+        var cooldownPolicy = AppMemoryPressureCooldownPolicy()
+    }
     static let shared = AppMemoryPressureMonitor()
-    private let lock = NSLock()
-    private var source: DispatchSourceMemoryPressure?
-    private var cooldownPolicy = AppMemoryPressureCooldownPolicy()
+    private let state = OSAllocatedUnfairLock(initialState: State())
     private init() {}
     func start() {
-        lock.withLock {
-            guard source == nil else { return }
-            let pressureSource = DispatchSource.makeMemoryPressureSource(
-                eventMask: [.warning, .critical], queue: .global(qos: .utility))
-            pressureSource.setEventHandler { [weak self, weak pressureSource] in
-                guard let self, let pressureSource else { return }
-                self.handleMemoryPressure(level: pressureSource.data.contains(.critical) ? .critical : .warning)
-            }
-            source = pressureSource
+        let alreadyStarted = state.withLockUnchecked { $0.source != nil }
+        guard !alreadyStarted else { return }
+        let pressureSource = DispatchSource.makeMemoryPressureSource(
+            eventMask: [.warning, .critical], queue: .global(qos: .utility))
+        pressureSource.setEventHandler { [weak self, weak pressureSource] in
+            guard let self, let pressureSource else { return }
+            self.handleMemoryPressure(level: pressureSource.data.contains(.critical) ? .critical : .warning)
+        }
+        let installed = state.withLockUnchecked { s -> Bool in
+            guard s.source == nil else { return false }
+            s.source = pressureSource
+            return true
+        }
+        if installed {
+            pressureSource.resume()
+        } else {
+            pressureSource.setEventHandler {}
+            pressureSource.cancel()
             pressureSource.resume()
         }
     }
     private func handleMemoryPressure(level: AppMemoryPressureLevel) {
-        guard lock.withLock({ cooldownPolicy.shouldHandle(level: level, now: Date()) }) else { return }
+        guard state.withLockUnchecked({ $0.cooldownPolicy.shouldHandle(level: level, now: Date()) }) else { return }
         Task(priority: .utility) {
             await RemoteImageCache.shared.clearMemoryCache(cancelInFlight: false)
             await VideoRangeCache.shared.clearHotMemoryCache()
@@ -945,11 +961,10 @@ nonisolated enum PlaybackStartupRequestSchedulingPolicy {
     static let wbiRouteHintDuration: TimeInterval = 2 * 60
 }
 
-nonisolated final class StartupPlayURLRequestLease: @unchecked Sendable {
-    private let lock = NSLock()
-    private var active = true
-    var isActive: Bool { lock.withLock { active } }
-    func invalidate() { lock.withLock { active = false } }
+nonisolated final class StartupPlayURLRequestLease: Sendable {
+    private let active = OSAllocatedUnfairLock(initialState: true)
+    var isActive: Bool { active.withLock { $0 } }
+    func invalidate() { active.withLock { $0 = false } }
 }
 
 nonisolated enum StartupPlayURLFeedbackEligibility {
@@ -1277,11 +1292,14 @@ nonisolated struct StageOneNetworkSummary: Equatable, Sendable {
     }
 }
 
-nonisolated final class CoalescedDiskPersistenceQueue: @unchecked Sendable {
+nonisolated final class CoalescedDiskPersistenceQueue: Sendable {
+    private struct State: Sendable {
+        var revision: UInt64 = 0
+        var pendingWork: (@Sendable () -> Void)?
+    }
     private let queue: DispatchQueue
     private let delay: TimeInterval
-    private var revision: UInt64 = 0
-    private var pendingWork: (@Sendable () -> Void)?
+    private let state = OSAllocatedUnfairLock(initialState: State())
     init(label: String, delay: TimeInterval = 0.35) {
         self.queue = DispatchQueue(label: label, qos: .utility)
         self.delay = max(0, delay)
@@ -1290,15 +1308,18 @@ nonisolated final class CoalescedDiskPersistenceQueue: @unchecked Sendable {
     { queue.async { completion(operation()) } }
     func scheduleWrite(_ operation: @escaping @Sendable () -> Void) {
         queue.async { [self] in
-            revision &+= 1
-            let scheduledRevision = revision
-            pendingWork = operation
+            let scheduledRevision = state.withLock { s -> UInt64 in
+                s.revision &+= 1
+                s.pendingWork = operation
+                return s.revision
+            }
             guard delay > 0 else {
                 flushOnQueue()
                 return
             }
             queue.asyncAfter(deadline: .now() + delay) { [self] in
-                if revision == scheduledRevision { flushOnQueue() }
+                let shouldFlush = state.withLock { $0.revision == scheduledRevision }
+                if shouldFlush { flushOnQueue() }
             }
         }
     }
@@ -1312,26 +1333,36 @@ nonisolated final class CoalescedDiskPersistenceQueue: @unchecked Sendable {
         }
     }
     private func flushOnQueue() {
-        guard let work = pendingWork else { return }
-        pendingWork = nil
-        work()
+        let work = state.withLock { s -> (@Sendable () -> Void)? in
+            let pending = s.pendingWork
+            s.pendingWork = nil
+            return pending
+        }
+        work?()
     }
 }
 
-nonisolated private final class StageOneBaselineDiskHistoryBox: @unchecked Sendable {
-    private var loadedHistory: StageOneBaselineHistory?
+nonisolated private final class StageOneBaselineDiskHistoryBox: Sendable {
+    private let loadedHistory = OSAllocatedUnfairLock<StageOneBaselineHistory?>(initialState: nil)
     func loadIfNeeded(historyURL: URL, legacyLatestURL: URL) -> StageOneBaselineHistory {
-        if let loadedHistory { return loadedHistory }
+        if let existing = loadedHistory.withLock({ $0 }) { return existing }
         let decoded = StageOneBaselineHistory.decode(
             historyData: try? Data(contentsOf: historyURL), legacyLatestData: try? Data(contentsOf: legacyLatestURL))
-        loadedHistory = decoded
-        return decoded
+        return loadedHistory.withLock { current in
+            if let current { return current }
+            current = decoded
+            return decoded
+        }
     }
     func persist(snapshot: StageOneBaselineSnapshot, legacyDirectoryURL: URL, historyDirectoryURL: URL,
         latestSnapshotURL: URL, historyURL: URL) -> StageOneBaselineHistory {
-        var mergedHistory = loadIfNeeded(historyURL: historyURL, legacyLatestURL: latestSnapshotURL)
-        mergedHistory.upsert(snapshot)
-        loadedHistory = mergedHistory
+        let baseHistory = loadIfNeeded(historyURL: historyURL, legacyLatestURL: latestSnapshotURL)
+        let mergedHistory = loadedHistory.withLock { current -> StageOneBaselineHistory in
+            var updated = current ?? baseHistory
+            updated.upsert(snapshot)
+            current = updated
+            return updated
+        }
         do {
             try FileManager.default.createDirectory(at: legacyDirectoryURL, withIntermediateDirectories: true)
             try FileManager.default.createDirectory(at: historyDirectoryURL, withIntermediateDirectories: true)

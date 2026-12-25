@@ -158,6 +158,44 @@ final class RemoteImageCDNFailoverTests: XCTestCase {
         cache.clear()
         cache.resetDiagnostics()
     }
+    func testRemoteImageCDNHealthMemoryConcurrentReadWriteMatchesTotals() async throws {
+        let memory = RemoteImageCDNHealthMemory(failureTTL: 30, failureThreshold: 2)
+        let originalURL = try XCTUnwrap(URL(string: "https://i0.hdslb.com/bfs/archive/concurrent.jpg"))
+        let switchedURL = try XCTUnwrap(URL(string: "https://i1.hdslb.com/bfs/archive/concurrent.jpg"))
+        let workers = 20
+        let iterationsPerWorker = 50
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<workers {
+                group.addTask {
+                    let now = Date()
+                    for step in 0..<iterationsPerWorker {
+                        let target = step.isMultiple(of: 2) ? originalURL : switchedURL
+                        memory.recordRequest(for: target, originalURL: originalURL)
+                        memory.recordSuccess(for: target)
+                        memory.recordTransientFailure(for: target, now: now)
+                        memory.recordHTTPFailure(for: target)
+                        memory.recordDecodeFailure(for: target)
+                        memory.recordOtherFailure(for: target)
+                        memory.recordCancellation(for: target)
+                        let candidates = memory.orderedCandidates(for: [originalURL], now: now)
+                        XCTAssertEqual(candidates.count, 3)
+                        _ = memory.diagnostics(now: now)
+                    }
+                }
+            }
+        }
+        let expected = workers * iterationsPerWorker
+        let snapshot = memory.diagnostics()
+        XCTAssertEqual(snapshot.requestCount, expected)
+        XCTAssertEqual(snapshot.successCount, expected)
+        XCTAssertEqual(snapshot.transientFailureCount, expected)
+        XCTAssertEqual(snapshot.httpFailureCount, expected)
+        XCTAssertEqual(snapshot.decodeFailureCount, expected)
+        XCTAssertEqual(snapshot.otherFailureCount, expected)
+        XCTAssertEqual(snapshot.cancellationCount, expected)
+        XCTAssertEqual(snapshot.automaticSwitchCount, expected / 2)
+        XCTAssertEqual(snapshot.hosts.reduce(0) { $0 + $1.requestCount }, expected)
+    }
     func testConcurrentLoadsPrefetchCancellationsAndPathChangeRefreshStayActorIsolated() async throws {
         let pngData = try XCTUnwrap(
             UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).pngData { context in

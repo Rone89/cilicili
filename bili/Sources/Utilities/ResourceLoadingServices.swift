@@ -474,7 +474,7 @@ nonisolated struct BiliWebPagePlayInfoStreamParser: Sendable {
     }
 }
 
-nonisolated final class BiliWebPagePlayInfoStreamingSession: @unchecked Sendable {
+nonisolated final class BiliWebPagePlayInfoStreamingSession: Sendable {
     static let shared = BiliWebPagePlayInfoStreamingSession()
     private let delegate: BiliWebPagePlayInfoStreamingDelegate
     private let session: URLSession
@@ -492,8 +492,7 @@ nonisolated final class BiliWebPagePlayInfoStreamingSession: @unchecked Sendable
 private nonisolated final class BiliWebPagePlayInfoStreamingDelegate: NSObject, URLSessionDataDelegate,
     @unchecked Sendable {
     let delegateQueue: OperationQueue
-    private let lock = NSLock()
-    private var handlers: [Int: BiliWebPagePlayInfoStreamHandler] = [:]
+    private let handlers = OSAllocatedUnfairLock<[Int: BiliWebPagePlayInfoStreamHandler]>(initialState: [:])
     override init() {
         delegateQueue = OperationQueue()
         delegateQueue.maxConcurrentOperationCount = 1
@@ -508,7 +507,7 @@ private nonisolated final class BiliWebPagePlayInfoStreamingDelegate: NSObject, 
                 let handler = BiliWebPagePlayInfoStreamHandler(continuation: continuation)
                 let task = session.dataTask(with: request)
                 task.priority = priority
-                lock.withLock { handlers[task.taskIdentifier] = handler }
+                handlers.withLock { $0[task.taskIdentifier] = handler }
                 taskBox.bind(task)
                 task.resume()
             }
@@ -516,7 +515,7 @@ private nonisolated final class BiliWebPagePlayInfoStreamingDelegate: NSObject, 
     }
     func urlSession(_: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        guard let handler = lock.withLock({ handlers[dataTask.taskIdentifier] }) else {
+        guard let handler = handlers.withLock({ $0[dataTask.taskIdentifier] }) else {
             completionHandler(.cancel)
             return
         }
@@ -524,31 +523,35 @@ private nonisolated final class BiliWebPagePlayInfoStreamingDelegate: NSObject, 
         completionHandler(.allow)
     }
     func urlSession(_: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard let handler = lock.withLock({ handlers[dataTask.taskIdentifier] }) else { return }
+        guard let handler = handlers.withLock({ $0[dataTask.taskIdentifier] }) else { return }
         if handler.receive(data: data) {
-            _ = lock.withLock { handlers.removeValue(forKey: dataTask.taskIdentifier) }
+            _ = handlers.withLock { $0.removeValue(forKey: dataTask.taskIdentifier) }
             dataTask.cancel()
         }
     }
     func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        lock.withLock { handlers.removeValue(forKey: task.taskIdentifier) }?.complete(error: error)
+        handlers.withLock { $0.removeValue(forKey: task.taskIdentifier) }?.complete(error: error)
     }
 }
 
-private nonisolated final class BiliWebPagePlayInfoStreamHandler: @unchecked Sendable {
-    private let lock = NSLock()
+private nonisolated final class BiliWebPagePlayInfoStreamHandler: Sendable {
+    private struct State: Sendable {
+        var continuation: CheckedContinuation<BiliWebPagePlayInfoStreamResult, Error>?
+        var parser = BiliWebPagePlayInfoStreamParser()
+        var response: URLResponse?
+    }
     private let startedAt = Date()
-    private var continuation: CheckedContinuation<BiliWebPagePlayInfoStreamResult, Error>?
-    private var parser = BiliWebPagePlayInfoStreamParser()
-    private var response: URLResponse?
-    init(continuation: CheckedContinuation<BiliWebPagePlayInfoStreamResult, Error>) { self.continuation = continuation }
-    func receive(response: URLResponse) { lock.withLock { self.response = response } }
+    private let state: OSAllocatedUnfairLock<State>
+    init(continuation: CheckedContinuation<BiliWebPagePlayInfoStreamResult, Error>) {
+        self.state = OSAllocatedUnfairLock(initialState: State(continuation: continuation))
+    }
+    func receive(response: URLResponse) { state.withLock { $0.response = response } }
     func receive(data: Data) -> Bool {
         let resolved: (CheckedContinuation<BiliWebPagePlayInfoStreamResult, Error>, BiliWebPagePlayInfoStreamResult)? =
-            lock.withLock {
-                guard let continuation, let json = parser.append(data) else { return nil }
-                self.continuation = nil
-                return (continuation, makeResult(json: json, fullPageData: nil))
+            state.withLock { s in
+                guard let continuation = s.continuation, let json = s.parser.append(data) else { return nil }
+                s.continuation = nil
+                return (continuation, makeResult(json: json, fullPageData: nil, state: s))
             }
         guard let (continuation, result) = resolved else { return false }
         continuation.resume(returning: result)
@@ -557,38 +560,43 @@ private nonisolated final class BiliWebPagePlayInfoStreamHandler: @unchecked Sen
     func complete(error: Error?) {
         let outcome: (CheckedContinuation<BiliWebPagePlayInfoStreamResult, Error>,
             Result<BiliWebPagePlayInfoStreamResult, Error>)? =
-            lock.withLock {
-                guard let continuation else { return nil }
-                self.continuation = nil
+            state.withLock { s in
+                guard let continuation = s.continuation else { return nil }
+                s.continuation = nil
                 if let error { return (continuation, .failure(error)) }
-                guard response != nil else { return (continuation, .failure(URLError(.badServerResponse))) }
-                return (continuation, .success(makeResult(json: parser.append(Data()), fullPageData: parser.buffer)))
+                guard s.response != nil else { return (continuation, .failure(URLError(.badServerResponse))) }
+                let json = s.parser.append(Data())
+                return (continuation, .success(makeResult(json: json, fullPageData: s.parser.buffer, state: s)))
             }
-        outcome?.0.resume(with: outcome!.1)
+        if let (continuation, result) = outcome {
+            continuation.resume(with: result)
+        }
     }
-    private func makeResult(json: String?, fullPageData: Data?) -> BiliWebPagePlayInfoStreamResult {
-        let expected = response?.expectedContentLength ?? NSURLSessionTransferSizeUnknown
+    private func makeResult(json: String?, fullPageData: Data?, state s: State) -> BiliWebPagePlayInfoStreamResult {
+        let expected = s.response?.expectedContentLength ?? NSURLSessionTransferSizeUnknown
         return BiliWebPagePlayInfoStreamResult(json: json, fullPageData: fullPageData,
-            receivedByteCount: parser.buffer.count, expectedByteCount: expected > 0 ? expected : nil,
+            receivedByteCount: s.parser.buffer.count, expectedByteCount: expected > 0 ? expected : nil,
             elapsedMilliseconds: max(0, Int((Date().timeIntervalSince(startedAt) * 1_000).rounded())))
     }
 }
 
-private nonisolated final class CancellableSessionTaskBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storedTask: URLSessionTask?
-    private var isCancelled = false
+private nonisolated final class CancellableSessionTaskBox: Sendable {
+    private struct State: Sendable {
+        var storedTask: URLSessionTask?
+        var isCancelled = false
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
     func bind(_ task: URLSessionTask) {
-        let shouldCancel = lock.withLock {
-            storedTask = task
-            return isCancelled
+        let shouldCancel = state.withLock { s in
+            s.storedTask = task
+            return s.isCancelled
         }
         if shouldCancel { task.cancel() }
     }
     func cancel() {
-        let task = lock.withLock { () -> URLSessionTask? in
-            isCancelled = true
-            return storedTask
+        let task = state.withLock { s -> URLSessionTask? in
+            s.isCancelled = true
+            return s.storedTask
         }
         task?.cancel()
     }
@@ -644,15 +652,14 @@ nonisolated struct BiliNetworkRetryPolicy: Sendable {
 }
 
 nonisolated enum RetryAfterHTTPDateParser {
-    private static let lock = NSLock()
-    private static let formatter: DateFormatter = {
+    private static let formatterLock: OSAllocatedUnfairLock<DateFormatter> = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "EEE',' dd MMM yyyy HH':'mm':'ss 'GMT'"
-        return formatter
+        return OSAllocatedUnfairLock(initialState: formatter)
     }()
-    static func parse(_ header: String) -> Date? { lock.withLock { formatter.date(from: header) } }
+    static func parse(_ header: String) -> Date? { formatterLock.withLock { $0.date(from: header) } }
 }
 
 nonisolated enum BiliNetworkRetry {
@@ -788,32 +795,38 @@ nonisolated enum BiliNetworkRetry {
     }
 }
 
-nonisolated final class BiliNetworkTaskPriorityHandle: @unchecked Sendable {
-    private let lock = NSLock()
-    private var task: URLSessionTask?
-    private var requestedPriority: Float
-    init(priority: Float) { requestedPriority = Self.normalized(priority) }
-    var currentPriority: Float { lock.withLock { requestedPriority } }
+nonisolated final class BiliNetworkTaskPriorityHandle: Sendable {
+    private struct State: Sendable {
+        var task: URLSessionTask?
+        var requestedPriority: Float
+    }
+    private let state: OSAllocatedUnfairLock<State>
+    init(priority: Float) {
+        state = OSAllocatedUnfairLock(initialState: State(requestedPriority: Self.normalized(priority)))
+    }
+    var currentPriority: Float { state.withLock { $0.requestedPriority } }
     func promote(to priority: Float) { updatePriority(priority, onlyIfHigher: true) }
     func setPriority(_ priority: Float) { updatePriority(priority, onlyIfHigher: false) }
     private func updatePriority(_ priority: Float, onlyIfHigher: Bool) {
         let normalized = Self.normalized(priority)
-        let boundTask: URLSessionTask? = lock.withLock {
-            guard onlyIfHigher ? normalized > requestedPriority : normalized != requestedPriority else { return nil }
-            requestedPriority = normalized
-            return task
+        let boundTask: URLSessionTask? = state.withLock { s in
+            guard onlyIfHigher ? normalized > s.requestedPriority : normalized != s.requestedPriority else {
+                return nil
+            }
+            s.requestedPriority = normalized
+            return s.task
         }
         boundTask?.priority = normalized
     }
     func bind(task: URLSessionTask, fallbackPriority: Float) {
-        let priority = lock.withLock { () -> Float in
-            requestedPriority = max(requestedPriority, Self.normalized(fallbackPriority))
-            self.task = task
-            return requestedPriority
+        let priority = state.withLock { s -> Float in
+            s.requestedPriority = max(s.requestedPriority, Self.normalized(fallbackPriority))
+            s.task = task
+            return s.requestedPriority
         }
         task.priority = priority
     }
-    func unbind() { lock.withLock { task = nil } }
+    func unbind() { state.withLock { $0.task = nil } }
     private static func normalized(_ priority: Float) -> Float {
         min(max(priority, URLSessionTask.lowPriority), URLSessionTask.highPriority)
     }
@@ -910,28 +923,35 @@ nonisolated final class BiliPlaybackNetworkSessionLease: Sendable {
     deinit { session.finishTasksAndInvalidate() }
 }
 
-nonisolated final class BiliPlaybackNetworkSessionPool: @unchecked Sendable {
+nonisolated final class BiliPlaybackNetworkSessionPool: Sendable {
+    private struct State: Sendable {
+        var dataSession: BiliPlaybackNetworkSessionLease
+        var probeSession: BiliPlaybackNetworkSessionLease
+    }
     static let shared = BiliPlaybackNetworkSessionPool()
-    private let lock = NSLock()
     private let dataSessionFactory: @Sendable () -> URLSession
     private let probeSessionFactory: @Sendable () -> URLSession
-    private var dataSession, probeSession: BiliPlaybackNetworkSessionLease
+    private let state: OSAllocatedUnfairLock<State>
     init(
         dataSessionFactory: @escaping @Sendable () -> URLSession = { BiliURLSessionFactory.makePlaybackDataSession() },
         probeSessionFactory: @escaping @Sendable () -> URLSession = { BiliURLSessionFactory.makePlaybackProbeSession() }
     ) {
         self.dataSessionFactory = dataSessionFactory
         self.probeSessionFactory = probeSessionFactory
-        dataSession = BiliPlaybackNetworkSessionLease(session: dataSessionFactory())
-        probeSession = BiliPlaybackNetworkSessionLease(session: probeSessionFactory())
+        self.state = OSAllocatedUnfairLock(
+            initialState: State(
+                dataSession: BiliPlaybackNetworkSessionLease(session: dataSessionFactory()),
+                probeSession: BiliPlaybackNetworkSessionLease(session: probeSessionFactory())))
     }
-    func playbackDataSessionLease() -> BiliPlaybackNetworkSessionLease { lock.withLock { dataSession } }
-    func playbackProbeSessionLease() -> BiliPlaybackNetworkSessionLease { lock.withLock { probeSession } }
+    func playbackDataSessionLease() -> BiliPlaybackNetworkSessionLease { state.withLock { $0.dataSession } }
+    func playbackProbeSessionLease() -> BiliPlaybackNetworkSessionLease { state.withLock { $0.probeSession } }
     func refreshForNetworkPathChange() {
-        let retired = lock.withLock {
-            let old = (dataSession, probeSession)
-            dataSession = BiliPlaybackNetworkSessionLease(session: dataSessionFactory())
-            probeSession = BiliPlaybackNetworkSessionLease(session: probeSessionFactory())
+        let nextData = BiliPlaybackNetworkSessionLease(session: dataSessionFactory())
+        let nextProbe = BiliPlaybackNetworkSessionLease(session: probeSessionFactory())
+        let retired = state.withLock { s in
+            let old = (s.dataSession, s.probeSession)
+            s.dataSession = nextData
+            s.probeSession = nextProbe
             return old
         }
         withExtendedLifetime(retired) {}
@@ -974,15 +994,15 @@ fileprivate nonisolated func trimBudgetedEntries<K: Hashable, V>(
     bytes = max(0, bytes)
 }
 
-nonisolated final class BiliAPIDecodedObjectCache: @unchecked Sendable {
+nonisolated final class BiliAPIDecodedObjectCache: Sendable {
     static let shared = BiliAPIDecodedObjectCache()
-    private struct Entry {
+    private struct Entry: Sendable {
         let baseKey: String
         let value: any Sendable
         let freshUntil, staleUntil: Date
         var lastAccessedAt: Date
     }
-    private struct State {
+    private struct State: Sendable {
         var entries: [String: Entry] = [:]
         var hits = 0
         var staleHits = 0
@@ -1094,15 +1114,15 @@ nonisolated final class BiliAPIDecodedObjectCache: @unchecked Sendable {
     }
 }
 
-nonisolated final class BiliAPIResponseDiskCache: @unchecked Sendable {
+nonisolated final class BiliAPIResponseDiskCache: Sendable {
     static let shared = BiliAPIResponseDiskCache()
     static let minimumPersistableFreshTTL: TimeInterval = 90
     private static let headerSize = 16
-    private struct EntryMeta {
+    private struct EntryMeta: Sendable {
         var bytes: Int
         var lastAccess: TimeInterval
     }
-    private struct IndexState {
+    private struct IndexState: Sendable {
         var isIndexed = false
         var entries: [String: EntryMeta] = [:]
         var totalBytes = 0
@@ -1568,7 +1588,7 @@ actor DanmakuResourceCache {
     }
 }
 
-nonisolated final class BiliCommentFirstPageCache: @unchecked Sendable {
+nonisolated final class BiliCommentFirstPageCache: Sendable {
     static let shared = BiliCommentFirstPageCache()
     private struct Entry: Sendable {
         let page: CommentPage
@@ -1894,12 +1914,11 @@ nonisolated struct ResourceLoadingDiagnosticsSnapshot: Equatable, Sendable {
     private func average(_ total: Int, count: Int) -> Int { count > 0 ? total / count : 0 }
 }
 
-nonisolated final class ResourceLoadingDiagnostics: @unchecked Sendable {
+nonisolated final class ResourceLoadingDiagnostics: Sendable {
     static let shared = ResourceLoadingDiagnostics()
-    private let lock = NSLock()
     private let maximumEventCount: Int
     private let shouldRecord: @Sendable () -> Bool
-    private var storedSnapshot = ResourceLoadingDiagnosticsSnapshot.empty
+    private let storedSnapshot = OSAllocatedUnfairLock(initialState: ResourceLoadingDiagnosticsSnapshot.empty)
     init(maximumEventCount: Int = 60, shouldRecord: @escaping @Sendable () -> Bool = { true }) {
         self.maximumEventCount = max(maximumEventCount, 1)
         self.shouldRecord = shouldRecord
@@ -1910,43 +1929,43 @@ nonisolated final class ResourceLoadingDiagnostics: @unchecked Sendable {
         let durationMs = max(durationMilliseconds, 0)
         let event = ResourceLoadingDiagnosticEvent(
             id: UUID(), timestamp: Date(), kind: kind, durationMilliseconds: durationMs, details: details)
-        lock.withLock {
+        storedSnapshot.withLock { snapshot in
             switch kind {
-            case .firstScreenWindow: storedSnapshot.firstScreenWindowCount += 1
+            case .firstScreenWindow: snapshot.firstScreenWindowCount += 1
             case .backgroundPreloadDeferred:
-                storedSnapshot.backgroundPreloadDeferredCount += 1
-                storedSnapshot.totalBackgroundPreloadDeferredMilliseconds += durationMs
-            case .visibleImagePromoted: storedSnapshot.visibleImagePromotionCount += 1
+                snapshot.backgroundPreloadDeferredCount += 1
+                snapshot.totalBackgroundPreloadDeferredMilliseconds += durationMs
+            case .visibleImagePromoted: snapshot.visibleImagePromotionCount += 1
             case .readRequestOwner:
-                storedSnapshot.readRequestOwnerCount += 1
-                storedSnapshot.totalReadRequestMilliseconds += durationMs
+                snapshot.readRequestOwnerCount += 1
+                snapshot.totalReadRequestMilliseconds += durationMs
             case .readRequestShared:
-                storedSnapshot.readRequestSharedCount += 1
-                storedSnapshot.totalReadRequestMilliseconds += durationMs
-            case .readRequestFailure: storedSnapshot.readRequestFailureCount += 1
+                snapshot.readRequestSharedCount += 1
+                snapshot.totalReadRequestMilliseconds += durationMs
+            case .readRequestFailure: snapshot.readRequestFailureCount += 1
             case .dynamicSnapshotHit:
-                storedSnapshot.dynamicSnapshotHitCount += 1
-                storedSnapshot.totalDynamicSnapshotAgeMilliseconds += durationMs
-            case .dynamicSnapshotMiss: storedSnapshot.dynamicSnapshotMissCount += 1
-            case .dynamicSnapshotExpired: storedSnapshot.dynamicSnapshotExpiredCount += 1
+                snapshot.dynamicSnapshotHitCount += 1
+                snapshot.totalDynamicSnapshotAgeMilliseconds += durationMs
+            case .dynamicSnapshotMiss: snapshot.dynamicSnapshotMissCount += 1
+            case .dynamicSnapshotExpired: snapshot.dynamicSnapshotExpiredCount += 1
             case .dynamicSnapshotSaved:
-                storedSnapshot.dynamicSnapshotSavedCount += 1
-                storedSnapshot.dynamicSnapshotSavedBytes += max(value, 0)
+                snapshot.dynamicSnapshotSavedCount += 1
+                snapshot.dynamicSnapshotSavedBytes += max(value, 0)
             case .resumeWarmupHit:
-                storedSnapshot.resumeWarmupHitCount += 1
-                storedSnapshot.totalResumeWarmupMilliseconds += durationMs
+                snapshot.resumeWarmupHitCount += 1
+                snapshot.totalResumeWarmupMilliseconds += durationMs
             case .resumeWarmupTimeout:
-                storedSnapshot.resumeWarmupTimeoutCount += 1
-                storedSnapshot.totalResumeWarmupMilliseconds += durationMs
+                snapshot.resumeWarmupTimeoutCount += 1
+                snapshot.totalResumeWarmupMilliseconds += durationMs
             }
-            storedSnapshot.events.append(event)
-            if storedSnapshot.events.count > maximumEventCount {
-                storedSnapshot.events.removeFirst(storedSnapshot.events.count - maximumEventCount)
+            snapshot.events.append(event)
+            if snapshot.events.count > maximumEventCount {
+                snapshot.events.removeFirst(snapshot.events.count - maximumEventCount)
             }
         }
     }
-    func snapshot() -> ResourceLoadingDiagnosticsSnapshot { lock.withLock { storedSnapshot } }
-    func reset() { lock.withLock { storedSnapshot = .empty } }
+    func snapshot() -> ResourceLoadingDiagnosticsSnapshot { storedSnapshot.withLock { $0 } }
+    func reset() { storedSnapshot.withLock { $0 = .empty } }
 }
 
 nonisolated enum ResourceLoadingDiagnosticsTextFormatter {

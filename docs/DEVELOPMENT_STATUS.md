@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1173`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1174`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,31 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：P4-B 并发手工锁与 `@unchecked Sendable` 热点治理——清零四大核心基础设施文件全部 15 处 `NSLock`，将 24 处类级 `@unchecked Sendable` 与 9 处 `nonisolated(unsafe)` 收敛为编译器校验的 `OSAllocatedUnfairLock<State>` + `Sendable`，Build 1174）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1174`。
+- **已实现改动**（四大核心流媒体/网络/环境/图片基础设施文件 `NSLock` `15 → 0`，类级 `@unchecked Sendable` `31 → 7`，`nonisolated(unsafe)` `11 → 2`）：
+  1. **`bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift`**（`NSLock` `3 → 0`、`nonisolated(unsafe)` `1 → 0`、类级 `@unchecked Sendable` `11 → 3`）：
+     - `HLSProxyFailureStore`、`HLSStartupPrefetchedStream`、`HLSStartupPrefetchedStreamSlot`、`HLSStartupPrefetchedLegTransport`、`LegWatchdogState`、`HLSRemoteRangeStreamHandler`、`HLSRemoteRangeSessionTransportStream` 与 `VideoRangeStreamCacheCollector` 全部升级为编译器校验的 `Sendable`（并顺手消除 `LegWatchdogState` 约 30 条 Swift 6 MainActor 隔离警告）；
+     - **修复真实并发竞态隐患**：为此前标注 `@unchecked Sendable` 却无锁保护 `FileHandle`/`Data`/`isFinished` 的 `VideoRangeStreamCacheCollector` 补齐 `OSAllocatedUnfairLock<State>`，在 `finish()`/`cancel()` 中锁内原子转移句柄与完成态、锁外执行 `close()` 与临时文件清理；
+     - `HLSRemoteRangeStreamingSession`（`NSObject, URLSessionDataDelegate`）去除 `NSLock` 与 `URLSession!` 隐式解包，改为 `OSAllocatedUnfairLock<State>` 并在锁外执行 `task.resume/cancel`、`handler.complete` 与 `oldSession.finishTasksAndInvalidate()`。
+  2. **`bili/Sources/Utilities/ResourceLoadingServices.swift`**（`NSLock` `7 → 0`、类级 `@unchecked Sendable` `10 → 1`）：
+     - `BiliWebPagePlayInfoStreamingSession`、`BiliWebPagePlayInfoStreamHandler`、`CancellableSessionTaskBox`、`BiliNetworkTaskPriorityHandle`、`BiliPlaybackNetworkSessionPool`（session 工厂移至锁外调用）、`BiliAPIDecodedObjectCache`、`BiliAPIResponseDiskCache`、`BiliCommentFirstPageCache` 与 `ResourceLoadingDiagnostics` 全部升级为编译器校验 `Sendable`；
+     - `BiliWebPagePlayInfoStreamingDelegate` 与 `RetryAfterHTTPDateParser` 迁移为 `OSAllocatedUnfairLock`，彻底清零 `NSLock`；所有 `continuation.resume`、`task.cancel`、`task.priority` 写入均严格在锁外执行。
+  3. **`bili/Sources/Utilities/PlaybackEnvironment.swift`**（`NSLock` `3 → 0`、`nonisolated(unsafe)` `10 → 2`、类级 `@unchecked Sendable` `5 → 1`）：
+     - **`NetworkPathSnapshot`** 将此前由单把 `NSLock` 手工守卫的 8 个 `nonisolated(unsafe)` 散落属性整体收敛进 `OSAllocatedUnfairLock<State>`，并直接升级为编译器校验的 `nonisolated final class NetworkPathSnapshot: Sendable`；
+     - `StartupPlayURLRequestLease`、`CoalescedDiskPersistenceQueue`（保持串行 `DispatchQueue` FIFO 语义，锁内原子取出 `pendingWork` 并在锁外执行）与 `StageOneBaselineDiskHistoryBox`（全部磁盘读写在锁外执行）均升级为编译器校验 `Sendable`；
+     - `AppMemoryPressureMonitor` 迁移为 `OSAllocatedUnfairLock<State>`，锁外创建/启动 `DispatchSourceMemoryPressure` 并在竞态丢弃分支安全执行 `setEventHandler {}` + `cancel()` + `resume()`（防止释放 suspended DispatchSource 触发 trap）；`@MainActor` `RefreshRateManager` 的 `deinit` 句柄按预期保留。
+  4. **`bili/Sources/Utilities/RemoteImageServices.swift`**（`NSLock` `2 → 0`、类级 `@unchecked Sendable` `5 → 2`）：
+     - `RemoteImageDiagnosticsRuntime`、`RemoteImageCDNHealthMemory`（锁外读取 `isRecordingEnabled` 消除跨锁嵌套，改用 `@Sendable` 闭包消除 `WritableKeyPath` 警告）与 `RemoteImageFastDiskCache` 均升级为编译器校验 `Sendable`；仅保留持有 `NSCache` 与 `NSObjectProtocol` 的两处合理 `@unchecked Sendable`。
+  5. **新增定向并发压力回归单测**（`biliTests/VideoRangeCacheCancellationTests.swift`、`biliTests/ResourceLoadingServicesTests.swift`、`biliTests/RemoteImageCDNFailoverTests.swift`）：
+     - 覆盖 `VideoRangeStreamCacheCollector` 40 轮并发 `append`/`cancel`/`finish` 竞态与临时文件零泄漏、12 路并发字节守恒、`HLSProxyFailureStore`/`StartupPlayURLRequestLease`/`BiliNetworkTaskPriorityHandle`/`RemoteImageCDNHealthMemory` 并发一致性及 `CoalescedDiskPersistenceQueue` 合并写入顺序。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1174`）：
+  - **Release 编译**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`）：`** BUILD SUCCEEDED **`（4 个修改文件 **0 error、0 新增 warning**，并顺手清零 `LegWatchdogState` 与 `NetworkPathSnapshot` 全部既有并发警告）。
+  - **Debug 单元测试**（经用户授权使用已启动的 `iPhone Duo` / `iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：24 套关联测试类 **234/234 全部通过**——`ResourceLoadingServicesTests`（34/34）、`PlaybackStartupRequestSchedulingTests`（31/31）、`ResourceLoadingExperimentTests`（26/26）、`HLSPlaybackTransferSchedulerTests`（21/21）、`RemoteImageURLClarityTests`（17/17）、`RemoteImageCDNFailoverTests`（12/12）、`VideoRangeSharedFetchTests`（12/12）、`PlaybackRecoveryBaselineTests`（9/9）、`PlaybackRecoveryRangeTraceTests`（9/9）、`HLSBridgeRemoteFailureTests`（6/6）、`ImageLoadingPipelineOptimizationTests`（6/6）、`PhaseTwelveHLSStreamingAndViewFanOutOptimizationTests`（6/6）、`HLSCDNNetworkIsolationTests`（5/5）、`PhaseElevenFormattersStartupAndHLSPipelineOptimizationTests`（5/5）、`PlaybackRecoveryRangeTaskOwnershipTests`（5/5）、`RemoteImageScrollLoadSuppressionTests`（5/5）、`PlaybackNetworkSessionLifetimeTests`（4/4）、`VideoRangeCacheOptimizationTests`（4/4）、`HLSProxyHTTPResponseBuilderTests`（4/4）、`HLSRemoteRangeResponseValidatorTests`（4/4）、`VideoRangeCacheCancellationTests`（3/3）、`HLSLoopbackEndpointPolicyTests`（3/3）、`HLSProxyFailureStoreTests`（2/2）、`AppMemoryPressureTests`（1/1）。
+- **待后续推进与待设备验收**：
+  - 待后续推进：可先安装 Build `1174` 至真机 `RCe2027` 一并验收 P4-A（3 → 9 视图宿主拆分）与 P4-B（并发锁与 `Sendable` 治理），或继续清理全仓剩余 16 处零散 `NSLock` / 剩余 2,700～3,182 行热点文件；
+  - 待设备验收：Build `1173`（P4-A）与 Build `1174`（P4-B）尚未安装至真机 `RCe2027` 实测。
 
 ### 本轮更新（2026-12-26：P4-A 次一批巨型视图宿主文件无损模块化拆分——将 `VideoDetailShellSurfaceHost`、`VideoDetailSwiftUIContainer` 与 `PlayerCastSheet` 三大 3,812～4,160 行单体文件按职责拆解为 9 个 `<= 1,997` 行模块文件，Build 1173）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1173`。

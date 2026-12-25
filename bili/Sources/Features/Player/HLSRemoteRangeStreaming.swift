@@ -453,22 +453,19 @@ actor HLSProxyCacheMetrics {
     }
 }
 
-nonisolated final class HLSProxyFailureStore: @unchecked Sendable {
-    private let lock = NSLock()
-    nonisolated(unsafe) private var value: (reason: HLSBridgeFailureReason, date: Date)?
+nonisolated final class HLSProxyFailureStore: Sendable {
+    private let state = OSAllocatedUnfairLock<(reason: HLSBridgeFailureReason, date: Date)?>(initialState: nil)
     nonisolated func record(_ error: Error, now: Date = Date()) {
         record(HLSBridgeRemoteFailure.reason(for: error), now: now)
     }
     nonisolated func record(_ reason: HLSBridgeFailureReason, now: Date = Date()) {
-        lock.lock()
-        value = (reason, now)
-        lock.unlock()
+        state.withLock { $0 = (reason, now) }
     }
     nonisolated func recentReason(maxAge: TimeInterval = 12, now: Date = Date()) -> HLSBridgeFailureReason? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let value, now.timeIntervalSince(value.date) <= maxAge else { return nil }
-        return value.reason
+        state.withLock { value in
+            guard let value, now.timeIntervalSince(value.date) <= maxAge else { return nil }
+            return value.reason
+        }
     }
 }
 
@@ -709,7 +706,7 @@ nonisolated private struct NWConnectionRangeSink: HLSRangeOutputSink {
     func close() { connection.cancel() }
 }
 
-nonisolated private final class HLSRemoteRangeSessionTransportStream: HLSRemoteRangeTransportStream, @unchecked Sendable {
+nonisolated private final class HLSRemoteRangeSessionTransportStream: HLSRemoteRangeTransportStream {
     let task: URLSessionDataTask
     let handler: HLSRemoteRangeStreamHandler
     private let cancelled = OSAllocatedUnfairLock(initialState: false)
@@ -772,8 +769,8 @@ nonisolated enum HLSStartupStreamingPrefetchPolicy {
     }
 }
 
-nonisolated final class HLSStartupPrefetchedStream: @unchecked Sendable {
-    private enum State {
+nonisolated final class HLSStartupPrefetchedStream: Sendable {
+    private enum State: Sendable {
         case active(expiryTask: Task<Void, Never>?)
         case claimed
         case cancelled
@@ -860,7 +857,7 @@ nonisolated final class HLSStartupPrefetchedStream: @unchecked Sendable {
     deinit { cancelIfUnclaimed() }
 }
 
-nonisolated final class HLSStartupPrefetchedStreamSlot: @unchecked Sendable {
+nonisolated final class HLSStartupPrefetchedStreamSlot: Sendable {
     private let lock = OSAllocatedUnfairLock<HLSStartupPrefetchedStream?>(initialState: nil)
 
     func install(_ prefetch: HLSStartupPrefetchedStream) {
@@ -898,7 +895,7 @@ nonisolated final class HLSStartupPrefetchedStreamSlot: @unchecked Sendable {
     deinit { cancelIfUnclaimed() }
 }
 
-nonisolated final class HLSStartupPrefetchedLegTransport: HLSRemoteRangeTransport, @unchecked Sendable {
+nonisolated final class HLSStartupPrefetchedLegTransport: HLSRemoteRangeTransport {
     private let initialStreamLock: OSAllocatedUnfairLock<(any HLSRemoteRangeTransportStream)?>
     private let fallbackTransport: any HLSRemoteRangeTransport
 
@@ -955,8 +952,8 @@ enum HLSRemoteRangeStreamer {
         case stall(TimeInterval)
         case slowdown
     }
-    private final class LegWatchdogState: @unchecked Sendable {
-        struct Snapshot {
+    nonisolated private final class LegWatchdogState: Sendable {
+        struct Snapshot: Sendable {
             var lastActivityAt: CFTimeInterval
             var legBytesReceived: Int64 = 0
             var trigger: WatchdogTrigger?
@@ -2594,11 +2591,13 @@ nonisolated enum PlaybackRangeStreamingSessionCoordinator {
 }
 
 nonisolated private final class HLSRemoteRangeStreamingSession: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private struct State: @unchecked Sendable {
+        var session: URLSession?
+        var handlers: [ObjectIdentifier: HLSRemoteRangeStreamHandler] = [:]
+    }
     static let shared = HLSRemoteRangeStreamingSession()
-    private let lock = NSLock()
     private let delegateQueue: OperationQueue
-    private var session: URLSession!
-    private var handlers: [ObjectIdentifier: HLSRemoteRangeStreamHandler] = [:]
+    private let state = OSAllocatedUnfairLock(initialState: State())
     private override init() {
         delegateQueue = OperationQueue()
         // URLSessionDataDelegate requires a serial delegateQueue so didReceive(data:)
@@ -2606,15 +2605,28 @@ nonisolated private final class HLSRemoteRangeStreamingSession: NSObject, URLSes
         delegateQueue.maxConcurrentOperationCount = 1
         delegateQueue.qualityOfService = .userInitiated
         super.init()
-        session = URLSession(configuration: BiliURLSessionFactory.makePlaybackStreamingConfiguration(), delegate: self,
+        let initialSession = URLSession(
+            configuration: BiliURLSessionFactory.makePlaybackStreamingConfiguration(), delegate: self,
             delegateQueue: delegateQueue)
+        state.withLock { $0.session = initialSession }
     }
     func start(request: URLRequest) -> (task: URLSessionDataTask, handler: HLSRemoteRangeStreamHandler) {
         let handler = HLSRemoteRangeStreamHandler()
-        lock.lock()
-        let task = session!.dataTask(with: request)
-        handlers[ObjectIdentifier(task)] = handler
-        lock.unlock()
+        let task = state.withLock { s -> URLSessionDataTask in
+            let activeSession: URLSession
+            if let existing = s.session {
+                activeSession = existing
+            } else {
+                let created = URLSession(
+                    configuration: BiliURLSessionFactory.makePlaybackStreamingConfiguration(), delegate: self,
+                    delegateQueue: delegateQueue)
+                s.session = created
+                activeSession = created
+            }
+            let task = activeSession.dataTask(with: request)
+            s.handlers[ObjectIdentifier(task)] = handler
+            return task
+        }
         task.resume()
         return (task, handler)
     }
@@ -2622,24 +2634,23 @@ nonisolated private final class HLSRemoteRangeStreamingSession: NSObject, URLSes
     /// both `response()` and `chunks` with `CancellationError` so awaiting coroutines never
     /// deadlock when `didCompleteWithError` arrives after detachment.
     func cancel(task: URLSessionTask, handler fallbackHandler: HLSRemoteRangeStreamHandler? = nil) {
-        lock.lock()
-        let removedHandler = handlers.removeValue(forKey: ObjectIdentifier(task))
-        lock.unlock()
+        let removedHandler = state.withLock { $0.handlers.removeValue(forKey: ObjectIdentifier(task)) }
         task.cancel()
         (removedHandler ?? fallbackHandler)?.complete(error: CancellationError())
     }
     func finish(task: URLSessionTask) {
-        lock.lock()
-        handlers[ObjectIdentifier(task)] = nil
-        lock.unlock()
+        state.withLock { $0.handlers[ObjectIdentifier(task)] = nil }
     }
     func refreshForNetworkPathChange() {
-        lock.lock()
-        let oldSession = session!
-        session = URLSession(configuration: BiliURLSessionFactory.makePlaybackStreamingConfiguration(), delegate: self,
+        let newSession = URLSession(
+            configuration: BiliURLSessionFactory.makePlaybackStreamingConfiguration(), delegate: self,
             delegateQueue: delegateQueue)
-        lock.unlock()
-        oldSession.finishTasksAndInvalidate()
+        let oldSession = state.withLock { s -> URLSession? in
+            let previous = s.session
+            s.session = newSession
+            return previous
+        }
+        oldSession?.finishTasksAndInvalidate()
     }
     func urlSession(_: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
@@ -2656,24 +2667,22 @@ nonisolated private final class HLSRemoteRangeStreamingSession: NSObject, URLSes
         popHandler(for: task)?.complete(error: error)
     }
     private func handler(for task: URLSessionTask) -> HLSRemoteRangeStreamHandler? {
-        lock.lock()
-        defer { lock.unlock() }
-        return handlers[ObjectIdentifier(task)]
+        state.withLock { $0.handlers[ObjectIdentifier(task)] }
     }
     private func popHandler(for task: URLSessionTask) -> HLSRemoteRangeStreamHandler? {
-        lock.lock()
-        defer { lock.unlock() }
-        return handlers.removeValue(forKey: ObjectIdentifier(task))
+        state.withLock { $0.handlers.removeValue(forKey: ObjectIdentifier(task)) }
     }
 }
 
-nonisolated private final class HLSRemoteRangeStreamHandler: @unchecked Sendable {
+nonisolated private final class HLSRemoteRangeStreamHandler: Sendable {
+    private struct State: Sendable {
+        var responseContinuation: CheckedContinuation<URLResponse, Error>?
+        var responseResult: Result<URLResponse, Error>?
+        var didFinishChunks = false
+    }
     let chunks: AsyncThrowingStream<Data, Error>
-    private let lock = NSLock()
+    private let state = OSAllocatedUnfairLock(initialState: State())
     private let chunkContinuation: AsyncThrowingStream<Data, Error>.Continuation
-    private var responseContinuation: CheckedContinuation<URLResponse, Error>?
-    private var responseResult: Result<URLResponse, Error>?
-    private var didFinishChunks = false
     init() {
         var continuation: AsyncThrowingStream<Data, Error>.Continuation?
         self.chunks = AsyncThrowingStream(Data.self, bufferingPolicy: .unbounded) { continuation = $0 }
@@ -2681,42 +2690,40 @@ nonisolated private final class HLSRemoteRangeStreamHandler: @unchecked Sendable
     }
     func response() async throws -> URLResponse {
         try await withCheckedThrowingContinuation { continuation in
-            lock.lock()
-            if let responseResult {
-                lock.unlock()
-                continuation.resume(with: responseResult)
-                return }
-            responseContinuation = continuation
-            lock.unlock()
+            let resolved = state.withLock { s -> Result<URLResponse, Error>? in
+                if let responseResult = s.responseResult { return responseResult }
+                s.responseContinuation = continuation
+                return nil
+            }
+            if let resolved {
+                continuation.resume(with: resolved)
+            }
         }
     }
     func receive(response: URLResponse) { completeResponse(.success(response)) }
     func receive(data: Data) { chunkContinuation.yield(data) }
     func complete(error: Error?) {
-        let shouldFinishChunks: Bool
-        let pendingResponse: (CheckedContinuation<URLResponse, Error>, Result<URLResponse, Error>)?
-        lock.lock()
-        if responseResult == nil {
-            let result: Result<URLResponse, Error> =
-                error.map { .failure($0) } ?? .failure(PlayerEngineError.unsupportedMedia)
-            responseResult = result
-            if let continuation = responseContinuation {
-                responseContinuation = nil
-                pendingResponse = (continuation, result)
-            } else {
-                pendingResponse = nil
+        let (pendingResponse, shouldFinishChunks) = state.withLock {
+            s -> ((CheckedContinuation<URLResponse, Error>, Result<URLResponse, Error>)?, Bool) in
+            var pending: (CheckedContinuation<URLResponse, Error>, Result<URLResponse, Error>)?
+            if s.responseResult == nil {
+                let result: Result<URLResponse, Error> =
+                    error.map { .failure($0) } ?? .failure(PlayerEngineError.unsupportedMedia)
+                s.responseResult = result
+                if let continuation = s.responseContinuation {
+                    s.responseContinuation = nil
+                    pending = (continuation, result)
+                }
             }
-        } else {
-            pendingResponse = nil
+            let finishChunks: Bool
+            if !s.didFinishChunks {
+                s.didFinishChunks = true
+                finishChunks = true
+            } else {
+                finishChunks = false
+            }
+            return (pending, finishChunks)
         }
-        if !didFinishChunks {
-            didFinishChunks = true
-            shouldFinishChunks = true
-        } else {
-            shouldFinishChunks = false
-        }
-        lock.unlock()
-
         if let pendingResponse {
             pendingResponse.0.resume(with: pendingResponse.1)
         }
@@ -2729,14 +2736,13 @@ nonisolated private final class HLSRemoteRangeStreamHandler: @unchecked Sendable
         }
     }
     private func completeResponse(_ result: Result<URLResponse, Error>) {
-        lock.lock()
-        guard responseResult == nil else {
-            lock.unlock()
-            return }
-        responseResult = result
-        let continuation = responseContinuation
-        responseContinuation = nil
-        lock.unlock()
+        let continuation = state.withLock { s -> CheckedContinuation<URLResponse, Error>? in
+            guard s.responseResult == nil else { return nil }
+            s.responseResult = result
+            let pending = s.responseContinuation
+            s.responseContinuation = nil
+            return pending
+        }
         continuation?.resume(with: result)
     }
 }
@@ -2761,11 +2767,14 @@ enum VideoRangeStreamCachePayload: Sendable {
     }
 }
 
-nonisolated final class VideoRangeStreamCacheCollector: @unchecked Sendable {
+nonisolated final class VideoRangeStreamCacheCollector: Sendable {
+    private struct State: @unchecked Sendable {
+        var data: Data?
+        var handle: FileHandle?
+        var isFinished = false
+    }
     private let fileURL: URL?
-    private var data: Data?
-    private var handle: FileHandle?
-    private var isFinished = false
+    private let state: OSAllocatedUnfairLock<State>
     init?(range: HTTPByteRange, cacheLimit: Int64) {
         guard range.length <= cacheLimit else { return nil }
         if range.length > 1_500_000 {
@@ -2776,40 +2785,56 @@ nonisolated final class VideoRangeStreamCacheCollector: @unchecked Sendable {
             FileManager.default.createFile(atPath: candidateURL.path, contents: nil)
             if let handle = try? FileHandle(forWritingTo: candidateURL) {
                 self.fileURL = candidateURL
-                self.handle = handle
-                self.data = nil
+                self.state = OSAllocatedUnfairLock(initialState: State(data: nil, handle: handle))
             } else {
                 self.fileURL = nil
-                self.handle = nil
-                self.data = Data()
+                self.state = OSAllocatedUnfairLock(initialState: State(data: Data(), handle: nil))
             }
         } else {
             self.fileURL = nil
-            self.handle = nil
             var buffer = Data()
             buffer.reserveCapacity(Int(range.length))
-            self.data = buffer
+            self.state = OSAllocatedUnfairLock(initialState: State(data: buffer, handle: nil))
         }
     }
     func append(_ chunk: Data) throws {
-        if let handle { try handle.write(contentsOf: chunk) } else { data?.append(chunk) }
+        try state.withLock { s in
+            guard !s.isFinished else { return }
+            if let handle = s.handle {
+                try handle.write(contentsOf: chunk)
+            } else {
+                s.data?.append(chunk)
+            }
+        }
     }
     func finish() throws -> VideoRangeStreamCachePayload? {
-        guard !isFinished else { return nil }
-        isFinished = true
-        if let handle {
-            try handle.close()
-            self.handle = nil
+        let outcome = state.withLock { s -> (handle: FileHandle?, data: Data?)? in
+            guard !s.isFinished else { return nil }
+            s.isFinished = true
+            let handle = s.handle
+            s.handle = nil
+            let data = s.data
+            s.data = nil
+            return (handle, data)
         }
-        return fileURL.map { .file($0) } ?? data.map { .data($0) }
+        guard let outcome else { return nil }
+        if let handle = outcome.handle {
+            try handle.close()
+        }
+        return fileURL.map { .file($0) } ?? outcome.data.map { .data($0) }
     }
     func cancel() {
-        guard !isFinished else { return }
-        isFinished = true
-        try? handle?.close()
-        handle = nil
+        let cleanup = state.withLock { s -> (shouldCleanup: Bool, handle: FileHandle?) in
+            guard !s.isFinished else { return (false, nil) }
+            s.isFinished = true
+            let handle = s.handle
+            s.handle = nil
+            s.data = nil
+            return (true, handle)
+        }
+        guard cleanup.shouldCleanup else { return }
+        try? cleanup.handle?.close()
         if let fileURL { try? FileManager.default.removeItem(at: fileURL) }
-        data = nil
     }
     deinit { cancel() }
 }

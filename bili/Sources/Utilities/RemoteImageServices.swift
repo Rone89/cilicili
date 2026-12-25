@@ -367,13 +367,13 @@ nonisolated enum RemoteImageDecodePool {
     }
 }
 
-nonisolated final class RemoteImageFastDiskCache: @unchecked Sendable {
+nonisolated final class RemoteImageFastDiskCache: Sendable {
     static let shared = RemoteImageFastDiskCache()
-    private struct Entry {
+    private struct Entry: Sendable {
         var bytes: Int
         var lastAccess: TimeInterval
     }
-    private struct IndexState {
+    private struct IndexState: Sendable {
         var isIndexed = false
         var entries: [String: Entry] = [:]
         var totalBytes = 0
@@ -1602,12 +1602,11 @@ nonisolated enum RemoteImageDiagnosticsSettings {
     }
 }
 
-nonisolated final class RemoteImageDiagnosticsRuntime: @unchecked Sendable {
+nonisolated final class RemoteImageDiagnosticsRuntime: Sendable {
     static let shared = RemoteImageDiagnosticsRuntime()
-    private let lock = NSLock()
-    private var enabled = RemoteImageDiagnosticsSettings.isEnabled()
-    var isEnabled: Bool { lock.withLock { enabled } }
-    func setEnabled(_ isEnabled: Bool) { lock.withLock { enabled = isEnabled } }
+    private let enabled = OSAllocatedUnfairLock(initialState: RemoteImageDiagnosticsSettings.isEnabled())
+    var isEnabled: Bool { enabled.withLock { $0 } }
+    func setEnabled(_ isEnabled: Bool) { enabled.withLock { $0 = isEnabled } }
 }
 
 nonisolated enum RemoteImageCDNFailoverPolicy {
@@ -1684,20 +1683,22 @@ nonisolated struct RemoteImageCDNDiagnosticsSnapshot: Sendable, Equatable {
     let degradedHosts: [RemoteImageCDNDegradedHost]
 }
 
-nonisolated final class RemoteImageCDNHealthMemory: @unchecked Sendable {
+nonisolated final class RemoteImageCDNHealthMemory: Sendable {
     static let shared = RemoteImageCDNHealthMemory()
-    private struct HostCounters {
+    private struct HostCounters: Sendable {
         var requestCount = 0, successCount = 0, transientFailureCount = 0, httpFailureCount = 0
         var decodeFailureCount = 0, otherFailureCount = 0, cancellationCount = 0
     }
-    private let lock = NSLock()
+    private struct State: Sendable {
+        var unhealthyUntilByHost: [String: Date] = [:]
+        var consecutiveFailuresByHost: [String: (count: Int, lastAt: Date)] = [:]
+        var totals = HostCounters()
+        var automaticSwitchCount = 0
+        var countersByHost: [String: HostCounters] = [:]
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
     private let failureTTL: TimeInterval
     private let failureThreshold: Int
-    private var unhealthyUntilByHost: [String: Date] = [:]
-    private var consecutiveFailuresByHost: [String: (count: Int, lastAt: Date)] = [:]
-    private var totals = HostCounters()
-    private var automaticSwitchCount = 0
-    private var countersByHost: [String: HostCounters] = [:]
     init(failureTTL: TimeInterval = RemoteImageCDNFailoverPolicy.failureTTL,
         failureThreshold: Int = RemoteImageCDNFailoverPolicy.failureThreshold) {
         self.failureTTL = max(failureTTL, 1)
@@ -1706,9 +1707,9 @@ nonisolated final class RemoteImageCDNHealthMemory: @unchecked Sendable {
     func orderedCandidates(for urls: [URL], now: Date = Date()) -> [URL] {
         let candidates = urls.removingDuplicates().flatMap(RemoteImageCDNFailoverPolicy.candidateURLs)
             .removingDuplicates()
-        let unhealthyHosts = lock.withLock { () -> Set<String> in
-            unhealthyUntilByHost = unhealthyUntilByHost.filter { $0.value > now }
-            return Set(unhealthyUntilByHost.keys)
+        let unhealthyHosts = state.withLock { s -> Set<String> in
+            s.unhealthyUntilByHost = s.unhealthyUntilByHost.filter { $0.value > now }
+            return Set(s.unhealthyUntilByHost.keys)
         }
         guard !unhealthyHosts.isEmpty else { return candidates }
         let isUnhealthy: (URL) -> Bool = { $0.host.map { unhealthyHosts.contains($0.lowercased()) } ?? false }
@@ -1719,86 +1720,91 @@ nonisolated final class RemoteImageCDNHealthMemory: @unchecked Sendable {
             RemoteImageDiagnosticsSettings.isRecordingEnabled
         else { return }
         let originalHost = originalURL.host?.lowercased()
-        lock.withLock {
-            totals.requestCount += 1
-            countersByHost[host, default: HostCounters()].requestCount += 1
-            if RemoteImageCDNFailoverPolicy.isEligible(originalURL), originalHost != host { automaticSwitchCount += 1 }
+        let isOriginalEligible = RemoteImageCDNFailoverPolicy.isEligible(originalURL)
+        state.withLock { s in
+            s.totals.requestCount += 1
+            s.countersByHost[host, default: HostCounters()].requestCount += 1
+            if isOriginalEligible, originalHost != host { s.automaticSwitchCount += 1 }
         }
     }
     func recordTransientFailure(for url: URL, now: Date = Date()) {
         guard RemoteImageCDNFailoverPolicy.isEligible(url), let host = url.host?.lowercased() else { return }
-        lock.withLock {
-            if RemoteImageDiagnosticsSettings.isRecordingEnabled {
-                totals.transientFailureCount += 1
-                countersByHost[host, default: HostCounters()].transientFailureCount += 1
+        let isRecording = RemoteImageDiagnosticsSettings.isRecordingEnabled
+        state.withLock { s in
+            if isRecording {
+                s.totals.transientFailureCount += 1
+                s.countersByHost[host, default: HostCounters()].transientFailureCount += 1
             }
-            let previous = consecutiveFailuresByHost[host]
+            let previous = s.consecutiveFailuresByHost[host]
             let nextCount =
                 (previous.map { now.timeIntervalSince($0.lastAt) <= failureTTL } ?? false) ? (previous?.count
                     ?? 0) + 1 : 1
             if nextCount >= failureThreshold {
-                unhealthyUntilByHost[host] = now.addingTimeInterval(failureTTL)
-                consecutiveFailuresByHost[host] = nil
-            } else { consecutiveFailuresByHost[host] = (count: nextCount, lastAt: now) }
+                s.unhealthyUntilByHost[host] = now.addingTimeInterval(failureTTL)
+                s.consecutiveFailuresByHost[host] = nil
+            } else { s.consecutiveFailuresByHost[host] = (count: nextCount, lastAt: now) }
         }
     }
-    func recordHTTPFailure(for url: URL) { recordCounter(for: url, \.httpFailureCount) }
-    func recordDecodeFailure(for url: URL) { recordCounter(for: url, \.decodeFailureCount) }
-    func recordOtherFailure(for url: URL) { recordCounter(for: url, \.otherFailureCount) }
-    func recordCancellation(for url: URL) { recordCounter(for: url, \.cancellationCount) }
+    func recordHTTPFailure(for url: URL) { recordCounter(for: url) { $0.httpFailureCount += 1 } }
+    func recordDecodeFailure(for url: URL) { recordCounter(for: url) { $0.decodeFailureCount += 1 } }
+    func recordOtherFailure(for url: URL) { recordCounter(for: url) { $0.otherFailureCount += 1 } }
+    func recordCancellation(for url: URL) { recordCounter(for: url) { $0.cancellationCount += 1 } }
     func recordSuccess(for url: URL) {
         guard RemoteImageCDNFailoverPolicy.isEligible(url), let host = url.host?.lowercased() else { return }
-        lock.withLock {
-            if RemoteImageDiagnosticsSettings.isRecordingEnabled {
-                totals.successCount += 1
-                countersByHost[host, default: HostCounters()].successCount += 1
+        let isRecording = RemoteImageDiagnosticsSettings.isRecordingEnabled
+        state.withLock { s in
+            if isRecording {
+                s.totals.successCount += 1
+                s.countersByHost[host, default: HostCounters()].successCount += 1
             }
-            unhealthyUntilByHost[host] = nil
-            consecutiveFailuresByHost[host] = nil
+            s.unhealthyUntilByHost[host] = nil
+            s.consecutiveFailuresByHost[host] = nil
         }
     }
     func diagnostics(now: Date = Date()) -> RemoteImageCDNDiagnosticsSnapshot {
-        lock.withLock {
-            unhealthyUntilByHost = unhealthyUntilByHost.filter { $0.value > now }
+        state.withLock { s in
+            s.unhealthyUntilByHost = s.unhealthyUntilByHost.filter { $0.value > now }
             let hosts = RemoteImageCDNFailoverPolicy.interchangeableHosts.map { host in
-                let c = countersByHost[host, default: HostCounters()]
+                let c = s.countersByHost[host, default: HostCounters()]
                 return RemoteImageCDNHostDiagnostics(host: host, requestCount: c.requestCount,
                     successCount: c.successCount, transientFailureCount: c.transientFailureCount,
                     httpFailureCount: c.httpFailureCount, decodeFailureCount: c.decodeFailureCount,
                     otherFailureCount: c.otherFailureCount, cancellationCount: c.cancellationCount)
             }
             let degradedHosts = RemoteImageCDNFailoverPolicy.interchangeableHosts.compactMap { host in
-                unhealthyUntilByHost[host].map {
+                s.unhealthyUntilByHost[host].map {
                     RemoteImageCDNDegradedHost(host: host, remainingTime: max(0, $0.timeIntervalSince(now)))
                 }
             }
-            return RemoteImageCDNDiagnosticsSnapshot(requestCount: totals.requestCount,
-                successCount: totals.successCount, transientFailureCount: totals.transientFailureCount,
-                httpFailureCount: totals.httpFailureCount, decodeFailureCount: totals.decodeFailureCount,
-                otherFailureCount: totals.otherFailureCount, cancellationCount: totals.cancellationCount,
-                automaticSwitchCount: automaticSwitchCount, hosts: hosts, degradedHosts: degradedHosts)
+            return RemoteImageCDNDiagnosticsSnapshot(requestCount: s.totals.requestCount,
+                successCount: s.totals.successCount, transientFailureCount: s.totals.transientFailureCount,
+                httpFailureCount: s.totals.httpFailureCount, decodeFailureCount: s.totals.decodeFailureCount,
+                otherFailureCount: s.totals.otherFailureCount, cancellationCount: s.totals.cancellationCount,
+                automaticSwitchCount: s.automaticSwitchCount, hosts: hosts, degradedHosts: degradedHosts)
         }
     }
     func resetDiagnostics() {
-        lock.withLock {
-            totals = HostCounters()
-            automaticSwitchCount = 0
-            countersByHost.removeAll()
+        state.withLock { s in
+            s.totals = HostCounters()
+            s.automaticSwitchCount = 0
+            s.countersByHost.removeAll()
         }
     }
     func reset() {
-        lock.withLock {
-            unhealthyUntilByHost.removeAll()
-            consecutiveFailuresByHost.removeAll()
+        state.withLock { s in
+            s.unhealthyUntilByHost.removeAll()
+            s.consecutiveFailuresByHost.removeAll()
         }
     }
-    private func recordCounter(for url: URL, _ keyPath: WritableKeyPath<HostCounters, Int>) {
+    private func recordCounter(for url: URL, _ update: @Sendable (inout HostCounters) -> Void) {
         guard RemoteImageCDNFailoverPolicy.isEligible(url), let host = url.host?.lowercased(),
             RemoteImageDiagnosticsSettings.isRecordingEnabled
         else { return }
-        lock.withLock {
-            totals[keyPath: keyPath] += 1
-            countersByHost[host, default: HostCounters()][keyPath: keyPath] += 1
+        state.withLock { s in
+            update(&s.totals)
+            var hostCounters = s.countersByHost[host, default: HostCounters()]
+            update(&hostCounters)
+            s.countersByHost[host] = hostCounters
         }
     }
 }

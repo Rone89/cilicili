@@ -1,4 +1,5 @@
 import XCTest
+import os
 
 @testable import bili
 
@@ -726,6 +727,113 @@ final class ResourceLoadingServicesTests: XCTestCase {
         XCTAssertEqual(playbackHeaders["Referer"], "https://www.bilibili.com/video/BV1")
         XCTAssertEqual(playbackHeaders["Cookie"], "SESSDATA=secret")
         XCTAssertNil(playbackHeaders["Origin"])
+    }
+    func testConcurrentHLSProxyFailureStoreLeaseAndPriorityHandleStateConsistency() async {
+        let store = HLSProxyFailureStore()
+        let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let allowedCategories: Set<HLSBridgeRemoteFailureCategory> = [.timeout, .network, .serverUnavailable]
+        await withTaskGroup(of: Void.self) { group in
+            for worker in 0..<16 {
+                group.addTask {
+                    let category: HLSBridgeRemoteFailureCategory =
+                        switch worker % 3 {
+                        case 0: .timeout
+                        case 1: .network
+                        default: .serverUnavailable
+                        }
+                    for step in 0..<200 {
+                        let now = baseDate.addingTimeInterval(Double(step) * 0.01)
+                        store.record(
+                            HLSBridgeFailureReason(
+                                layer: .remoteRange, category: category, statusCode: nil, urlHost: "cdn.example.test",
+                                rangeDescription: "0-15", underlyingDescription: "stress-\(worker)-\(step)"),
+                            now: now)
+                        if let recent = store.recentReason(maxAge: 12, now: now) {
+                            XCTAssertTrue(allowedCategories.contains(recent.category))
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertNotNil(store.recentReason(maxAge: 12, now: baseDate.addingTimeInterval(2)))
+        XCTAssertNil(store.recentReason(maxAge: 1, now: baseDate.addingTimeInterval(100)))
+
+        let lease = StartupPlayURLRequestLease()
+        XCTAssertTrue(lease.isActive)
+        let sawReactivation = await withTaskGroup(of: Bool.self) { group in
+            for worker in 0..<16 {
+                group.addTask {
+                    var seenInactive = false
+                    var reactivated = false
+                    for step in 0..<200 {
+                        if step == 50, worker.isMultiple(of: 2) { lease.invalidate() }
+                        let active = lease.isActive
+                        if !active {
+                            seenInactive = true
+                        } else if seenInactive {
+                            reactivated = true
+                        }
+                    }
+                    return reactivated
+                }
+            }
+            var anyReactivated = false
+            for await flag in group where flag { anyReactivated = true }
+            return anyReactivated
+        }
+        XCTAssertFalse(sawReactivation)
+        XCTAssertFalse(lease.isActive)
+
+        let priorityHandle = BiliNetworkTaskPriorityHandle(priority: URLSessionTask.lowPriority)
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let sampleTask = session.dataTask(with: URL(string: "https://example.invalid/priority")!)
+        priorityHandle.bind(task: sampleTask, fallbackPriority: 0.2)
+        await withTaskGroup(of: Void.self) { group in
+            for worker in 0..<12 {
+                group.addTask {
+                    for step in 0..<100 {
+                        let candidate = Float((worker + step) % 100) / 100.0
+                        if step.isMultiple(of: 2) {
+                            priorityHandle.promote(to: candidate)
+                        } else {
+                            let current = priorityHandle.currentPriority
+                            XCTAssertGreaterThanOrEqual(current, URLSessionTask.lowPriority)
+                            XCTAssertLessThanOrEqual(current, URLSessionTask.highPriority)
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(priorityHandle.currentPriority, URLSessionTask.highPriority, accuracy: 0.001)
+        XCTAssertEqual(sampleTask.priority, URLSessionTask.highPriority, accuracy: 0.001)
+        priorityHandle.unbind()
+        sampleTask.cancel()
+    }
+    func testCoalescedDiskPersistenceQueueCoalescesWritesAndMaintainsWaitOrdering() async {
+        let queue = CoalescedDiskPersistenceQueue(label: "cc.bili.tests.p4b-coalesced", delay: 0.08)
+        let recorded = OSAllocatedUnfairLock<[Int]>(initialState: [])
+        for value in 1...25 {
+            queue.scheduleWrite {
+                recorded.withLock { $0.append(value) }
+            }
+        }
+        await queue.waitForPendingOperations()
+        let firstBatch = recorded.withLock { $0 }
+        XCTAssertEqual(firstBatch.last, 25)
+        XCTAssertLessThan(firstBatch.count, 25)
+
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        XCTAssertEqual(recorded.withLock { $0 }, firstBatch)
+
+        for value in 26...30 {
+            queue.scheduleWrite {
+                recorded.withLock { $0.append(value) }
+            }
+            await queue.waitForPendingOperations()
+        }
+        let finalValues = recorded.withLock { $0 }
+        XCTAssertEqual(Array(finalValues.suffix(5)), [26, 27, 28, 29, 30])
     }
     private func playablePlayURLData(quality: Int) throws -> PlayURLData {
         let json = """
