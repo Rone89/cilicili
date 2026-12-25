@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1135`，本地检查点提交，未推送远端；最近远端合并提交 `f773d8b4` / PR #100 对应 Build `1131`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1136`，本地检查点提交，未推送远端；最近远端合并提交 `f773d8b4` / PR #100 对应 Build `1131`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,17 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：修复从合集手动切换选集后「相关推荐」一直停留在加载占位的问题，Build 1136）
+- **分支与版本**：全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1136`。
+- **问题根因**：合集选集（UGC 合集）里手动点选其它集走 `selectUgcSeasonEpisode(_:startsFromBeginning: false)` → `switchEpisodeContent(..., reloadsInlineContent: false)` → `applySwitchedVideoContent`。其中 `resetInlineStateForContentSwitch()` 会无条件清空 `related` 并把 `relatedState` 置为 `.idle`，而只有 `reloadsInlineContent == true`（播完自动切下一集）才调用 `scheduleRelatedLoadIfNeeded()`；手动选集路径跳过了该调度，`VideoDetailRelatedSection` 将 `.idle` 视为加载中，于是「相关推荐」永久显示骨架屏/转圈。评论由评论视图自行触发加载、上传主与互动由 `refreshDetailMetadata()` 补载，因此只有相关推荐卡住。
+- **已实现改动**：
+  1. `bili/Sources/Features/VideoDetail/VideoDetailEpisodeAndPageSelection.swift`：`selectUgcSeasonEpisode` 在 `switchEpisodeContent` 之后显式调用 `scheduleRelatedLoadIfNeeded()`（复用既有幂等守卫，自动连播路径不会重复请求）。
+  2. 新增回归测试 `biliTests/VideoDetailSeasonSwitchRelatedLoadTests.swift`：桩 `URLProtocol` 返回固定相关推荐列表，验证手动选集后立即排入相关推荐任务并最终进入 `.loaded`；同时桩掉网页播放兜底，避免测试触达真实网络。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone 18 Pro Max`，`-parallel-testing-enabled NO`）：
+  - 回归验证（红/绿）：临时移除修复时 `VideoDetailSeasonSwitchRelatedLoadTests` 失败（`related == []`、`relatedState == "idle"`）；恢复修复后与 `VideoDetailOwnerMenuTests`、`VideoPlaybackOrderPolicyTests` 同跑 **16/16 PASSED（0 失败）**。
+  - 未签名 Release IPA 已构建：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`2.2.4` Build `1136`，Bundle ID `com.rayc.cilicili`，SHA-256 `fd7c2f4311e2281424a120bad9ca9c30084a4cb35f53da384c30ab3f00970be6`）。
+- **真机验收**：已由用户导入真机验证，合集手动切换多集后「相关推荐」正常加载。
 
 ### 本轮更新（2026-12-25：底部边缘模糊开关扩展至全站所有底部渐进模糊页面，默认关闭、开启使用 Soft，Build 1135）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1135`。
