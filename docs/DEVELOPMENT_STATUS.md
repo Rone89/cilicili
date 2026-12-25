@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1165`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1166`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,23 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：首页推荐流纯 UIKit `UICollectionView` 改造 + 封面预取 `scale` 缓存键 100% 对齐 + CellStore O(Δ) 增量复用，Build 1166）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1166`。
+- **已实现改动**：
+  1. **首页推荐/热门流全面切至纯 UIKit `UICollectionView`**（新增 `bili/Sources/Features/Home/HomeFeedNativeCollectionViewCells.swift`、`bili/Sources/Features/Home/HomeFeedNativeCollectionViewHost.swift`，更新 `bili/Sources/Features/Home/HomeView.swift`）：
+     - 完整覆盖四套首页布局（双列融合、双列卡片、单列大图、单列紧凑卡片）与全部辅助态（「上次看到这里」双列卡片/单列分割胶囊、脉冲骨架屏、底部加载更多/失败重试胶囊、空态/失败态），零 `UIHostingController`、零 Auto Layout 抖动，全部采用手工 `layoutSubviews` + `HomeFeedNativeLayoutCalculator` 确定性算高（含单列 600 条标题高度缓存与像素网格取整防折行）；
+     - `HomeFeedNativeCollectionViewController` 通过 `setContentScrollView(collectionView, for: .all)`、`.automatic` 安全区适配及原生 `topEdgeEffect` / `bottomEdgeEffect` 直接对接 `NavigationStack` 顶部边缘模糊与根 `TabBar` 滚动收起（`.tabBarMinimizeBehavior(.onScrollDown)`）；
+     - 接入原生 `UIRefreshControl`（兼顾手动下拉与程序化点击底栏刷新）、`UICollectionViewDataSourcePrefetching`、高速甩动 `RemoteImageLoadSuppressionGate` 抑图、按压高光与 `VideoPlaybackStandbyPool` 预热/撤回清理，以及原生 `UIContextMenuConfiguration` + 活 Cell `UITargetedPreview`（消除旧 SwiftUI 方案每张卡额外挂 `UIButton` 与 `window.drawHierarchy` 截屏开销）和完整 VoiceOver 自定义操作；
+     - 布局切换走 `applySnapshotUsingReloadData`，反馈屏蔽/删除 1–6 条走平滑 Diffable 动画，加载更多追加与元信息回填走无闪烁局部更新（`reconfigureItems`）。
+  2. **修复首页封面预取 `scale` 缓存键失配 & 统一预取/展示入口**（`bili/Sources/Features/Home/HomeFeedPreload.swift`、`HomeFeedNativeCollectionViewCells.swift`）：
+     - 原 `HomeFeedMediaPreloadCoordinator` 调用 `RemoteImageCache.shared.prefetch` 时漏传 `scale`（默认 `1`），而显示端以 `displayScale`（`3`）查询 `RemoteImageDecodedMemoryStore`，且单列模式预取（`maxSide`）与 SwiftUI 展示（`exactCrop`）URL 风格不一致；
+     - 为 `HomeFeedCoverPrefetchProfile` 补齐 `resolvedDisplayScale`，并在 `HomeFeedMediaPreloadCoordinator`、`UICollectionViewDataSourcePrefetching` 与纯 UIKit 卡片 `HomeFeedNativeCoverRequest` 三处完全共享同一 `(url, fallbackURL, scale, targetPixelSize)` 缓存键，实现 100% 内存缓存命中。
+  3. **`HomeFeedCellStore` O(Δ) 增量追加快路径**（`bili/Sources/Features/Home/HomeFeedCards.swift`）：翻页追加时检测共享前缀直接复用既有 `[HomeVideoCellModel]` 并仅构建新增视频，避免 O(N) 字典重建。
+  4. **补齐专项回归测试**（新增 `biliTests/HomeFeedNativeCollectionViewTests.swift`）：覆盖四套布局零 `UIHostingView` 实测、四套布局×三种封面比例（16:9 / 16:10 / 4:3）预取缓存键 1:1 对齐、确定性高度与 Dynamic Type 适配、`HomeFeedCellStore` O(Δ) 增量复用及原生上下文菜单/VoiceOver 操作校验。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1166`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：6 组共 **39/39 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`HomeFeedNativeCollectionViewTests`（5/5）、`HomeFeedImagePrefetchPolicyTests`（4/4）、`HomeConsecutivePullRefreshTests`（4/4）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedSnapshotStorageTests`（13/13）、`HomeRecommendationFeedbackTests`（5/5）。
+- **待设备验收**：Build `1166` 随后安装至真机 `RCe2027` 实测（首页四套布局 120Hz 滑动、长按菜单预览、下拉刷新与底部 TabBar 滚动收起联动）。
 
 ### 本轮更新（2026-12-25：评论体系终极收尾——头像与九宫格预取/展示缓存键 100% 像素对齐 + 表情包后台 `byPreparingForDisplay()` 预解码，Build 1165）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1165`。

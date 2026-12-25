@@ -383,10 +383,7 @@ struct HomeView: View {
 struct HomeFeedScreenContent: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.appThemeTintColor) private var appTintColor
-    @Environment(\.displayScale) private var displayScale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     @Environment(\.restrictsHomeFeedLayoutToAdaptiveGrid) private var restrictsHomeFeedLayoutToAdaptiveGrid
     @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
@@ -396,7 +393,6 @@ struct HomeFeedScreenContent: View {
     @Binding var detailPath: NavigationPath
     let actionStore: HomeFeedScreenActionStore
     let launchConfiguration: HomeFeedLaunchConfiguration
-    @State private var viewportState = HomeFeedViewportState()
     private var effectiveLayout: HomeFeedLayout {
         let base = AdaptiveLayoutPolicy.effectiveHomeFeedLayout(
             runtimeSettings.homeFeedLayout, restrictsToAdaptiveGrid: restrictsHomeFeedLayoutToAdaptiveGrid)
@@ -470,33 +466,34 @@ struct HomeFeedScreenContent: View {
     }
     var body: some View {
         let layout = effectiveLayout
-        let metrics = viewportState.layoutMetrics(
-            for: layout, horizontalSizeClass: horizontalSizeClass, coverAspectRatio: videoCoverAspectRatio,
-            padGridColumnDensity: padGridColumnDensity, userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
-        let prefetchProfile = HomeFeedCoverPrefetchProfile.make(
-            layout: layout, metrics: metrics, displayScale: displayScale)
-        HomeFeedScrollView(
-            viewModel: viewModel, viewportState: $viewportState, scrollActions: actionStore.scroll,
-            nativeRefreshActionStore: actionStore.nativeRefresh, layout: layout
-        ) {
-            HomeFeedContentSection(
-                metrics: metrics, cells: viewModel.videoCells, lastSeenMarkerIndex: viewModel.lastSeenMarkerIndex,
-                isLoadingMore: viewModel.state.isLoading && !viewModel.isRefreshing && !viewModel.isUserRefreshing,
-                loadMoreErrorMessage: viewModel.loadMoreErrorMessage,
-                actions: contentActions, viewportHeight: viewportState.viewportHeight)
-        }.frame(maxWidth: .infinity, maxHeight: .infinity).task(id: prefetchProfile.cacheIdentity) {
-            viewModel.updateImagePrefetchProfile(prefetchProfile)
-        }.background(layout.homeFeedBackground).overlay(alignment: .top) { topBannerOverlay }.task {
+        HomeFeedNativeCollectionViewHost(
+            viewModel: viewModel,
+            scrollActions: actionStore.scroll,
+            layout: layout,
+            coverAspectRatio: videoCoverAspectRatio,
+            padGridColumnDensity: padGridColumnDensity,
+            actions: contentActions
+        )
+        .ignoresSafeArea()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .duoCoverFullWidthContainer()
+        .background(layout.homeFeedBackground)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .overlay(alignment: .top) { topBannerOverlay }
+        .task {
             runtimeSettings.bind(dependencies.libraryStore)
             await viewModel.loadInitial()
             actionStore.mode.openFirstDetailIfNeeded(
                 launch: launchConfiguration, detailPathIsEmpty: detailPath.isEmpty, videos: viewModel.videos,
                 appendDetailPath: { detailPath.append($0) })
-        }.onChange(of: viewModel.videos.first?.id) { _, _ in
+        }
+        .onChange(of: viewModel.videos.first?.id) { _, _ in
             actionStore.mode.openFirstDetailIfNeeded(
                 launch: launchConfiguration, detailPathIsEmpty: detailPath.isEmpty, videos: viewModel.videos,
                 appendDetailPath: { detailPath.append($0) })
-        }.navigationBarTitleDisplayMode(.inline).onAppear {
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
             StageOneBaselineMetricsStore.shared.markHomeFirstInteractive()
             actionStore.preload.resumeVisiblePreloadIfNeeded(context: preloadContext)
         }

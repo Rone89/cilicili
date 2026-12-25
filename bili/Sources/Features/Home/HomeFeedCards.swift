@@ -48,7 +48,46 @@ struct HomeVideoCellCacheEntry {
 
 struct HomeFeedCellStore {
     private var cache: [String: HomeVideoCellCacheEntry] = [:]
+    private var lastCells: [HomeVideoCellModel] = []
     mutating func update(with videos: [VideoItem]) -> [HomeVideoCellModel] {
+        if videos.isEmpty {
+            cache.removeAll(keepingCapacity: false)
+            lastCells.removeAll(keepingCapacity: false)
+            return []
+        }
+        // Fast O(Δ) path for pure append (loadMore) when prefix matches existing cells verbatim.
+        let existingCount = lastCells.count
+        if existingCount > 0, videos.count >= existingCount,
+            lastCells[0].id == videos[0].id,
+            lastCells[existingCount - 1].id == videos[existingCount - 1].id
+        {
+            var prefixMatches = true
+            for index in 0..<existingCount {
+                if lastCells[index].id != videos[index].id
+                    || HomeVideoCellSignature(video: lastCells[index].video)
+                        != HomeVideoCellSignature(video: videos[index])
+                {
+                    prefixMatches = false
+                    break
+                }
+            }
+            if prefixMatches {
+                if videos.count == existingCount {
+                    return lastCells
+                }
+                var extended = lastCells
+                extended.reserveCapacity(videos.count)
+                for index in existingCount..<videos.count {
+                    let video = videos[index]
+                    let signature = HomeVideoCellSignature(video: video)
+                    let cell = HomeVideoCellModel(video: video, index: index)
+                    cache[video.id] = HomeVideoCellCacheEntry(signature: signature, cell: cell)
+                    extended.append(cell)
+                }
+                lastCells = extended
+                return extended
+            }
+        }
         var nextCache = [String: HomeVideoCellCacheEntry](minimumCapacity: videos.count)
         let cells = videos.enumerated().map { index, video in
             let signature = HomeVideoCellSignature(video: video)
@@ -61,6 +100,7 @@ struct HomeFeedCellStore {
             return cell
         }
         cache = nextCache
+        lastCells = cells
         return cells
     }
 }

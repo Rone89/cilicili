@@ -52,6 +52,7 @@ nonisolated struct HomeFeedCoverPrefetchProfile: Equatable {
     private let size: CGSize
     private let displayScale: CGFloat
     private let maximumPixelLength: Int
+    var resolvedDisplayScale: CGFloat { max(displayScale, 1) }
     var targetPixelSize: Int {
         String.biliThumbnailMaxPixelSide(fitting: size, scale: displayScale, maximumPixelLength: maximumPixelLength)
     }
@@ -170,15 +171,17 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         resetImageLookaheadIfNeeded(for: videos)
         let isConservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
         let layout = effectiveHomeFeedLayout
+        let profile = imagePrefetchProfile ?? .fallback(for: layout)
         let plan = HomeFeedImagePrefetchPlan.make(
-            for: videos, profile: imagePrefetchProfile ?? .fallback(for: layout),
+            for: videos, profile: profile,
             limit: HomeFeedImagePrefetchPolicy.initialPrefetchLimit(layout: layout, isConservative: isConservative))
         guard !plan.coverSources.isEmpty else { return }
         let sources = plan.coverSources
         let targetSize = plan.coverTargetPixelSize
+        let scale = profile.resolvedDisplayScale
         imagePrefetchTask = Task(priority: .utility) {
             await RemoteImageCache.shared.prefetch(
-                sources, targetPixelSize: targetSize,
+                sources, scale: scale, targetPixelSize: targetSize,
                 maximumConcurrentLoads: HomeFeedImagePrefetchPolicy.maximumConcurrentLoads(
                     isConservative: isConservative))
         }
@@ -202,6 +205,7 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         imageLookaheadRequest = request
         let sources = plan.coverSources
         let targetSize = plan.coverTargetPixelSize
+        let scale = profile.resolvedDisplayScale
         let concurrency = HomeFeedImagePrefetchPolicy.maximumConcurrentLoads(isConservative: isConservative)
         imageLookaheadTask = Task(priority: .utility) { [weak self] in
             do { try await Task.sleep(nanoseconds: HomeFeedImagePrefetchPolicy.lookaheadDebounceNanoseconds()) } catch {
@@ -209,7 +213,7 @@ struct HomeFeedImageLookaheadRequest: Equatable {
             }
             guard !Task.isCancelled else { return }
             await RemoteImageCache.shared.prefetch(
-                sources, targetPixelSize: targetSize, maximumConcurrentLoads: concurrency)
+                sources, scale: scale, targetPixelSize: targetSize, maximumConcurrentLoads: concurrency)
             guard !Task.isCancelled, let self, self.imageLookaheadRequest == request else { return }
             self.imageLookaheadTask = nil
         }
