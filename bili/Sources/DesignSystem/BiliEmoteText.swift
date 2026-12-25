@@ -951,11 +951,45 @@ struct BiliEmoteRenderInput {
     private var vote: CommentVoteRef? { content?.vote }
     var cacheKey: String {
         let sep = "\u{1f}"
+        let rawEmotes = content?.emotes
+        let currentMentions = mentions
+        let currentTopics = topics
+        let isSimplePlainText =
+            (rawEmotes?.isEmpty ?? true) && inlineEmotes.isEmpty && currentMentions.isEmpty && currentTopics.isEmpty
+            && vote == nil && leadingName == nil && !showsLeadingUPBadge
+        if isSimplePlainText {
+            var result = String()
+            result.reserveCapacity(trimmedMessage.utf8.count + 96)
+            result.append("P")
+            result.append(sep)
+            result.append(trimmedMessage)
+            result.append(sep)
+            result.append(baseFont.fontName)
+            result.append(sep)
+            result.append(String(Double(baseFont.pointSize)))
+            result.append(sep)
+            result.append(textColor.rgbaCacheKey)
+            result.append(sep)
+            result.append(linkColor.rgbaCacheKey)
+            result.append(sep)
+            result.append(expandTintColor.rgbaCacheKey)
+            result.append(sep)
+            result.append(String(Double(emoteSize)))
+            result.append(sep)
+            result.append(String(lineLimit ?? -1))
+            result.append(sep)
+            result.append(String(Double(lineSpacing)))
+            result.append(sep)
+            result.append(String(timestampDurationLimitSeconds ?? -1))
+            return result
+        }
         var result = String()
-        result.reserveCapacity(trimmedMessage.utf8.count + 160)
+        result.reserveCapacity(trimmedMessage.utf8.count + 162)
+        result.append("R")
+        result.append(sep)
         result.append(trimmedMessage)
         result.append(sep)
-        if let rawEmotes = content?.emotes, !rawEmotes.isEmpty {
+        if let rawEmotes, !rawEmotes.isEmpty {
             let sorted = rawEmotes.map {
                 "\($0.key)=\($0.value.displayURL ?? ""):\($0.value.effectiveSizeScale)"
             }.sorted()
@@ -975,7 +1009,6 @@ struct BiliEmoteRenderInput {
             }
         }
         result.append(sep)
-        let currentMentions = mentions
         if !currentMentions.isEmpty {
             let sorted = currentMentions.map {
                 "\($0.text)=\($0.mid.map(String.init) ?? ""):\($0.url ?? "")"
@@ -986,7 +1019,6 @@ struct BiliEmoteRenderInput {
             }
         }
         result.append(sep)
-        let currentTopics = topics
         if !currentTopics.isEmpty {
             let sorted = currentTopics.map { "\($0.key)=\($0.value.link ?? "")" }.sorted()
             for (index, entry) in sorted.enumerated() {

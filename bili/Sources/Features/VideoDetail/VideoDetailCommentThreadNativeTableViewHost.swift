@@ -120,8 +120,8 @@ enum VideoDetailCommentThreadLayoutCalculator {
         var timeSize = CGSize.zero
         let emptyBodyInput = BiliEmoteRenderInput(
             content: nil, inlineEmotes: [:], plainText: nil, baseFont: typography.bodyFont,
-            textColor: UIColor(CommentPalette.bodyText), accentColor: appTintUIColor, linkColor: appTintUIColor,
-            expandTintColor: appTintUIColor, leadingName: nil, leadingNameColor: UIColor(CommentPalette.previewAuthorName),
+            textColor: CommentPalette.bodyTextUI, accentColor: appTintUIColor, linkColor: appTintUIColor,
+            expandTintColor: appTintUIColor, leadingName: nil, leadingNameColor: CommentPalette.previewAuthorNameUI,
             leadingNameFont: nil, showsLeadingUPBadge: false, emoteSize: typography.bodyEmoteSize, lineLimit: nil,
             lineSpacing: CommentTypography.bodyLineSpacing, timestampDurationLimitSeconds: videoDurationSeconds)
         var bodyInput = emptyBodyInput
@@ -178,12 +178,12 @@ enum VideoDetailCommentThreadLayoutCalculator {
                 inlineEmotes: [:],
                 plainText: nil,
                 baseFont: typography.bodyFont,
-                textColor: UIColor(CommentPalette.bodyText),
+                textColor: CommentPalette.bodyTextUI,
                 accentColor: appTintUIColor,
                 linkColor: appTintUIColor,
                 expandTintColor: appTintUIColor,
                 leadingName: nil,
-                leadingNameColor: UIColor(CommentPalette.previewAuthorName),
+                leadingNameColor: CommentPalette.previewAuthorNameUI,
                 leadingNameFont: nil,
                 showsLeadingUPBadge: false,
                 emoteSize: emoteSize,
@@ -196,7 +196,7 @@ enum VideoDetailCommentThreadLayoutCalculator {
             let bodyHeight = VideoDetailCommentNativeLayoutCalculator.measureAttributedTextHeight(
                 bodyAttributedText, width: bodyFullWidth, lineLimit: nil,
                 lineBreakMode: bodyInput.lineBreakMode, lineBreakStrategy: bodyInput.lineBreakStrategy,
-                fallbackLineHeight: typography.bodyFont.lineHeight)
+                fallbackLineHeight: typography.bodyFont.lineHeight, cacheKey: bodyRender.key)
             bodyFrame = CGRect(x: contentX, y: topY + headerHeight + 4, width: bodyFullWidth, height: bodyHeight)
             cursorY = bodyFrame.maxY
 
@@ -1714,7 +1714,7 @@ final class VideoDetailCommentThreadItemNativeTableViewCell: UITableViewCell, UI
             loadMissingEmotes(layout.bodyMissingImageURLs, for: layout.bodyInput, commentID: comment.id)
 
             if layout.showsTranslationToggle {
-                let tint = layout.isTranslated ? appTintUIColor : UIColor(CommentPalette.secondaryMeta)
+                let tint = layout.isTranslated ? appTintUIColor : CommentPalette.secondaryMetaUI
                 translationTitleLabel.font = typography.captionMediumFont
                 translationTitleLabel.textColor = tint
                 translationTitleLabel.text = layout.isTranslated ? "查看原文" : "翻译"
@@ -1822,7 +1822,7 @@ final class VideoDetailCommentThreadItemNativeTableViewCell: UITableViewCell, UI
         guard let typography = currentTypography else { return }
         let tint: UIColor = likeDisplayState.isLiked
             ? UIColor(currentEnvironment?.appTintColor ?? .pink)
-            : UIColor(CommentPalette.secondaryMeta)
+            : CommentPalette.secondaryMetaUI
         let iconName = likeDisplayState.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup"
         let cfg = UIImage.SymbolConfiguration(pointSize: typography.likeSymbolPointSize, weight: .medium)
         likeIconView.image = UIImage(systemName: iconName, withConfiguration: cfg)
@@ -2384,6 +2384,8 @@ struct VideoDetailCommentThreadTableViewHost: UIViewRepresentable {
         tableView.showsVerticalScrollIndicator = true
         tableView.showsHorizontalScrollIndicator = false
         tableView.keyboardDismissMode = .onDrag
+        tableView.topEdgeEffect.style = .soft
+        tableView.topEdgeEffect.isHidden = false
         tableView.delegate = context.coordinator
         tableView.prefetchDataSource = context.coordinator
         context.coordinator.attach(to: tableView)

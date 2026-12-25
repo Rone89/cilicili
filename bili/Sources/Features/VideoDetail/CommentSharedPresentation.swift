@@ -801,7 +801,7 @@ private struct CommentFreeCopySheet: View {
                         HStack(spacing: 12) { copyActionButtons }
                     }
                 }.padding(16)
-            }.appNativeSheetRootChrome(title: "自由选择与过滤") {
+            }.softTopScrollEdgeContainer().appNativeSheetRootChrome(title: "自由选择与过滤") {
                 dismiss()
             }
         }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)

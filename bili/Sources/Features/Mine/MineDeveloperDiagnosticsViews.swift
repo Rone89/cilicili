@@ -391,7 +391,7 @@ private struct PlayerPerformanceSampleGroupRow: View {
                 PlayerPerformanceMetricText.msCell(
                     "播放器首帧", group.averagePlayerFirstFrameMilliseconds, icon: "play.rectangle")
                 PlayerPerformanceMetricText.msCell("播放地址", group.averagePlayURLMilliseconds, icon: "link")
-                PlayerPerformanceMetricText.msCell("Prepare", group.averagePrepareMilliseconds, icon: "gearshape")
+                PlayerPerformanceMetricText.msCell("Prepare", group.averagePrepareMilliseconds, icon: "gear")
                 PlayerPerformanceMetricText.msCell(
                     "Seek 恢复", group.averageSeekRecoveryMilliseconds, icon: "speedometer")
                 let coverage = group.averageSeekBufferReadyCoveragePercent
@@ -444,7 +444,7 @@ private struct PlayerPerformanceSessionRow: View {
                 PlayerPerformanceMetricText.msCell(
                     "详情", session.detailLoadMilliseconds, icon: "doc.text.magnifyingglass")
                 PlayerPerformanceMetricText.msCell("播放地址", session.playURLMilliseconds, icon: "link")
-                PlayerPerformanceMetricText.msCell("Prepare", session.prepareMilliseconds, icon: "gearshape")
+                PlayerPerformanceMetricText.msCell("Prepare", session.prepareMilliseconds, icon: "gear")
                 PlayerPerformanceMetricText.msCell(
                     "续播 Seek", session.resumeApplyMilliseconds, icon: "clock.arrow.circlepath")
                 PlayerPerformanceMetricText.msCell(
@@ -568,7 +568,7 @@ private struct PlayerPerformanceEventRow: View {
         case .detailLoadStart, .detailLoaded: "doc.text.magnifyingglass"
         case .playURLStart, .playURLLoaded: "link"
         case .playerCreated: "play.rectangle"
-        case .prepareRequested, .mediaPrepared, .prepareReturned: "gearshape"
+        case .prepareRequested, .mediaPrepared, .prepareReturned: "gear"
         case .playRequested: "play.fill"
         case .firstFrame: "bolt.fill"
         case .startupBreakdown: "chart.bar.xaxis"

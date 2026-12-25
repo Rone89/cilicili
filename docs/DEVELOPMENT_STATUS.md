@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1162`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1163`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,21 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：全应用设置图标统一为 `gear` + 评论弹窗顶部 `.soft` 边缘效果 + 评论区第五阶段性能优化，Build 1163）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1163`。
+- **已实现改动**：
+  1. **全应用设置图标统一为 `gear`**（`LivePlayerAccessory.swift`、`MineDeveloperDiagnosticsViews.swift`、`PlayerCastSheet.swift`、`VideoDetailShellSurfaceHost.swift`）：将全仓剩余 6 处 `"gearshape"` 全部替换为 `"gear"`，`bili/Sources` 内已零残留 `gearshape`。
+  2. **评论弹窗顶部滚动边缘效果统一采用 `.soft`**（`VideoDetailCommentThreadNativeTableViewHost.swift`、`CommentSharedPresentation.swift`）：为纯 UIKit 楼中楼/查看对话 `VideoDetailCommentThreadTableView` 显式启用 `topEdgeEffect.style = .soft` 与 `topEdgeEffect.isHidden = false`，并为 `CommentFreeCopySheet` 补齐 `.softTopScrollEdgeContainer()`。
+  3. **评论区第五阶段主线程消峰优化**（`VideoDetailCommentNativeTableViewCell.swift`、`VideoDetailCommentThreadNativeTableViewHost.swift`、`VideoDetailCommentsTableViewHost.swift`、`BiliEmoteText.swift`）：
+     - 在 `VideoDetailCommentNativeLayoutCalculator` 中新增有界多行富文本算高缓存（`textHeightCache`，上限 600 条，覆盖主评论正文、内联折叠预览、楼中楼预览及楼中楼/对话弹窗正文），切换排序/刷新/重进时 O(1) 命中跳过 TextKit 折行；
+     - 将评论主表与楼中楼热路径中的全部 `UIColor(CommentPalette.*)` SwiftUI 桥接替换为静态 `CommentPalette.*UI` 单例，消除重复动态色桥接分配并提升 `UIColor.rgbaCacheKey` 缓存命中率；
+     - 为 `BiliEmoteRenderInput.cacheKey` 新增纯文本快路径（`P\u{1f}` 与富文本 `R\u{1f}` 前缀严格隔离），跳过空集合遍历与多余颜色锁查询；
+     - 在 `VideoDetailCommentsTableViewHost.tableView(_:prefetchRowsAt:)` 中增加滚动期有界预排版（每批最多 2 条、帧预算严格 ≤ 2ms），提前预热即将进入视口的新页评论布局与高度。
+  4. **补齐专项回归测试**（`biliTests/PhaseNineCommentRenderingAndTableOptimizationTests.swift`）：新增 `testCommentSheetSoftTopEdgeEffectTextHeightCacheAndPrefetchPrewarm`，校验楼中楼弹窗 `topEdgeEffect.style == .soft`、多行算高缓存命中、纯文本/富文本 `cacheKey` 前缀隔离及预排版预算上限。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1163`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：5 组共 **52/52 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`PhaseNineCommentRenderingAndTableOptimizationTests`（15/15）、`CommentPhaseThreeEnhancementTests`（2/2）、`DynamicInteractionAndDetailTests/testCommentsSkeletonFitsDuoSplitColumnWithoutEdgeClipping`（1/1）、`VideoPlaybackOrderPolicyTests`（22/22）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1163` 随后安装至真机 `RCe2027` 实测（全应用设置齿轮样式、楼中楼/对话弹窗顶部 `.soft` 柔和边缘模糊与连续滚动跟手度）。
 
 ### 本轮更新（2026-12-25：评论区第四阶段深层优化——Store 增量复用根治翻页 O(N) 重建 + 主评论/楼中楼提前无感预加载分页 + 富文本排版缓存扩容，Build 1162）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1162`。

@@ -167,6 +167,15 @@ struct VideoDetailCommentNativeMeasuredLayout {
         let label = UILabel()
         return label
     }()
+    private static let textHeightCache: NSCache<NSString, NSNumber> = {
+        let cache = NSCache<NSString, NSNumber>()
+        cache.countLimit = 600
+        return cache
+    }()
+    static var textHeightCacheHitCountForTesting = 0
+    static func clearTextHeightCache() {
+        textHeightCache.removeAllObjects()
+    }
 
     static func measure(
         displayItem: VideoDetailCommentDisplayItem,
@@ -219,12 +228,12 @@ struct VideoDetailCommentNativeMeasuredLayout {
             inlineEmotes: [:],
             plainText: nil,
             baseFont: typography.bodyFont,
-            textColor: UIColor(CommentPalette.bodyText),
+            textColor: CommentPalette.bodyTextUI,
             accentColor: appTintUIColor,
             linkColor: appTintUIColor,
             expandTintColor: appTintUIColor,
             leadingName: nil,
-            leadingNameColor: UIColor(CommentPalette.previewAuthorName),
+            leadingNameColor: CommentPalette.previewAuthorNameUI,
             leadingNameFont: nil,
             showsLeadingUPBadge: false,
             emoteSize: typography.bodyEmoteSize,
@@ -238,10 +247,12 @@ struct VideoDetailCommentNativeMeasuredLayout {
                 bodyRender, width: bodyFullWidth, lineLimit: collapseLineLimit, tint: appTintUIColor)
         }()
         let resolvedBodyAttr = inlinePreview ?? bodyRender.attributedString
+        let bodyHeightCacheKey =
+            inlinePreview != nil ? "\(bodyRender.key)|inline|\(collapseLineLimit)" : bodyRender.key
         let bodyHeight = measureAttributedTextHeight(
             resolvedBodyAttr, width: bodyFullWidth, lineLimit: effectiveLineLimit,
             lineBreakMode: bodyInput.lineBreakMode, lineBreakStrategy: bodyInput.lineBreakStrategy,
-            fallbackLineHeight: typography.bodyFont.lineHeight)
+            fallbackLineHeight: typography.bodyFont.lineHeight, cacheKey: bodyHeightCacheKey)
         let bodyY = topY + headerHeight + 4
         let bodyFrame = CGRect(x: contentX, y: bodyY, width: bodyFullWidth, height: bodyHeight)
         var cursorY = bodyFrame.maxY
@@ -321,7 +332,7 @@ struct VideoDetailCommentNativeMeasuredLayout {
                     let w = ceil((text as NSString).size(withAttributes: [.font: typography.caption2MediumFont]).width) + 14
                     chipSpecs.append(
                         VideoDetailCommentNativeChipSpec(
-                            title: text, textColor: UIColor(CommentPalette.secondaryMeta),
+                            title: text, textColor: CommentPalette.secondaryMetaUI,
                             backgroundColor: .secondarySystemFill, cornerRadius: chipH * 0.5,
                             frame: CGRect(x: chipX, y: 0, width: w, height: chipH), jumpURL: nil))
                     chipX += w + 6
@@ -466,12 +477,12 @@ struct VideoDetailCommentNativeMeasuredLayout {
                         inlineEmotes: [:],
                         plainText: nil,
                         baseFont: typography.replyBodyFont,
-                        textColor: UIColor(CommentPalette.bodyText),
+                        textColor: CommentPalette.bodyTextUI,
                         accentColor: appTintUIColor,
                         linkColor: appTintUIColor,
                         expandTintColor: appTintUIColor,
                         leadingName: reply.member?.uname ?? "未知用户",
-                        leadingNameColor: UIColor(CommentPalette.previewAuthorName),
+                        leadingNameColor: CommentPalette.previewAuthorNameUI,
                         leadingNameFont: typography.replyNameFont,
                         showsLeadingUPBadge: isOwner,
                         emoteSize: typography.replyEmoteSize,
@@ -483,7 +494,7 @@ struct VideoDetailCommentNativeMeasuredLayout {
                         replyRender.attributedString, width: innerWidth, lineLimit: previewLineLimit,
                         lineBreakMode: previewLineLimit != nil ? .byTruncatingTail : replyInput.lineBreakMode,
                         lineBreakStrategy: replyInput.lineBreakStrategy,
-                        fallbackLineHeight: typography.replyBodyFont.lineHeight)
+                        fallbackLineHeight: typography.replyBodyFont.lineHeight, cacheKey: replyRender.key)
                     let frame = CGRect(x: hPad, y: innerY, width: innerWidth, height: replyH)
                     replyPreviewSpecs.append(
                         VideoDetailCommentNativeReplyPreviewSpec(
@@ -583,14 +594,32 @@ struct VideoDetailCommentNativeMeasuredLayout {
         lineLimit: Int?,
         lineBreakMode: NSLineBreakMode,
         lineBreakStrategy: NSParagraphStyle.LineBreakStrategy,
-        fallbackLineHeight: CGFloat
+        fallbackLineHeight: CGFloat,
+        cacheKey: String? = nil
     ) -> CGFloat {
         guard attributedText.length > 0 else { return ceil(fallbackLineHeight) }
+        let widthBucket = Int(ceil(width))
+        let fullCacheKey: NSString? =
+            if let cacheKey, !cacheKey.isEmpty {
+                "\(cacheKey)|\(widthBucket)|\(lineLimit ?? -1)|\(lineBreakMode.rawValue)|\(lineBreakStrategy.rawValue)"
+                    as NSString
+            } else {
+                nil
+            }
+        if let fullCacheKey, let cached = textHeightCache.object(forKey: fullCacheKey) {
+            textHeightCacheHitCountForTesting += 1
+            return CGFloat(cached.doubleValue)
+        }
         let raw = attributedText.string
+        let resolvedHeight: CGFloat
         if !raw.contains("\u{FFFC}"), !raw.contains("\n"), !raw.contains("\r") {
             let singleLineSize = attributedText.size()
             if singleLineSize.width <= floor(width) - 4 {
-                return max(ceil(singleLineSize.height), ceil(fallbackLineHeight))
+                resolvedHeight = max(ceil(singleLineSize.height), ceil(fallbackLineHeight))
+                if let fullCacheKey {
+                    textHeightCache.setObject(NSNumber(value: Double(resolvedHeight)), forKey: fullCacheKey)
+                }
+                return resolvedHeight
             }
         }
         sizingLabel.numberOfLines = lineLimit ?? 0
@@ -598,7 +627,11 @@ struct VideoDetailCommentNativeMeasuredLayout {
         sizingLabel.lineBreakStrategy = lineBreakStrategy
         sizingLabel.attributedText = attributedText
         let measured = sizingLabel.sizeThatFits(CGSize(width: ceil(width), height: .greatestFiniteMagnitude))
-        return max(ceil(measured.height), ceil(fallbackLineHeight))
+        resolvedHeight = max(ceil(measured.height), ceil(fallbackLineHeight))
+        if let fullCacheKey {
+            textHeightCache.setObject(NSNumber(value: Double(resolvedHeight)), forKey: fullCacheKey)
+        }
+        return resolvedHeight
     }
 }
 
@@ -905,7 +938,7 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
         avatarImageView.isUserInteractionEnabled = false
         avatarControl.addSubview(avatarImageView)
 
-        authorLabel.textColor = UIColor(CommentPalette.authorName)
+        authorLabel.textColor = CommentPalette.authorNameUI
         authorLabel.numberOfLines = 1
         authorLabel.lineBreakMode = .byTruncatingTail
         authorLabel.isUserInteractionEnabled = false
@@ -918,7 +951,7 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
 
         pinnedBadgeLabel.text = "置顶"
         pinnedBadgeLabel.textAlignment = .center
-        pinnedBadgeLabel.textColor = UIColor(CommentPalette.secondaryMeta)
+        pinnedBadgeLabel.textColor = CommentPalette.secondaryMetaUI
         pinnedBadgeLabel.backgroundColor = .secondarySystemFill
         pinnedBadgeLabel.layer.cornerRadius = 4
         pinnedBadgeLabel.layer.cornerCurve = .continuous
@@ -926,7 +959,7 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
         pinnedBadgeLabel.isUserInteractionEnabled = false
         contentView.addSubview(pinnedBadgeLabel)
 
-        timeLabel.textColor = UIColor(CommentPalette.secondaryMeta)
+        timeLabel.textColor = CommentPalette.secondaryMetaUI
         timeLabel.numberOfLines = 1
         timeLabel.isUserInteractionEnabled = false
         contentView.addSubview(timeLabel)
@@ -1184,7 +1217,7 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
         // Translation toggle
         translationControl.isHidden = !layout.showsTranslationToggle
         if layout.showsTranslationToggle {
-            let tint = layout.isTranslated ? appTintUIColor : UIColor(CommentPalette.secondaryMeta)
+            let tint = layout.isTranslated ? appTintUIColor : CommentPalette.secondaryMetaUI
             translationTitleLabel.font = typography.captionMediumFont
             translationTitleLabel.textColor = tint
             translationTitleLabel.text = layout.isTranslated ? "查看原文" : "翻译"
@@ -1283,7 +1316,7 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
 
     private func refreshLikeAppearance() {
         guard let typography = currentTypography, let env = currentEnvironment else { return }
-        let tint = likeDisplayState.isLiked ? UIColor(env.appTintColor) : UIColor(CommentPalette.secondaryMeta)
+        let tint = likeDisplayState.isLiked ? UIColor(env.appTintColor) : CommentPalette.secondaryMetaUI
         let symbolName = likeDisplayState.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup"
         let cfg = UIImage.SymbolConfiguration(pointSize: typography.likeSymbolPointSize, weight: .medium, scale: .small)
         likeIconView.image = UIImage(systemName: symbolName, withConfiguration: cfg)
@@ -1557,7 +1590,7 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
 
         replyCountControl.isHidden = !layout.showsReplyCountAction
         if layout.showsReplyCountAction {
-            let actionColor = layout.replyCountIsUpReplied ? appTintUIColor : UIColor(CommentPalette.replyAction)
+            let actionColor = layout.replyCountIsUpReplied ? appTintUIColor : CommentPalette.replyActionUI
             let bubbleCfg = UIImage.SymbolConfiguration(
                 pointSize: typography.replyActionFont.pointSize, weight: .medium)
             replyCountIconView.image = UIImage(

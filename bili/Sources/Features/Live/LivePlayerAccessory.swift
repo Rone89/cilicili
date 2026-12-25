@@ -123,7 +123,7 @@ struct LiveRoomToolbarQuickActions: ToolbarContent {
             Button {
                 viewModel.isShowingPortraitPlaybackSettings = true
             } label: {
-                Label("播放设置", systemImage: "gearshape")
+                Label("播放设置", systemImage: "gear")
             }
             .tint(.primary)
             .accessibilityLabel("播放设置")

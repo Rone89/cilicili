@@ -3773,7 +3773,7 @@ private struct VideoDetailTrailingDanmakuAndMoreControlsGroup: View {
                     width: metrics.controlHeight, height: metrics.controlHeight)
                 Color.white.opacity(0.28).frame(width: 0.5, height: metrics.controlHeight * 0.44)
                 SurfaceOnlyUIKitMoreControlsButton(
-                    metrics: metrics, systemImageName: "gearshape", onPressBegan: onMorePressBegan,
+                    metrics: metrics, systemImageName: "gear", onPressBegan: onMorePressBegan,
                     onPressEnded: onMorePressEnded, action: onMoreAction
                 ).frame(width: metrics.controlHeight, height: metrics.controlHeight).accessibilityLabel("更多播放设置")
             }.padding(.horizontal, 4).biliPlayerLegibleClearGlass(interactive: true, in: Capsule())

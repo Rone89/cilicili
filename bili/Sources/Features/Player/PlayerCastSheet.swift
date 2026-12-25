@@ -3439,7 +3439,7 @@ struct PlayerCastSheet: View {
                                         Haptics.light()
                                         openURL(settingsURL)
                                     } label: {
-                                        Label("打开系统设置", systemImage: "gearshape")
+                                        Label("打开系统设置", systemImage: "gear")
                                             .font(.caption.weight(.semibold))
                                             .foregroundStyle(Color(.systemBackground))
                                             .padding(.horizontal, 12)

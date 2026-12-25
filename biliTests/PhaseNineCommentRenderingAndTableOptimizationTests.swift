@@ -1218,6 +1218,81 @@ import XCTest
         XCTAssertEqual(BiliEmoteCacheBudget.renderCostLimit, 24 * 1024 * 1024)
     }
 
+    func testCommentSheetSoftTopEdgeEffectTextHeightCacheAndPrefetchPrewarm() async throws {
+        // 1. Multi-line text height cache hit
+        VideoDetailCommentNativeLayoutCalculator.clearTextHeightCache()
+        let hitsBefore = VideoDetailCommentNativeLayoutCalculator.textHeightCacheHitCountForTesting
+        let font = UIFont.systemFont(ofSize: 15)
+        let multiAttr = NSAttributedString(
+            string: "第一行多行评论正文内容测试\n第二行多行评论正文内容测试\n第三行多行评论正文内容测试",
+            attributes: [.font: font])
+        let h1 = VideoDetailCommentNativeLayoutCalculator.measureAttributedTextHeight(
+            multiAttr, width: 300, lineLimit: 6, lineBreakMode: .byWordWrapping, lineBreakStrategy: .pushOut,
+            fallbackLineHeight: font.lineHeight, cacheKey: "unit-multiline-1")
+        let h2 = VideoDetailCommentNativeLayoutCalculator.measureAttributedTextHeight(
+            multiAttr, width: 300, lineLimit: 6, lineBreakMode: .byWordWrapping, lineBreakStrategy: .pushOut,
+            fallbackLineHeight: font.lineHeight, cacheKey: "unit-multiline-1")
+        XCTAssertEqual(h1, h2, accuracy: 0.01)
+        XCTAssertEqual(VideoDetailCommentNativeLayoutCalculator.textHeightCacheHitCountForTesting, hitsBefore + 1)
+
+        // 2. Plain vs rich BiliEmoteRenderInput cacheKey prefix isolation
+        let plainInput = BiliEmoteRenderInput(
+            content: CommentContent(message: "测试文本"), inlineEmotes: [:], plainText: nil, baseFont: font,
+            textColor: CommentPalette.bodyTextUI, accentColor: .systemPink, linkColor: .systemPink,
+            leadingName: nil, leadingNameColor: CommentPalette.previewAuthorNameUI, leadingNameFont: nil,
+            emoteSize: 20, lineLimit: 6, lineSpacing: 3)
+        let richInput = BiliEmoteRenderInput(
+            content: CommentContent(message: "测试文本"), inlineEmotes: [:], plainText: nil, baseFont: font,
+            textColor: CommentPalette.bodyTextUI, accentColor: .systemPink, linkColor: .systemPink,
+            leadingName: "作者", leadingNameColor: CommentPalette.previewAuthorNameUI, leadingNameFont: font,
+            emoteSize: 20, lineLimit: 6, lineSpacing: 3)
+        XCTAssertTrue(plainInput.cacheKey.hasPrefix("P\u{1f}"))
+        XCTAssertTrue(richInput.cacheKey.hasPrefix("R\u{1f}"))
+        XCTAssertNotEqual(plainInput.cacheKey, richInput.cacheKey)
+
+        // 3. Comment reply sheet pure UIKit UITableView enforces .soft top scroll edge effect
+        let suiteName = "PhaseFiveSoftEdgeTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let dependencies = AppDependencies()
+        let root = Comment(rpid: 1, content: CommentContent(message: "主评"))
+        let snap = VideoDetailCommentThreadRepliesSnapshot(
+            state: .loaded, replies: [], replyDisplays: [], hasMoreReplies: false, foldCard: nil,
+            isLoadingFoldedReplies: false)
+        let env = VideoDetailCommentThreadCellEnvironment(
+            dependencies: dependencies, libraryStore: libraryStore, appTintColor: .pink, ownerMID: nil,
+            commentLikeTarget: nil, commentTimestampJumpContext: nil, commentModerationContext: nil,
+            commentActionCoordinator: nil, openAppURL: nil, openVideoOwnerRoute: nil, replyToComment: nil,
+            replyChainProvider: nil, reduceMotion: true)
+        let threadHost = VideoDetailCommentThreadTableViewHost(
+            mode: .replies(
+                rootComment: root, snapshot: snap, totalReplyCount: 0, selectedSort: .hot, isTreeMode: false,
+                isLoadingAllForTree: false, treeProgress: 0, treeNodes: [], collapsedNodeIDs: [],
+                highlightedReplyID: nil, anchorHighlightTrigger: 0, focusedNodeID: nil, focusScrollRevision: 0,
+                scrollTargetID: nil, scrollRequestToken: 0, scrollAnimated: false, selectSort: { _ in },
+                showDialog: { _ in }, onToggleCollapse: { _ in }, onFocusParent: { _ in }, reload: {}, loadMore: {},
+                loadFolded: {}),
+            horizontalPadding: 16, cellEnvironment: env)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        let hostVC = UIHostingController(rootView: threadHost)
+        window.rootViewController = hostVC
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        window.layoutIfNeeded()
+        await Task.yield()
+        let threadTable = try XCTUnwrap(findTableView(in: hostVC.view) as? VideoDetailCommentThreadTableView)
+        XCTAssertEqual(threadTable.topEdgeEffect.style, .soft)
+        XCTAssertFalse(threadTable.topEdgeEffect.isHidden)
+
+        // 4. Prefetch prewarm policy budget bounds
+        XCTAssertEqual(VideoDetailCommentHeightSeedingPolicy.prefetchMaxPrewarmRows, 2)
+        XCTAssertLessThanOrEqual(VideoDetailCommentHeightSeedingPolicy.prefetchFrameBudgetSeconds, 0.0025)
+    }
+
     private func findTableView(in root: UIView) -> UITableView? {
         if let table = root as? UITableView { return table }
         for child in root.subviews {

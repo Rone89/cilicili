@@ -1336,6 +1336,21 @@ import UIKit
                 comments.append(displayItem.comment)
             }
             scheduleMediaPrefetch(commentIDs: commentIDs, comments: comments)
+            let width = tableView.bounds.width
+            guard VideoDetailCommentHeightSeedingPolicy.shouldSeedOffscreen(isActive: props.isActive, width: width)
+            else { return }
+            let startTime = CACurrentMediaTime()
+            var prewarmed = 0
+            for id in commentIDs {
+                guard prewarmed < VideoDetailCommentHeightSeedingPolicy.prefetchMaxPrewarmRows else { break }
+                let item = Item.comment(id)
+                guard seededHeights[item] == nil else { continue }
+                measureSeedHeight(for: item, width: width)
+                prewarmed += 1
+                if CACurrentMediaTime() - startTime >= VideoDetailCommentHeightSeedingPolicy.prefetchFrameBudgetSeconds {
+                    break
+                }
+            }
         }
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             guard !isApplyingSwipeScrollOffset else { return }
@@ -1462,6 +1477,8 @@ nonisolated enum VideoDetailCommentHeightSeedingPolicy {
     static let deferredChunkSize = 4
     static let deferredChunkSleepNanoseconds: UInt64 = 16_000_000
     static let deferredChunkFrameBudgetSeconds: CFTimeInterval = 0.003
+    static let prefetchMaxPrewarmRows = 2
+    static let prefetchFrameBudgetSeconds: CFTimeInterval = 0.002
     static func shouldSeedOffscreen(isActive: Bool, width: CGFloat) -> Bool {
         isActive && width > 10
     }
