@@ -28,6 +28,7 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
     let coverAspectRatio: VideoCoverAspectRatio
     let padGridColumnDensity: PadGridColumnDensity
     let actions: HomeFeedContentActions
+    var onScrollOffsetChange: ((CGFloat) -> Void)? = nil
 
     func makeUIViewController(context: Context) -> HomeFeedNativeCollectionViewController {
         HomeFeedNativeCollectionViewController(props: makeProps())
@@ -66,7 +67,8 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
             actions: actions,
             topScrollRequestID: scrollActions.topScrollRequestID,
             topScrollRequestIsAnimated: scrollActions.topScrollRequestIsAnimated,
-            programmaticRefreshRequestID: scrollActions.programmaticRefreshRequestID
+            programmaticRefreshRequestID: scrollActions.programmaticRefreshRequestID,
+            onScrollOffsetChange: onScrollOffsetChange
         )
     }
 }
@@ -94,6 +96,7 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
         let topScrollRequestID: Int
         let topScrollRequestIsAnimated: Bool
         let programmaticRefreshRequestID: Int
+        var onScrollOffsetChange: ((CGFloat) -> Void)? = nil
     }
 
     nonisolated enum Item: Hashable, Sendable {
@@ -148,6 +151,7 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
     private var lastProgrammaticRefreshRequestID: Int
     private var lastRootTabScrollRequest: RootTabScrollRequest?
     private var lastTitleScrollSample: HomeTitleScrollSample?
+    private var lastReportedRawScrollOffset: CGFloat?
     private var isAtTop = true
     private var lastScrollY: CGFloat = 0
     private var lastScrollTime: CFTimeInterval = 0
@@ -1102,6 +1106,12 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         let insetsTop = scrollView.adjustedContentInset.top
         let sum = scrollView.contentOffset.y + insetsTop
+        if let onScrollOffsetChange = props.onScrollOffsetChange,
+            lastReportedRawScrollOffset.map({ abs($0 - sum) > 0.5 }) ?? true
+        {
+            lastReportedRawScrollOffset = sum
+            onScrollOffsetChange(sum)
+        }
         let sample = HomeTitleScrollSample.quantized(sum: sum, insetsTop: insetsTop)
         if sample != lastTitleScrollSample {
             lastTitleScrollSample = sample

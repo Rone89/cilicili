@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1167`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1168`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,25 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：P0 架构清理——移除纯 UIKit 迁移后残留的旧版 SwiftUI 死代码，并全量 `#if DEBUG` 隔离 Release 包中的 UI 测试桩，Build 1168）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1168`。
+- **已实现改动**（共 12 个源码/工程文件，净减 `880` 行：`+84 / -964`）：
+  1. **Release 包全量 `#if DEBUG` 隔离 UI 测试桩**（`bili/Sources/App/UITestFixtures/UITestFixtureRootView.swift`、`bili/Sources/App/JKBiliApp.swift`、`bili/Sources/App/AppDependencies.swift`）：
+     - 将 `UITestFixtureRootView.swift` 全文（含全部 21 个 `UITestFixtureScenario` case、含 `try!` 的 `FixtureSupport`、模拟网络/渲染桩及此前漏加宏隔离的 `danmaku` / `dynamicDetail` / `fullscreen` / `commentAction` / `historyBack` 5 套夹具）置于顶层 `#if DEBUG ... #endif` 保护之下；
+     - 在 `JKBiliApp` 与 `AppDependencies` 中以 `#if DEBUG` 隔离测试桩入口，Release 直接进入 `ProductionMainInterfaceHost()` 且不再链接任何 UI 测试夹具代码。
+  2. **清理首页、动态评论与视频详情纯 UIKit 迁移后残留的零引用 SwiftUI 死代码**：
+     - `bili/Sources/Features/Home/HomeFeedCards.swift`（`-312` 行）与 `HomeFeedScrollView.swift`（`-165` 行）：删除已退出生产路径的 `HomeFeedContentSection`、`HomeFeedSingleColumnCard`、`HomeFeedDoubleColumnCard`、`HomeFeedLoadMoreRetryFooter`、`HomeFeedLastSeenMarkerCard`、`HomeLastSeenMarkerButtonStyle`、`homeLoadMoreTask` / `homeFeedCardLifecycle`、`HomeFeedScrollView`、`HomeScrollsToTopBehavior`、`HomeNativeRefreshActionReader`、`HomeFeedBottomSafeAreaPadding`、`HomeFeedScrollAnchor`、`HomeFeedViewportGeometry`（完整保留仍被每日必看与 UP 主空间复用的 `HomeFeedSkeletonSection`、`HomeFeedVideoCardButton`、`HomeFeedVideoCardLabel` 及布局/状态模型）；
+     - 将 `UITestHomeFeedbackFixtureView` 与 `UITestRootTabScrollFixtureView` 从已废弃的 `HomeFeedScrollView` 迁移至原生 `ScrollView` 与真实生产 `HomeFeedNativeCollectionViewHost`（为 `HomeFeedNativeCollectionViewHost` 增加默认 `nil` 的可选 `onScrollOffsetChange` 回调）；
+     - `bili/Sources/Features/Dynamic/DynamicComments.swift`（`-289` 行）与 `CommentSharedPresentation.swift`（`-73` 行）：删除零引用的 `DynamicCommentRepliesContent`、`DynamicCommentDialogContent`、`DynamicCommentReplyAuthorLine`、`DynamicCommentReplyRowBody`、`DynamicCommentReplyRootView`、`DynamicCommentReplyDetailRow`、`DynamicCommentDialogRow` 与 `CommentThreadedNodeRow`（保留 `ArticleDetailView` 仍在复用的 `DynamicCommentsSheetContent`）；
+     - `bili/Sources/Features/VideoDetail/VideoDetailRelatedCollectionViewHost.swift`（`-39` 行）、`VideoDetailCommentsSectionView.swift`（`-21` 行）、`VideoDetailCommentSheets.swift`（`-14` 行）：删除零注册的过渡宿主 `VideoDetailHostingCollectionViewCell` / `VideoDetailAnyCollectionCell`、零引用的 `CommentErrorView` 及 `CommentReplyItemRowBody` 死分支参数。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1168`）：
+  - **Release 编译与符号隔离验证**（`-configuration Release`，`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`）：`** BUILD SUCCEEDED **`（本次修改文件 0 warning / 0 error）；`nm -arch arm64` 扫描 `bili.app/bili` 全量 `225,109` 个符号，`UITestFixture` / `FixtureSupport` / `BaseFixtureURLProtocol` 等测试桩符号匹配数为 **`0`**。
+  - **Debug 单元测试**（经用户确认使用已启动的 `iPhone Duo` / `iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：10 组核心测试集全部通过——`HomeFeedNativeCollectionViewTests`（5/5）、`HomeFeedModeSwitchTests`（8/8）、`PhaseEightFeedScrollAndRichTextOptimizationTests`（5/5）、`PhaseNineCommentRenderingAndTableOptimizationTests`（17/17）、`DailyPicksTests`（38/38）、`VideoPlaybackOrderPolicyTests`（22/22）、`VideoStartupP0OptimizationTests`（52/52）、`AppleHIGPartTwoNavigationAndGlassTests`（6/6）、`AppleHIGPartFifteenCraftTests`（4/4）、`RootTabBarVisibilityTests`（27 passed, 1 skipped, 0 failed）。
+  - **Debug UI 夹具冒烟测试**（同模拟器）：`CommentActionFlowUITests/testReplyActionOpensComposer`、`VideoHistoryBackUITests/testShortTapPopsToRoot` 及 `HomeRecommendationFeedbackUITests` 短按/取消屏蔽/滚动不误触菜单用例全部通过。
+- **待后续推进与待设备验收**：
+  - 待后续推进：P1（下沉 UIKit 公共底座：`BiliNativeRemoteImageView`、`UIColor.biliMultipliedAlpha` 全局化及修复 `VideoDetailActionsNativeCollectionViewCell` 描边透明度、主评论与楼中楼 Cell 共用子组件）、P2（拆分 5,000+ 行巨型文件）、P3（高频 `@Published` 状态与手工 `JSONSerialization` 治理）；
+  - 待设备验收：Build `1168` 尚未安装至真机 `RCe2027`（纯死代码移除与 Release 测试桩隔离，生产 UI 渲染路径零行为变更）。
 
 ### 本轮更新（2026-12-25：修复纯 UIKit 首页视觉还原偏差——系统动态色透明度相乘、顶部间距归入 `sectionInset` 与封面加载前隐藏底部遮罩，Build 1167）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1167`。

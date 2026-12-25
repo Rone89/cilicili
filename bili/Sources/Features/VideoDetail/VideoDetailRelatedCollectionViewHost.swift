@@ -465,45 +465,6 @@ struct VideoDetailSummaryBlock {
     }
 }
 
-@MainActor final class VideoDetailHostingCollectionViewCell<Root: View>: UICollectionViewCell {
-    private var hostingController: UIHostingController<Root>?
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        contentView.backgroundColor = .clear
-    }
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    func configure(rootView: Root, tracksIntrinsicContentSize: Bool = false) {
-        let targetOptions: UIHostingControllerSizingOptions = tracksIntrinsicContentSize ? [.intrinsicContentSize] : []
-        if let hostingController {
-            if hostingController.sizingOptions != targetOptions {
-                hostingController.sizingOptions = targetOptions
-            }
-            hostingController.rootView = rootView
-            if tracksIntrinsicContentSize {
-                hostingController.view.invalidateIntrinsicContentSize()
-            }
-            hostingController.view.setNeedsLayout()
-            return
-        }
-        let controller = UIHostingController(rootView: rootView)
-        controller.sizingOptions = targetOptions
-        controller.safeAreaRegions = []
-        controller.view.backgroundColor = .clear
-        controller.view.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(controller.view)
-        NSLayoutConstraint.activate([
-            controller.view.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            controller.view.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            controller.view.topAnchor.constraint(equalTo: contentView.topAnchor),
-            controller.view.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-        ])
-        hostingController = controller
-    }
-}
-
-private typealias VideoDetailAnyCollectionCell = VideoDetailHostingCollectionViewCell<AnyView>
-
 private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
     let descriptor = font.fontDescriptor.addingAttributes([
         .featureSettings: [

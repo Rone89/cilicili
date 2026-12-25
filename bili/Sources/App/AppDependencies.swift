@@ -104,14 +104,19 @@ import UIKit
         NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification).sink { [weak self] _ in
             Task { @MainActor [weak self] in self?.handleAppDidBecomeActive() }
         }.store(in: &sessionCancellables)
-        if UITestFixtureScenario.current == nil,
+        #if DEBUG
+            let hasUITestFixture = UITestFixtureScenario.current != nil
+        #else
+            let hasUITestFixture = false
+        #endif
+        if !hasUITestFixture,
             Self.shouldRunEarlyHomeRecommendPrefetch(
                 feedSource: libraryStore.homeRecommendFeedSourcePreference,
                 guestModeEnabled: libraryStore.guestModeEnabled)
         {
             earlyHomeRecommendPrefetchTask = Task(priority: .userInitiated) { await api.prewarmInitialRecommendFeed() }
         }
-        if UITestFixtureScenario.current == nil,
+        if !hasUITestFixture,
             ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
         {
             let feedSource = libraryStore.homeRecommendFeedSourcePreference

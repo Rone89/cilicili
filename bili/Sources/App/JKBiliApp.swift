@@ -5,7 +5,11 @@ import UIKit
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     init() {
         URLCache.shared = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 32 * 1024 * 1024)
-        if UITestFixtureScenario.current != nil { UIView.setAnimationsEnabled(UITestFixtureScenario.animationsEnabled) }
+        #if DEBUG
+            if UITestFixtureScenario.current != nil {
+                UIView.setAnimationsEnabled(UITestFixtureScenario.animationsEnabled)
+            }
+        #endif
         RefreshRateManager.shared.restorePersistedPreference()
         MainThreadHangDiagnosticsCollector.shared.start()
     }
@@ -26,15 +30,19 @@ private struct LaunchWindowBackgroundInstaller: UIViewRepresentable {
 
 private struct MainInterfaceHost: View {
     var body: some View {
-        if let fixture = UITestFixtureScenario.current {
-            if UITestFixtureScenario.animationsEnabled {
-                UITestFixtureRootView(scenario: fixture)
+        #if DEBUG
+            if let fixture = UITestFixtureScenario.current {
+                if UITestFixtureScenario.animationsEnabled {
+                    UITestFixtureRootView(scenario: fixture)
+                } else {
+                    UITestFixtureRootView(scenario: fixture).transaction { $0.disablesAnimations = true }
+                }
             } else {
-                UITestFixtureRootView(scenario: fixture).transaction { $0.disablesAnimations = true }
+                ProductionMainInterfaceHost()
             }
-        } else {
+        #else
             ProductionMainInterfaceHost()
-        }
+        #endif
     }
 }
 

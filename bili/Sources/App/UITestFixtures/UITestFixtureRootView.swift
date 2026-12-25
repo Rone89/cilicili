@@ -1,3 +1,4 @@
+#if DEBUG
 import AVFoundation
 import AVKit
 import Combine
@@ -8,11 +9,9 @@ import UIKit
 
 enum UITestFixtureScenario: String {
     case danmaku
-    #if DEBUG
-        case danmakuSync, searchScroll, rootTabScroll, privateMessage, libraryManagement, commentSpacing
-        case commentAppearance, dynamicReplies, dynamicPGC, dynamicSpacing, dynamicFeedTabs, dynamicFeedTabSettings
-        case homeFeedback, videoOwnerMenu, mineTopBar, searchTopBar
-    #endif
+    case danmakuSync, searchScroll, rootTabScroll, privateMessage, libraryManagement, commentSpacing
+    case commentAppearance, dynamicReplies, dynamicPGC, dynamicSpacing, dynamicFeedTabs, dynamicFeedTabSettings
+    case homeFeedback, videoOwnerMenu, mineTopBar, searchTopBar
     case dynamicDetail, fullscreen, commentAction, historyBack
     static var current: Self? {
         let arguments = ProcessInfo.processInfo.arguments
@@ -72,24 +71,23 @@ struct UITestFixtureRootView: View {
     var body: some View {
         Group {
             switch scenario {
-            case .danmaku: UITestDanmakuFixtureView(libraryStore: dependencies.libraryStore) #if DEBUG
-                case .danmakuSync: UITestDanmakuSyncFixtureView()
-                case .searchScroll: UITestSearchScrollFixtureView(api: dependencies.api)
-                case .rootTabScroll: UITestRootTabScrollFixtureView(dependencies: dependencies)
-                case .privateMessage: UITestPrivateMessageFixtureView()
-                case .libraryManagement: UITestLibraryManagementFixtureView()
-                case .commentSpacing: UITestCommentSpacingFixtureView()
-                case .commentAppearance: UITestCommentSheetAppearanceFixtureView()
-                case .dynamicReplies: UITestDynamicRepliesFixtureView(dependencies: dependencies)
-                case .dynamicPGC: UITestDynamicPGCFixtureView(api: dependencies.api)
-                case .dynamicSpacing: UITestDynamicSpacingFixtureView()
-                case .dynamicFeedTabs: UITestDynamicFeedTabsFixtureView(dependencies: dependencies)
-                case .dynamicFeedTabSettings: UITestDynamicFeedTabSettingsFixtureView(dependencies: dependencies)
-                case .homeFeedback: UITestHomeFeedbackFixtureView()
-                case .videoOwnerMenu: UITestVideoOwnerMenuFixtureView(libraryStore: dependencies.libraryStore)
-                case .mineTopBar: UITestMineTopBarFixtureView(dependencies: dependencies)
-                case .searchTopBar: UITestSearchTopBarFixtureView(dependencies: dependencies)
-            #endif
+            case .danmaku: UITestDanmakuFixtureView(libraryStore: dependencies.libraryStore)
+            case .danmakuSync: UITestDanmakuSyncFixtureView()
+            case .searchScroll: UITestSearchScrollFixtureView(api: dependencies.api)
+            case .rootTabScroll: UITestRootTabScrollFixtureView(dependencies: dependencies)
+            case .privateMessage: UITestPrivateMessageFixtureView()
+            case .libraryManagement: UITestLibraryManagementFixtureView()
+            case .commentSpacing: UITestCommentSpacingFixtureView()
+            case .commentAppearance: UITestCommentSheetAppearanceFixtureView()
+            case .dynamicReplies: UITestDynamicRepliesFixtureView(dependencies: dependencies)
+            case .dynamicPGC: UITestDynamicPGCFixtureView(api: dependencies.api)
+            case .dynamicSpacing: UITestDynamicSpacingFixtureView()
+            case .dynamicFeedTabs: UITestDynamicFeedTabsFixtureView(dependencies: dependencies)
+            case .dynamicFeedTabSettings: UITestDynamicFeedTabSettingsFixtureView(dependencies: dependencies)
+            case .homeFeedback: UITestHomeFeedbackFixtureView()
+            case .videoOwnerMenu: UITestVideoOwnerMenuFixtureView(libraryStore: dependencies.libraryStore)
+            case .mineTopBar: UITestMineTopBarFixtureView(dependencies: dependencies)
+            case .searchTopBar: UITestSearchTopBarFixtureView(dependencies: dependencies)
             case .dynamicDetail: UITestDynamicDetailFixtureView(api: dependencies.api)
             case .fullscreen: UITestPlayerFixtureView()
             case .commentAction: UITestCommentActionFixtureView(api: dependencies.api)
@@ -100,7 +98,6 @@ struct UITestFixtureRootView: View {
     }
 }
 
-#if DEBUG
     nonisolated private class BaseFixtureURLProtocol: URLProtocol {
         override class func canInit(with request: URLRequest) -> Bool { true }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -474,11 +471,8 @@ struct UITestFixtureRootView: View {
         @StateObject private var library: LibraryStore
         @StateObject private var model: HomeViewModel
         @State private var path = [String]()
-        @State private var viewport = HomeFeedViewportState()
-        @StateObject private var scrollActions = HomeFeedScrollActions()
         @State private var noticeExpirationRequested = false
         private let controlsNoticeExpiration = FixtureSupport.hasArg("--feedback-controlled-notice-expiration")
-        private let nativeRefresh = HomeNativeRefreshActionStore()
         init() {
             let suite = "UITestHomeFeedback.\(UUID().uuidString)"
             let library = LibraryStore(userDefaults: UserDefaults(suiteName: suite)!)
@@ -502,10 +496,7 @@ struct UITestFixtureRootView: View {
             NavigationStack(path: $path) {
                 VStack {
                     GeometryReader { geometry in
-                        HomeFeedScrollView(
-                            viewModel: model, viewportState: $viewport, scrollActions: scrollActions,
-                            nativeRefreshActionStore: nativeRefresh, layout: .borderedSingleColumn
-                        ) {
+                        ScrollView {
                             LazyVStack(spacing: 12) {
                                 ForEach(model.videoCells) { cell in
                                     HomeFeedVideoCardButton(
@@ -515,7 +506,9 @@ struct UITestFixtureRootView: View {
                                     ).accessibilityIdentifier("fixture.feedback.card.\(cell.video.id)")
                                 }
                             }.padding()
-                        }.accessibilityIdentifier("fixture.feedback.scroll")
+                        }
+                        .background(HomeFeedLayout.borderedSingleColumn.homeFeedBackground)
+                        .accessibilityIdentifier("fixture.feedback.scroll")
                     }
                 }.overlay(alignment: .top) {
                     if let notice = model.recommendationFeedbackNotice {
@@ -914,9 +907,7 @@ struct UITestFixtureRootView: View {
         @StateObject private var messages: AccountMessageCenterViewModel
         @StateObject private var requests = RootTabFixtureRequests.shared
         @StateObject private var searchAccessory = SearchBottomAccessoryStore()
-        @State private var homeViewport = HomeFeedViewportState()
         @State private var homeActions = HomeFeedScrollActions()
-        @State private var nativeRefresh = HomeNativeRefreshActionStore()
         @State private var selectedTab: AppTab = .home
         @State private var paths: [AppTab: NavigationPath] = [:]
         @State private var metrics = RootTabFixtureMetrics()
@@ -1042,10 +1033,21 @@ struct UITestFixtureRootView: View {
         @ViewBuilder private func page(_ tab: AppTab) -> some View {
             switch tab {
             case .home:
-                HomeFeedScrollView(
-                    viewModel: home, viewportState: $homeViewport, scrollActions: homeActions,
-                    nativeRefreshActionStore: nativeRefresh, layout: .singleColumn
-                ) { LazyVStack { ForEach(1...60, id: \.self) { Text("首页内容 \($0)").frame(height: 120) } } }
+                HomeFeedNativeCollectionViewHost(
+                    viewModel: home,
+                    scrollActions: homeActions,
+                    layout: .singleColumn,
+                    coverAspectRatio: .defaultValue,
+                    padGridColumnDensity: .defaultValue,
+                    actions: HomeFeedContentActions(
+                        onVideoSelect: nil, onVideoTap: { _ in }, onVideoPress: { _ in },
+                        onCardAppear: { _, _ in }, onCardDisappear: { _ in }, onLoadMore: { _ in },
+                        onRefreshFromLastSeenMarker: {}),
+                    onScrollOffsetChange: { value in metrics.offsets[.home] = value }
+                )
+                .ignoresSafeArea()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(HomeFeedLayout.singleColumn.homeFeedBackground)
             case .dynamic:
                 DynamicFeedScrollContent(
                     api: api, viewModel: dynamic, isLoggedIn: true, contentWidth: 360, horizontalInset: 20,
@@ -1666,7 +1668,6 @@ struct UITestFixtureRootView: View {
             func updateUIView(_ uiView: DanmakuRendererHostView, context _: Context) {}
         }
     }
-#endif
 
 private struct UITestCommentActionFixtureView: View {
     let api: BiliAPIClient
@@ -2116,3 +2117,4 @@ struct UITestHistoryBackFixtureView: View {
         onPlaybackStateChange?(.failed(message))
     }
 }
+#endif

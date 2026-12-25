@@ -24,8 +24,6 @@ private struct CommentReplyItemRowBody: View {
     let comment: Comment
     let display: VideoDetailCommentDisplayModel
     let avatarSize: CGFloat
-    var usesDialogImageGrid = false
-    var expandsContentColumn = true
     var showDialog: (() -> Void)?
     var verticalPadding: CGFloat = 10
     var body: some View {
@@ -39,7 +37,7 @@ private struct CommentReplyItemRowBody: View {
             replyAction: replyAction, comment: comment)
     }
     @ViewBuilder private var contentColumn: some View {
-        let col = VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 CommentAuthorIdentity(name: display.authorName, owner: display.authorOwner, isVIP: display.isVIPAuthor)
                 if !display.timeText.isEmpty {
@@ -55,12 +53,7 @@ private struct CommentReplyItemRowBody: View {
                 typographyRole: .commentBody, onNonLinkTap: commentTapAction
             ).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4).fixedSize(horizontal: false, vertical: true)
             if !display.pictures.isEmpty {
-                if usesDialogImageGrid {
-                    DynamicCommentImageGrid(images: display.pictures).padding(.top, 8)
-                } else {
-                    CommentImageButton(images: display.pictures, transitionScope: comment.id.description).padding(
-                        .top, 8)
-                }
+                CommentImageButton(images: display.pictures, transitionScope: comment.id.description).padding(.top, 8)
             }
             if let showDialog {
                 Button(action: showDialog) {
@@ -70,7 +63,8 @@ private struct CommentReplyItemRowBody: View {
                 .buttonStyle(.plain).foregroundStyle(CommentPalette.replyAction).padding(.top, 8)
             }
         }
-        if expandsContentColumn { col.frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1) } else { col }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .layoutPriority(1)
     }
     private var replyAction: (() -> Void)? { replyToComment.map { action in { action(comment) } } }
     private var commentTapAction: (() -> Void)? {
