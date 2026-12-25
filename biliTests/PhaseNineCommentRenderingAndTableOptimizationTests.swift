@@ -927,6 +927,197 @@ import XCTest
         XCTAssertEqual(standaloneCell.configureSkipCountForTesting, 1)
     }
 
+    func testReplyAndDialogThreadTableViewHostUsesPureUIKitWithLinearTreeAndDialogModes() async throws {
+        let suiteName = "PhaseNinePureUIKitThreadHostTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let dependencies = AppDependencies()
+
+        let root = Comment(
+            rpid: 100, member: CommentMember(mid: "1", uname: "楼主", avatar: nil),
+            content: CommentContent(message: "这是一条主评论"), replyCount: 3)
+        let reply1 = Comment(
+            rpid: 101, rootID: 100, parentID: 100,
+            member: CommentMember(mid: "2", uname: "一级回复者", avatar: nil),
+            content: CommentContent(message: "第一条回复"), like: 5)
+        let reply2 = Comment(
+            rpid: 102, rootID: 100, parentID: 101,
+            member: CommentMember(mid: "3", uname: "二级回复者", avatar: nil),
+            content: CommentContent(message: "回复 @一级回复者 : 接话内容"), like: 2)
+        let replyDisplays = [
+            VideoDetailCommentReplyDisplayItem(
+                id: 101, reply: reply1, display: VideoDetailCommentDisplayModel(comment: reply1), canShowDialog: false),
+            VideoDetailCommentReplyDisplayItem(
+                id: 102, reply: reply2, display: VideoDetailCommentDisplayModel(comment: reply2), canShowDialog: true),
+        ]
+        let repliesSnapshot = VideoDetailCommentThreadRepliesSnapshot(
+            state: .loaded, replies: [reply1, reply2], replyDisplays: replyDisplays,
+            hasMoreReplies: true, foldCard: nil, isLoadingFoldedReplies: false)
+
+        var selectedSorts: [CommentSort] = []
+        var openedDialogReplyID: Int?
+        var loadMoreCount = 0
+        var toggledCollapseID: Int?
+        var focusedParentNodeID: Int?
+        let likeTarget = try XCTUnwrap(
+            CommentLikeTarget(oid: "556677", type: 1, referer: "https://www.bilibili.com/video/BV1thread"))
+        let env = VideoDetailCommentThreadCellEnvironment(
+            dependencies: dependencies, libraryStore: libraryStore, appTintColor: .pink, ownerMID: 1,
+            commentLikeTarget: likeTarget, commentTimestampJumpContext: nil, commentModerationContext: nil,
+            commentActionCoordinator: nil, openAppURL: nil, openVideoOwnerRoute: nil, replyToComment: nil,
+            replyChainProvider: nil, reduceMotion: true)
+
+        func assertZeroHostingViews(in rootView: UIView, context: String) {
+            func walk(_ v: UIView) {
+                let name = NSStringFromClass(type(of: v))
+                XCTAssertFalse(
+                    name.contains("UIHostingView") || name.contains("HostingView"),
+                    "\(context): found unexpected SwiftUI hosting view \(name)")
+                for sub in v.subviews { walk(sub) }
+            }
+            walk(rootView)
+        }
+
+        func collectControls(in view: UIView) -> [UIControl] {
+            var all: [UIControl] = []
+            if let c = view as? UIControl { all.append(c) }
+            for sub in view.subviews { all.append(contentsOf: collectControls(in: sub)) }
+            return all
+        }
+
+        let linearHost = VideoDetailCommentThreadTableViewHost(
+            mode: .replies(
+                rootComment: root, snapshot: repliesSnapshot, totalReplyCount: 3, selectedSort: .hot,
+                isTreeMode: false, isLoadingAllForTree: false, treeProgress: 0, treeNodes: [], collapsedNodeIDs: [],
+                highlightedReplyID: 102, anchorHighlightTrigger: 1, focusedNodeID: nil, focusScrollRevision: 0,
+                scrollTargetID: 102, scrollRequestToken: 1, scrollAnimated: false,
+                selectSort: { selectedSorts.append($0) },
+                showDialog: { openedDialogReplyID = $0.id },
+                onToggleCollapse: { toggledCollapseID = $0 },
+                onFocusParent: { focusedParentNodeID = $0.id },
+                reload: {}, loadMore: { loadMoreCount += 1 }, loadFolded: {}),
+            horizontalPadding: 16, cellEnvironment: env)
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 740))
+        let hostController = UIHostingController(rootView: linearHost)
+        window.rootViewController = hostController
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        func settle() async {
+            window.setNeedsLayout()
+            window.layoutIfNeeded()
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 40_000_000)
+            window.layoutIfNeeded()
+        }
+
+        await settle()
+        let tableView = try XCTUnwrap(findTableView(in: hostController.view) as? VideoDetailCommentThreadTableView)
+        tableView.layoutIfNeeded()
+        // rootComment(0) + sectionBand(1) + repliesHeader(2) + reply1(3) + reply2(4) + footerExpand(5)
+        XCTAssertEqual(tableView.numberOfRows(inSection: 0), 6)
+        XCTAssertTrue(tableView.cellForRow(at: IndexPath(row: 0, section: 0)) is VideoDetailCommentThreadItemNativeTableViewCell)
+        XCTAssertTrue(tableView.cellForRow(at: IndexPath(row: 1, section: 0)) is VideoDetailCommentThreadBandNativeCell)
+        XCTAssertTrue(tableView.cellForRow(at: IndexPath(row: 2, section: 0)) is VideoDetailCommentThreadHeaderNativeCell)
+        XCTAssertTrue(tableView.cellForRow(at: IndexPath(row: 3, section: 0)) is VideoDetailCommentThreadItemNativeTableViewCell)
+        XCTAssertTrue(tableView.cellForRow(at: IndexPath(row: 5, section: 0)) is VideoDetailCommentThreadFooterNativeCell)
+        assertZeroHostingViews(in: tableView, context: "replies.linear")
+
+        // Header sort action
+        let headerCell = try XCTUnwrap(tableView.cellForRow(at: IndexPath(row: 2, section: 0)))
+        let sortButton = try XCTUnwrap(
+            collectControls(in: headerCell.contentView).first(where: { $0.accessibilityIdentifier == "comments.sort" }))
+        sortButton.sendActions(for: .touchUpInside)
+        XCTAssertEqual(selectedSorts, [.time])
+
+        // Dialog button on reply2
+        let reply2Cell = try XCTUnwrap(tableView.cellForRow(at: IndexPath(row: 4, section: 0)))
+        let dialogButton = try XCTUnwrap(
+            collectControls(in: reply2Cell.contentView).first(where: { $0.accessibilityLabel == "查看对话" }))
+        dialogButton.sendActions(for: .touchUpInside)
+        XCTAssertEqual(openedDialogReplyID, 102)
+
+        // Footer load more button
+        let footerCell = try XCTUnwrap(tableView.cellForRow(at: IndexPath(row: 5, section: 0)))
+        let loadMoreBtn = try XCTUnwrap(
+            collectControls(in: footerCell.contentView).first(where: { $0.accessibilityIdentifier == "comments.replies.loadMore" }))
+        loadMoreBtn.sendActions(for: .touchUpInside)
+        XCTAssertEqual(loadMoreCount, 1)
+
+        // External CommentLikeStateStore single-subscription sync
+        let accountScope =
+            dependencies.sessionStore.credentialSnapshot(
+                for: .interaction, multiAccountEnabled: libraryStore.multiAccountEnabled
+            ).accountMID.map(String.init) ?? "guest"
+        let likeKey = CommentLikeEntryKey(accountScope: accountScope, oid: likeTarget.oid, type: likeTarget.type, rpid: 101)
+        CommentLikeStateStore.shared.setOverride(CommentLikeDisplayState(isLiked: true, likeCount: 6), for: likeKey)
+        await Task.yield()
+        let reply1Cell = try XCTUnwrap(tableView.cellForRow(at: IndexPath(row: 3, section: 0)))
+        func findLabel(containing text: String, in view: UIView) -> UILabel? {
+            if let l = view as? UILabel, (l.text ?? "").contains(text) { return l }
+            for sub in view.subviews { if let found = findLabel(containing: text, in: sub) { return found } }
+            return nil
+        }
+        XCTAssertNotNil(findLabel(containing: "6", in: reply1Cell.contentView))
+
+        // Tree mode with collapse & focusParent
+        let treeCoordinator = CommentReplyTreeCoordinator(initialMode: .tree)
+        let nodes = treeCoordinator.visibleNodes(replies: [reply1, reply2], rootID: 100, blockedMIDs: [])
+        hostController.rootView = VideoDetailCommentThreadTableViewHost(
+            mode: .replies(
+                rootComment: root, snapshot: repliesSnapshot, totalReplyCount: 3, selectedSort: .hot,
+                isTreeMode: true, isLoadingAllForTree: false, treeProgress: 1.0, treeNodes: nodes, collapsedNodeIDs: [],
+                highlightedReplyID: nil, anchorHighlightTrigger: 0, focusedNodeID: nil, focusScrollRevision: 0,
+                scrollTargetID: nil, scrollRequestToken: 0, scrollAnimated: false,
+                selectSort: { selectedSorts.append($0) },
+                showDialog: { openedDialogReplyID = $0.id },
+                onToggleCollapse: { toggledCollapseID = $0 },
+                onFocusParent: { focusedParentNodeID = $0.id },
+                reload: {}, loadMore: { loadMoreCount += 1 }, loadFolded: {}),
+            horizontalPadding: 16, cellEnvironment: env)
+        await settle()
+        assertZeroHostingViews(in: tableView, context: "replies.tree")
+        let treeRow1 = try XCTUnwrap(tableView.cellForRow(at: IndexPath(row: 3, section: 0)))
+        let collapseControl = try XCTUnwrap(
+            collectControls(in: treeRow1.contentView).first(where: {
+                ($0 as? UIButton)?.configuration?.title == "收起"
+            }))
+        collapseControl.sendActions(for: .touchUpInside)
+        XCTAssertEqual(toggledCollapseID, 101)
+
+        let treeRow2 = try XCTUnwrap(tableView.cellForRow(at: IndexPath(row: 4, section: 0)))
+        let focusParentControl = try XCTUnwrap(
+            collectControls(in: treeRow2.contentView).first(where: {
+                ($0 as? UIButton)?.configuration?.title == "父评论"
+            }))
+        focusParentControl.sendActions(for: .touchUpInside)
+        XCTAssertEqual(focusedParentNodeID, 102)
+
+        // Dialog mode
+        let dialogItems = [
+            VideoDetailCommentDialogDisplayItem(reply: reply1),
+            VideoDetailCommentDialogDisplayItem(reply: reply2),
+        ]
+        let dialogSnapshot = VideoDetailCommentThreadDialogSnapshot(state: .loaded, items: dialogItems, hasMore: false)
+        hostController.rootView = VideoDetailCommentThreadTableViewHost(
+            mode: .dialog(
+                rootComment: root, focusReply: reply2, snapshot: dialogSnapshot,
+                scrollTargetID: 102, scrollRequestToken: 2, scrollAnimated: false,
+                reload: {}, loadMore: {}),
+            horizontalPadding: 16, cellEnvironment: env)
+        await settle()
+        // rootComment(0) + sectionBand(1) + dialogHeader(2) + dialogReply1(3) + dialogReply2(4)
+        XCTAssertEqual(tableView.numberOfRows(inSection: 0), 5)
+        XCTAssertTrue(tableView.cellForRow(at: IndexPath(row: 2, section: 0)) is VideoDetailCommentThreadHeaderNativeCell)
+        XCTAssertTrue(tableView.cellForRow(at: IndexPath(row: 4, section: 0)) is VideoDetailCommentThreadItemNativeTableViewCell)
+        assertZeroHostingViews(in: tableView, context: "dialog")
+    }
+
     private func findTableView(in root: UIView) -> UITableView? {
         if let table = root as? UITableView { return table }
         for child in root.subviews {

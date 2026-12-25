@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1159`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1160`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,20 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：楼中楼回复弹窗与查看对话页全面纯 UIKit `UITableView` 化，Build 1160）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1160`。
+- **已实现改动**：
+  1. **新建楼中楼与对话页统一的纯 UIKit `UITableView` 引擎**（`bili/Sources/Features/VideoDetail/VideoDetailCommentThreadNativeTableViewHost.swift`）：
+     - 完整替换原先 SwiftUI `ScrollViewReader` + `ScrollView` + `VStack`/`LazyVStack` 栈，彻底消除 50–200+ 条热评楼中楼及树形模式下无真正 Cell 复用、翻页/折叠全量 diff 的卡顿；
+     - 统一承载全部楼中楼行类型：`VideoDetailCommentThreadItemNativeTableViewCell`（主评论、线性子回复、树形缩进节点、删除/屏蔽占位横幅、可点击左侧 2pt 分支线、折叠/展开/父评论按钮、查看对话按钮、同步内存池头像与九宫格 `ZoomyNativeViewerPresenter` 跟手缩放、富文本/表情异步回填/翻译、锚点与父评论高亮闪烁动效、含完整 `replyChainProvider` 的原生 `UIContextMenuInteraction`、`ConfigureSignature` 跳过冗余重配）、`VideoDetailCommentThreadBandNativeCell`、`VideoDetailCommentThreadHeaderNativeCell`（含紧凑排序胶囊与长按 `UIMenu` / 树形加载进度条）、`VideoDetailCommentThreadHintNativeCell`、`VideoDetailCommentThreadErrorNativeCell`、`VideoDetailCommentThreadEmptyNativeCell`、`VideoDetailCommentThreadFooterNativeCell`，并直接复用 `VideoDetailCommentSkeletonNativeTableViewCell`；
+     - `Coordinator` 具备确定性算高缓存、单订阅 `CommentLikeStateStore` / `CommentTranslationStore` 精准局部刷新、`UITableViewDataSourcePrefetching` + 首屏媒体主动预热、快滑网络加载抑制，以及锚点与父评论定位滚动。
+  2. **接入 `CommentRepliesSheet` 与 `CommentDialogPageView`**（`bili/Sources/Features/VideoDetail/VideoDetailCommentSheets.swift`）：
+     - 将楼中楼回复弹窗和二级「查看对话」页全部切至 `VideoDetailCommentThreadTableViewHost`（保留 `CommentReplyRootView` / `CommentReplyDetailRow` 供动态与消息中心复用）；配合 `contentInsetAdjustmentBehavior = .automatic` 与 `.ignoresSafeArea(.container, edges: [.top, .bottom])` 原生融入 `NavigationStack` 顶部导航栏滚动边缘效果与弹窗手势。
+  3. **补齐专项回归测试**（`biliTests/PhaseNineCommentRenderingAndTableOptimizationTests.swift`）：新增 `testReplyAndDialogThreadTableViewHostUsesPureUIKitWithLinearTreeAndDialogModes`，验证线性楼中楼、树形模式（收起/父评论）与对话模式全部实现零 `UIHostingView` 以及排序、查看对话、加载更多和外部点赞同步交互。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1160`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：5 组共 **50/50 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`PhaseNineCommentRenderingAndTableOptimizationTests`（13/13）、`CommentPhaseThreeEnhancementTests`（2/2）、`DynamicInteractionAndDetailTests/testCommentsSkeletonFitsDuoSplitColumnWithoutEdgeClipping`（1/1）、`VideoPlaybackOrderPolicyTests`（22/22）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1160` 随后安装至真机 `RCe2027` 实测（长楼中楼 120Hz 滚动、树形模式展开收起与父评论跳转、查看对话高亮定位、导航栏滚动边缘与下拉关闭手感）。
 
 ### 本轮更新（2026-12-25：修复评论输入框胶囊色值 + 评论区第三阶段流畅度深挖：单订阅点赞分发、签名跳过冗余重配、单行算高快路径与视口媒体主动预热，Build 1159）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1159`。
