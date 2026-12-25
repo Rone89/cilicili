@@ -503,7 +503,120 @@ import XCTest
         XCTAssertEqual(rect55.height, seeded55, accuracy: 1.0)
         if let cell55 = tableView.cellForRow(at: targetIndexPath) {
             XCTAssertEqual(cell55.frame.height, seeded55, accuracy: 1.0)
+            XCTAssertTrue(cell55 is VideoDetailCommentNativeTableViewCell)
         }
+    }
+
+    func testCommentTableViewHostUsesPureUIKitNativeCommentCellAndSupportsExpandPicturesAndReplies() async throws {
+        let suiteName = "PhaseNinePureUIKitCommentCellTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let dependencies = AppDependencies()
+        let store = VideoDetailCommentsRenderStore()
+
+        let longBody = (1...10).map { "第\($0)行长评论正文内容用于触发六行折叠与内联展开按钮测试" }.joined(separator: "\n")
+        let reply = Comment(
+            rpid: 9901, rootID: 1, parentID: 1,
+            member: CommentMember(mid: "88", uname: "UP主本尊", avatar: nil),
+            content: CommentContent(message: "楼中楼预览回复内容"))
+        let pictures = [
+            DynamicImageItem(url: "https://i0.hdslb.com/bfs/new_dyn/a.jpg", width: 800, height: 600, size: nil),
+            DynamicImageItem(url: "https://i0.hdslb.com/bfs/new_dyn/b.jpg", width: 800, height: 600, size: nil),
+        ]
+        let comment = Comment(
+            rpid: 1,
+            member: CommentMember(mid: "88", uname: "UP主本尊", avatar: nil),
+            content: CommentContent(message: longBody, pictures: pictures),
+            like: 512,
+            replies: [reply],
+            replyCount: 6,
+            isPinned: true,
+            isUpLiked: true)
+        store.setSnapshot(
+            VideoDetailCommentsRenderSnapshot(
+                comments: [comment], state: .loaded, selectedSort: .hot, didCompleteInitialLoad: true,
+                hasMoreComments: false))
+
+        var openedRepliesRootID: Int?
+        var openedThreadReplyID: Int?
+        let actions = VideoDetailCommentsSectionActions(
+            beginInitialCommentsLoad: {}, selectCommentSort: { _ in }, retryComments: {}, loadMoreComments: {},
+            showReplies: { c in openedRepliesRootID = c.rpid },
+            showReplyInThread: { _, target in openedThreadReplyID = target.rpid },
+            replyToComment: nil, openCommentComposer: {}, showAllComments: nil)
+        let hostView = VideoDetailCommentsTableViewHost(
+            store: store, actions: actions, style: .plain, horizontalPadding: 16, ownerMID: 88,
+            diagnosticsMetricsID: "BV1nativeCommentCell",
+            cellEnvironment: VideoDetailCommentsCellEnvironment(
+                dependencies: dependencies, libraryStore: libraryStore, appTintColor: .pink,
+                commentBodyCollapseLineLimit: 3, commentInlineReplyExpandThreshold: 1, commentLikeTarget: nil,
+                commentTimestampJumpContext: nil, commentModerationContext: nil, commentActionCoordinator: nil,
+                openAppURL: nil),
+            context: VideoDetailCommentsPageContext(
+                tab: .comments, topInset: 0, bottomInset: 40, minimumPlayerHeight: 56, standardHorizontalInset: 16,
+                isActive: true, tabSwipeDriver: nil, sheetDriver: nil, showsBottomEdgeEffect: false,
+                scrollAdjustment: nil, onScrollOffsetChange: nil, onScrollPhaseChange: nil))
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 760))
+        let hostController = UIHostingController(rootView: hostView)
+        window.rootViewController = hostController
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        window.setNeedsLayout()
+        window.layoutIfNeeded()
+        await Task.yield()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        window.layoutIfNeeded()
+
+        let tableView = try XCTUnwrap(findTableView(in: hostController.view))
+        tableView.layoutIfNeeded()
+        let coordinator = try XCTUnwrap(tableView.delegate as? VideoDetailCommentsTableViewHost.Coordinator)
+        let rowIndexPath = IndexPath(row: 1, section: 0)
+        let cell = try XCTUnwrap(tableView.cellForRow(at: rowIndexPath) as? VideoDetailCommentNativeTableViewCell)
+
+        let collapsedSeeded = try XCTUnwrap(coordinator.seededHeightForTesting(commentID: 1))
+        XCTAssertEqual(cell.frame.height, collapsedSeeded, accuracy: 1.0)
+        XCTAssertGreaterThan(collapsedSeeded, 220)
+
+        func collectControls(in view: UIView) -> [UIControl] {
+            var all: [UIControl] = []
+            if let c = view as? UIControl { all.append(c) }
+            for sub in view.subviews { all.append(contentsOf: collectControls(in: sub)) }
+            return all
+        }
+        let controls = collectControls(in: cell.contentView)
+        let replyCountButton = try XCTUnwrap(controls.first(where: { ($0.accessibilityLabel ?? "").contains("条回复") }))
+        replyCountButton.sendActions(for: .touchUpInside)
+        XCTAssertEqual(openedRepliesRootID, 1)
+
+        func collectLabels(in view: UIView) -> [BiliInteractiveAttributedLabel] {
+            var all: [BiliInteractiveAttributedLabel] = []
+            if let l = view as? BiliInteractiveAttributedLabel { all.append(l) }
+            for sub in view.subviews { all.append(contentsOf: collectLabels(in: sub)) }
+            return all
+        }
+        let interactiveLabels = collectLabels(in: cell.contentView)
+        let bodyLabel = try XCTUnwrap(interactiveLabels.first(where: { ($0.accessibilityCustomActions?.isEmpty == false) }))
+        let expandAction = try XCTUnwrap(bodyLabel.accessibilityCustomActions?.first)
+        if let handler = expandAction.actionHandler {
+            _ = handler(expandAction)
+        } else {
+            _ = expandAction.target?.perform(expandAction.selector, with: expandAction)
+        }
+
+        await Task.yield()
+        try? await Task.sleep(nanoseconds: 40_000_000)
+        tableView.layoutIfNeeded()
+        let expandedSeeded = try XCTUnwrap(coordinator.seededHeightForTesting(commentID: 1))
+        XCTAssertGreaterThan(expandedSeeded, collapsedSeeded + 80)
+        let expandedCell = try XCTUnwrap(tableView.cellForRow(at: rowIndexPath))
+        XCTAssertEqual(expandedCell.frame.height, expandedSeeded, accuracy: 1.0)
+        _ = openedThreadReplyID
     }
 
     private func findTableView(in root: UIView) -> UITableView? {

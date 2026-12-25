@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1156`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1157`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,21 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：评论页纯 UIKit 化第一阶段——核心评论行纯 UIKit Cell 化 + 纯数学确定性算高 + 头像/配图同步解码内存池直出，Build 1157）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1157`。
+- **已实现改动**：
+  1. **核心评论行（`.comment(id)`）全面纯 UIKit `UITableViewCell` 化**（`bili/Sources/Features/VideoDetail/VideoDetailCommentNativeTableViewCell.swift`、`bili/Sources/DesignSystem/BiliEmoteText.swift`、`bili/Sources/DesignSystem/ZoomyImagePreview.swift`）：
+     - 新增零 Auto Layout、零 `UIHostingController` 的 `VideoDetailCommentNativeTableViewCell`，彻底移除原先「`UITableViewCell` → `UIHostingController(CommentRow)` → `UIViewRepresentable(BiliInteractiveAttributedLabel)`」三层跨框架嵌套；
+     - 1:1 复刻评论行全部能力：头像点击跳个人主页、昵称 + UP 主标识 + 置顶标签 + 相对时间、右侧竖栏独立偏移避让的点赞按钮（直连 `CommentLikeStateStore.shared.didChange` 乐观更新与回滚）、可折叠/内联「展开」与表情异步回填的 `BiliInteractiveAttributedLabel` 正文、按需翻译按钮、投票与「UP主觉得很赞」等扩展卡片标签、1–9+ 图自适应拼图九宫格（新增 `ZoomyNativeViewerPresenter` 无缝保留跟手缩放与拖拽返回过渡动画）、楼中楼内联预览回复框，以及主评论与单条楼中楼独立的原生 `UIContextMenuInteraction`（回复/点踩/置顶/复制/自由选择/分享卡片/删除/举报/屏蔽）；
+     - 评论头像与评论九宫格缩略图全部接入 `RemoteImageDecodedMemoryStore.shared` 同步当帧命中（零闪烁、零多余 `Task` 创建），并在快滑抑制或加载返回空时自动复位 URL 键，杜绝复用锁死占位图。
+  2. **纯数学 + 共享 TextKit 缓存确定性算高，彻底移除离屏 `sizingCommentHostController`**（`bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift`、`bili/Sources/Features/VideoDetail/VideoDetailCommentsSectionView.swift`）：
+     - 新增 `VideoDetailCommentNativeLayoutCalculator` 与按 `UIContentSizeCategory` 缓存的 `VideoDetailCommentNativeTypographyCache`，直接复用 `BiliLinkedText.cachedRenderResult` 与 `cachedInlinePreview` 进行确定性测量并缓存 `measuredCommentLayouts`，移除离屏 `sizingCommentHostController`（`UIHostingController`）；
+     - 修正 `relayoutForVisibilityIfNeeded` 先完成同步重排再按真实可见行计算有界 `maxDeferredSeedCount` 延迟预量窗口，并在 `subscribeToStore` 中为 `$snapshot` 增加 `.dropFirst()` 消除 `attach` 期的冗余二次 `refreshSnapshot`。
+  3. **补齐单元测试**（`biliTests/PhaseNineCommentRenderingAndTableOptimizationTests.swift`）：新增 `testCommentTableViewHostUsesPureUIKitNativeCommentCellAndSupportsExpandPicturesAndReplies`，验证纯 UIKit Cell 类型、内联展开算高刷新、双图拼图与楼中楼回复按钮交互。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1157`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：4 组共 **45/45 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`PhaseNineCommentRenderingAndTableOptimizationTests`（10/10）、`CommentPhaseThreeEnhancementTests` 表格与 Duo 竖栏像素墨迹校验（2/2）、`VideoPlaybackOrderPolicyTests`（22/22）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1157` 随后立即安装至真机 `RCe2027` 验收（长评论列表 120Hz 滑动跟手度、表情/九宫格/楼中楼/点赞/展开与长按菜单体验；头部排序栏、骨架屏、空态与底部加载态将在第二阶段继续纯 UIKit 化）。
 
 ### 本轮更新（2026-12-25：修复无简介视频展开后错误显示 UP 主名称的问题，Build 1156）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1156`。

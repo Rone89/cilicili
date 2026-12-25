@@ -287,7 +287,7 @@ struct BiliEmoteText: View {
             }, onEmoteTap: onEmoteTap ?? commentEmoteTapHandler, onNonLinkTap: onNonLinkTap, onExpand: onExpand
         ).frame(maxWidth: fillsAvailableWidth ? .infinity : nil, alignment: .leading)
     }
-    private static func normalizedActionURL(_ url: URL) -> URL {
+    static func normalizedActionURL(_ url: URL) -> URL {
         if url.path.lowercased().contains("note-app/view"),
             let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
             let cvid = components.queryItems?.first(where: { $0.name == "cvid" })?.value, !cvid.isEmpty,
@@ -319,15 +319,30 @@ struct BiliLinkedText: View {
         self.lineSpacing = lineSpacing
     }
     static func cachedAttributedString(for input: BiliEmoteRenderInput) -> NSAttributedString {
+        cachedRenderResult(for: input).attributedString
+    }
+    static func cachedRenderResult(for input: BiliEmoteRenderInput) -> BiliEmoteRenderResult {
         let key = input.cacheKey
         if let cached = BiliAttributedEmoteLabel.sharedRenderCache.result(for: key) {
-            return cached.attributedString
+            return cached
         }
         let rendered = input.render(baseCacheKey: key)
         if rendered.missingImageURLs.isEmpty {
             BiliAttributedEmoteLabel.sharedRenderCache.set(rendered, for: key)
         }
-        return rendered.attributedString
+        return rendered
+    }
+    static func cacheRenderResultIfComplete(_ result: BiliEmoteRenderResult, for baseKey: String) {
+        if result.missingImageURLs.isEmpty {
+            BiliAttributedEmoteLabel.sharedRenderCache.set(result, for: baseKey)
+        }
+    }
+    static func cachedInlinePreview(
+        _ source: BiliEmoteRenderResult, width: CGFloat, lineLimit: Int, tint: UIColor
+    ) -> NSAttributedString? {
+        let key = source.key + "|\(ceil(width))|\(lineLimit)|\(tint.rgbaCacheKey)"
+        return InlineTextExpansion.preview(
+            source.attributedString, width: ceil(width), lineLimit: lineLimit, tint: tint, cacheKey: key)
     }
     var body: some View {
         BiliAttributedEmoteLabel(

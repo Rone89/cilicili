@@ -561,6 +561,8 @@ struct VideoDetailLoadedCommentsContentPage: View {
     @Environment(\.commentModerationContext) private var commentModerationContext
     @Environment(\.commentActionCoordinator) private var commentActionCoordinator
     @Environment(\.openAppURLAction) private var openAppURL
+    @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
+    @Environment(\.shouldAllowVideoRouteTap) private var shouldAllowVideoRouteTap
     let viewModel: VideoDetailViewModel
     let onReply: (Comment) -> Void
     var onReplyInThread: ((Comment, Comment) -> Void)? = nil
@@ -582,7 +584,8 @@ struct VideoDetailLoadedCommentsContentPage: View {
                 commentInlineReplyExpandThreshold: commentInlineReplyExpandThreshold,
                 commentLikeTarget: commentLikeTarget, commentTimestampJumpContext: commentTimestampJumpContext,
                 commentModerationContext: commentModerationContext, commentActionCoordinator: commentActionCoordinator,
-                openAppURL: openAppURL), context: context
+                openAppURL: openAppURL, openVideoOwnerRoute: openVideoOwnerRoute,
+                shouldAllowVideoRouteTap: shouldAllowVideoRouteTap), context: context
         ).background {
             Color.clear.allowsHitTesting(false).accessibilityHidden(true).task(
                 id: store.commentsLoadTaskID(autoLoads: true)

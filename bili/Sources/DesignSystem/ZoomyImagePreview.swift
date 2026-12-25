@@ -452,6 +452,86 @@ struct ZoomyRemoteImage<Placeholder: View>: View {
     }
 }
 
+@MainActor enum ZoomyNativeViewerPresenter {
+    private final class NativeViewerHostingController: UIHostingController<ZoomyFullScreenImageViewer> {
+        var retainedTransitionDelegate: ZoomyImageViewerTransitioningDelegate?
+        var didDismiss = false
+    }
+
+    static func present(
+        initialImage: UIImage?,
+        url: URL?,
+        items: [ZoomyImagePreviewItem],
+        initialItemID: String,
+        viewerGroup: ZoomyImagePreviewGroup?,
+        targetPixelSize: Int = ZoomyViewerImageSizing.defaultPreviewPixelSize,
+        sourceAnchor: ZoomySourceAnchor,
+        sourceCornerRadius: CGFloat,
+        sourceContentMode: UIView.ContentMode = .scaleAspectFill,
+        from sourceView: UIView,
+        onDismissed: (() -> Void)? = nil
+    ) {
+        guard let window = sourceView.window, var presenter = window.rootViewController else { return }
+        while let presented = presenter.presentedViewController {
+            presenter = presented
+        }
+        if let winFrame = sourceView.window.map({ sourceView.convert(sourceView.bounds, to: $0).integral }) {
+            sourceAnchor.update(view: sourceView, windowFrame: winFrame)
+        }
+        let resolvedItems =
+            items.isEmpty
+            ? [ZoomyImagePreviewItem(id: initialItemID, thumbnailURL: url, fallbackURL: url, viewerURL: url)]
+            : items
+        let resolvedInitialID =
+            resolvedItems.contains(where: { $0.id == initialItemID })
+            ? initialItemID : (resolvedItems.first?.id ?? initialItemID)
+        let delegate = ZoomyImageViewerTransitioningDelegate(
+            sourceAnchor: sourceAnchor, sourceAnchorProvider: { viewerGroup?.sourceAnchor(for: $0) },
+            currentItemID: resolvedInitialID, sourceCornerRadius: sourceCornerRadius,
+            sourceContentMode: sourceContentMode, image: initialImage,
+            imageAspectRatio: resolvedItems.first(where: { $0.id == resolvedInitialID })?.resolvedAspectRatio)
+
+        weak var weakHosting: NativeViewerHostingController?
+        let binding = Binding<Bool>(
+            get: { weakHosting?.didDismiss != true },
+            set: { newValue in
+                guard !newValue, let hosting = weakHosting, !hosting.didDismiss else { return }
+                hosting.didDismiss = true
+                hosting.dismiss(animated: !UIAccessibility.isReduceMotionEnabled) {
+                    viewerGroup?.activeItemID = nil
+                    viewerGroup?.releaseViewerImages()
+                    hosting.retainedTransitionDelegate = nil
+                    onDismissed?()
+                }
+            })
+        viewerGroup?.activeItemID = resolvedInitialID
+        let viewer = ZoomyFullScreenImageViewer(
+            initialImage: initialImage, url: url, items: resolvedItems, initialItemID: resolvedInitialID,
+            viewerGroup: viewerGroup, targetPixelSize: targetPixelSize, isPresented: binding,
+            onSelectedItemChanged: { [weak delegate, weak viewerGroup] item, image in
+                viewerGroup?.activeItemID = item.id
+                delegate?.currentItemID = item.id
+                delegate?.currentImage = image
+                delegate?.currentImageAspectRatio = item.resolvedAspectRatio
+            },
+            onDismissDragChanged: { [weak delegate] offset, scale, bgOpacity in
+                delegate?.dismissDragOffset = offset
+                delegate?.dismissDragScale = scale
+                delegate?.dismissBackgroundOpacity = CGFloat(bgOpacity)
+            },
+            onImageUpdated: { [weak delegate] image in delegate?.currentImage = image })
+        let hosting = NativeViewerHostingController(rootView: viewer)
+        weakHosting = hosting
+        hosting.retainedTransitionDelegate = delegate
+        hosting.safeAreaRegions = []
+        hosting.view.backgroundColor = .clear
+        hosting.modalPresentationStyle = .custom
+        hosting.transitioningDelegate = delegate
+        hosting.isModalInPresentation = false
+        presenter.present(hosting, animated: !UIAccessibility.isReduceMotionEnabled)
+    }
+}
+
 private struct ZoomyImageViewerPresenter: UIViewControllerRepresentable {
     @Binding var isPresented: Bool
     let initialImage: UIImage?

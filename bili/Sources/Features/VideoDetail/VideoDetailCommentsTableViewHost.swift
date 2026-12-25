@@ -13,6 +13,8 @@ import UIKit
     let commentModerationContext: CommentModerationContext?
     let commentActionCoordinator: CommentActionCoordinator?
     let openAppURL: ((URL) -> Void)?
+    var openVideoOwnerRoute: ((VideoOwner) -> Void)? = nil
+    var shouldAllowVideoRouteTap: (() -> Bool)? = nil
 }
 
 @MainActor struct VideoDetailCommentsTableViewHost: UIViewRepresentable {
@@ -195,35 +197,6 @@ extension View {
 }
 
 typealias VideoDetailCommentContentCell = VideoDetailHostingTableViewCell<AnyView>
-private typealias VideoDetailCommentRowCell = VideoDetailHostingTableViewCell<VideoDetailCommentRowHostView>
-
-private struct VideoDetailCommentRowHostView: View {
-    let displayItem: VideoDetailCommentDisplayItem
-    let style: CommentSectionStyle
-    let horizontalPadding: CGFloat
-    let likeButtonTrailingPadding: CGFloat
-    let ownerMID: Int?
-    let cellEnvironment: VideoDetailCommentsCellEnvironment
-    let showReplies: () -> Void
-    let showReplyInThread: (Comment) -> Void
-    let replyToComment: ((Comment) -> Void)?
-    let onExpandText: (() -> Void)?
-    let fixedWidth: CGFloat?
-    let isOffscreenMeasurement: Bool
-    var body: some View {
-        VStack(spacing: 0) {
-            CommentRow(
-                item: displayItem, style: style, likeButtonTrailingPadding: likeButtonTrailingPadding,
-                showReplies: showReplies, showReplyInThread: showReplyInThread,
-                replyToComment: replyToComment, onExpandText: onExpandText
-            ).equatable().padding(.horizontal, horizontalPadding)
-            Divider().padding(.leading, horizontalPadding + CommentRowMetrics.contentLeadingOffset).padding(
-                .trailing, horizontalPadding)
-        }.frame(width: fixedWidth, alignment: .topLeading).applyingCommentsCellEnvironment(
-            cellEnvironment, ownerMID: ownerMID
-        ).environment(\.isOffscreenCommentHeightMeasurement, isOffscreenMeasurement)
-    }
-}
 
 @MainActor extension VideoDetailCommentsTableViewHost {
     final class Coordinator: NSObject, UITableViewDelegate, UITableViewDataSourcePrefetching {
@@ -313,10 +286,11 @@ private struct VideoDetailCommentRowHostView: View {
         private var consecutiveLoadMoreFailures = 0
         private var cachedRowHeights: [Item: CGFloat] = [:]
         private var seededHeights: [Item: CGFloat] = [:]
+        private var measuredCommentLayouts: [Int: VideoDetailCommentNativeMeasuredLayout] = [:]
+        private var commentTypographyCache: VideoDetailCommentNativeTypographyCache?
         private var lastCachedWidth: CGFloat = 0
         private var lastEmptyStateMinimumHeight: CGFloat = 0
         private lazy var sizingHostController = makeClearHostingController(rootView: AnyView(EmptyView()))
-        private var sizingCommentHostController: UIHostingController<VideoDetailCommentRowHostView>?
         private var suppressionScopeID = UUID()
         private(set) var diffableApplyCountForTesting = 0
         var seededHeightCountForTesting: Int { seededHeights.count }
@@ -356,17 +330,41 @@ private struct VideoDetailCommentRowHostView: View {
             view.register(VideoDetailCommentContentCell.self, forCellReuseIdentifier: Self.cellReuseIdentifier)
             view.register(
                 VideoDetailCommentContentCell.self, forCellReuseIdentifier: Self.unavailableCellReuseIdentifier)
-            view.register(VideoDetailCommentRowCell.self, forCellReuseIdentifier: Self.commentCellReuseIdentifier)
+            view.register(
+                VideoDetailCommentNativeTableViewCell.self, forCellReuseIdentifier: Self.commentCellReuseIdentifier)
             let dataSource = UITableViewDiffableDataSource<Int, Item>(tableView: view) {
                 [weak self] tableView, indexPath, item in
                 guard let self else { return nil }
                 if case .comment(let id) = item, let displayItem = self.itemsByID[id] {
                     let cell = tableView.dequeueReusableCell(
                         withIdentifier: Self.commentCellReuseIdentifier, for: indexPath)
-                    if let rowCell = cell as? VideoDetailCommentRowCell {
+                    if let rowCell = cell as? VideoDetailCommentNativeTableViewCell {
+                        let resolvedWidth = max(
+                            tableView.bounds.width > 10 ? tableView.bounds.width : self.lastCachedWidth, 320)
+                        let layout =
+                            self.measuredCommentLayouts[id]
+                            ?? self.measureNativeCommentLayout(
+                                for: id, displayItem: displayItem, width: resolvedWidth)
+                        let actions = self.props.actions
+                        let displayScale = tableView.traitCollection.displayScale > 0
+                            ? tableView.traitCollection.displayScale : 3
                         rowCell.configure(
-                            rootView: self.makeCommentRowHostView(
-                                displayItem: displayItem, id: id, fixedWidth: nil, isOffscreenMeasurement: false))
+                            displayItem: displayItem,
+                            layout: layout,
+                            typography: self.currentCommentTypographyCache(),
+                            cellEnvironment: self.props.cellEnvironment,
+                            ownerMID: self.props.ownerMID,
+                            displayScale: displayScale,
+                            showReplies: { actions.showReplies(displayItem.comment) },
+                            showReplyInThread: { targetReply in
+                                actions.showReply(displayItem.comment, targetReply: targetReply)
+                            },
+                            replyToComment: actions.replyToComment,
+                            onExpandText: self.expandedCommentIDs.contains(id)
+                                ? nil : { [weak self] in self?.expandCommentText(id) },
+                            onTranslationStateChanged: { [weak self] in
+                                self?.invalidateAndReloadCommentHeight(id)
+                            })
                     }
                     return cell
                 }
@@ -468,6 +466,7 @@ private struct VideoDetailCommentRowHostView: View {
                 needsRelayoutOnActivation = !props.isActive
                 cachedRowHeights.removeAll()
                 seededHeights.removeAll()
+                measuredCommentLayouts.removeAll()
                 subscribeToStore()
                 lastSelectedSort = props.store.selectedSort
                 lastHeaderSignature = nil
@@ -481,6 +480,9 @@ private struct VideoDetailCommentRowHostView: View {
                 refreshSnapshot(reloadData: true)
             }
             if layoutChanged || headerPaddingChanged {
+                if layoutChanged {
+                    measuredCommentLayouts.removeAll()
+                }
                 if collapseLineLimitChanged || paddingChanged {
                     deferredSeedTask?.cancel()
                     deferredSeedTask = nil
@@ -540,15 +542,17 @@ private struct VideoDetailCommentRowHostView: View {
             }
         }
         private func subscribeToStore() {
-            storeCancellable = props.store.$snapshot.sink { [weak self] snapshot in
+            storeCancellable = props.store.$snapshot.dropFirst().sink { [weak self] snapshot in
                 Task { @MainActor in
                     self?.trackLoadMoreStateTransition(snapshot.loadMoreState)
                     self?.scheduleSnapshotRefresh()
                 }
             }
-            translationCancellable = CommentTranslationStore.shared.translationToggledPublisher.sink {
-                [weak self] rpid in self?.invalidateAndReloadCommentHeight(rpid)
-            }
+            translationCancellable = CommentTranslationStore.shared.translationToggledPublisher
+                .merge(with: CommentTranslationStore.shared.entryChangedPublisher)
+                .sink { [weak self] rpid in
+                    self?.invalidateAndReloadCommentHeight(rpid)
+                }
         }
         private func trackLoadMoreStateTransition(_ state: LoadingState) {
             let previous = previousLoadMoreState
@@ -637,6 +641,7 @@ private struct VideoDetailCommentRowHostView: View {
             var previousTargetHeights: [Item: CGFloat] = [:]
             var needsHeightInvalidation = false
             if reloadData || sortChanged {
+                measuredCommentLayouts.removeAll()
                 reconfiguredTargets = []
             } else {
                 let previousSnapshotIDs = Set(dataSource.snapshot().itemIdentifiers)
@@ -663,6 +668,9 @@ private struct VideoDetailCommentRowHostView: View {
                     }
                     cachedRowHeights.removeValue(forKey: target)
                     seededHeights.removeValue(forKey: target)
+                    if case .comment(let id) = target {
+                        measuredCommentLayouts.removeValue(forKey: id)
+                    }
                     if target == .header || target == .footer { needsHeightInvalidation = true }
                 }
                 reconfiguredTargets = targets
@@ -808,6 +816,7 @@ private struct VideoDetailCommentRowHostView: View {
             guard let dataSource, let tableView, dataSource.indexPath(for: item) != nil else { return }
             cachedRowHeights[item] = nil
             seededHeights[item] = nil
+            measuredCommentLayouts.removeValue(forKey: id)
             if VideoDetailCommentHeightSeedingPolicy.shouldSeedOffscreen(
                 isActive: props.isActive, width: tableView.bounds.width)
             {
@@ -847,7 +856,7 @@ private struct VideoDetailCommentRowHostView: View {
                 guard let item = dataSource?.itemIdentifier(for: indexPath) else { return false }
                 return seededHeights[item] == nil
             }
-            seedMissingItems(items: items, width: tableView.bounds.width, forceEvenIfInactive: forceEvenIfInactive)
+            seedImmediateItems(items: items, width: tableView.bounds.width, forceEvenIfInactive: forceEvenIfInactive)
             let hasMismatchedVisibleCellHeight = (tableView.indexPathsForVisibleRows ?? []).contains { indexPath in
                 guard let item = dataSource?.itemIdentifier(for: indexPath),
                     let targetHeight = cachedRowHeights[item] ?? seededHeights[item],
@@ -855,13 +864,15 @@ private struct VideoDetailCommentRowHostView: View {
                 else { return false }
                 return abs(cell.frame.height - targetHeight) > 0.5
             }
-            guard needsRelayoutOnActivation || hadUnseededVisibleRows || hasMismatchedVisibleCellHeight else { return }
-            needsRelayoutOnActivation = false
-            UIView.performWithoutAnimation {
-                tableView.beginUpdates()
-                tableView.endUpdates()
-                tableView.layoutIfNeeded()
+            if needsRelayoutOnActivation || hadUnseededVisibleRows || hasMismatchedVisibleCellHeight {
+                needsRelayoutOnActivation = false
+                UIView.performWithoutAnimation {
+                    tableView.beginUpdates()
+                    tableView.endUpdates()
+                    tableView.layoutIfNeeded()
+                }
             }
+            seedMissingItems(items: items, width: tableView.bounds.width, forceEvenIfInactive: forceEvenIfInactive)
         }
         private func scheduleLayoutAdjustment() {
             guard !layoutAdjustmentScheduled else { return }
@@ -893,6 +904,7 @@ private struct VideoDetailCommentRowHostView: View {
             if Self.logsHeightDebug { NSLog("CILICILI-HEIGHT clearAll width=%.1f", width) }
             cachedRowHeights.removeAll()
             seededHeights.removeAll()
+            measuredCommentLayouts.removeAll()
             if !props.isActive && props.tabSwipeDriver?.isTransitionActive != true {
                 needsRelayoutOnActivation = true
             }
@@ -1050,36 +1062,46 @@ private struct VideoDetailCommentRowHostView: View {
             }
             cachedRowHeights[item] = height
         }
-        private func makeCommentRowHostView(
-            displayItem: VideoDetailCommentDisplayItem, id: Int, fixedWidth: CGFloat?, isOffscreenMeasurement: Bool
-        ) -> VideoDetailCommentRowHostView {
-            let actions = props.actions
-            return VideoDetailCommentRowHostView(
-                displayItem: displayItem, style: props.style, horizontalPadding: props.horizontalPadding,
+        private func currentCommentTypographyCache() -> VideoDetailCommentNativeTypographyCache {
+            let category =
+                tableView?.traitCollection.preferredContentSizeCategory
+                ?? UIApplication.shared.preferredContentSizeCategory
+            if let existing = commentTypographyCache, existing.contentSizeCategory == category {
+                return existing
+            }
+            let created = VideoDetailCommentNativeTypographyCache(contentSizeCategory: category)
+            commentTypographyCache = created
+            return created
+        }
+        private func measureNativeCommentLayout(
+            for id: Int, displayItem: VideoDetailCommentDisplayItem, width: CGFloat
+        ) -> VideoDetailCommentNativeMeasuredLayout {
+            let displayScale = (tableView?.traitCollection.displayScale ?? 0) > 0
+                ? (tableView?.traitCollection.displayScale ?? 3) : 3
+            let layout = VideoDetailCommentNativeLayoutCalculator.measure(
+                displayItem: displayItem,
+                isTextExpanded: expandedCommentIDs.contains(id),
+                tableWidth: width,
+                horizontalPadding: props.horizontalPadding,
                 likeButtonTrailingPadding: props.likeButtonTrailingPadding,
-                ownerMID: props.ownerMID, cellEnvironment: props.cellEnvironment,
-                showReplies: { actions.showReplies(displayItem.comment) },
-                showReplyInThread: { targetReply in actions.showReply(displayItem.comment, targetReply: targetReply) },
-                replyToComment: actions.replyToComment,
-                onExpandText: expandedCommentIDs.contains(id) ? nil : { [weak self] in self?.expandCommentText(id) },
-                fixedWidth: fixedWidth, isOffscreenMeasurement: isOffscreenMeasurement)
+                style: props.style,
+                ownerMID: props.ownerMID,
+                typography: currentCommentTypographyCache(),
+                appTintUIColor: UIColor(props.cellEnvironment.appTintColor),
+                collapseLineLimit: props.cellEnvironment.commentBodyCollapseLineLimit,
+                inlineReplyExpandThreshold: props.cellEnvironment.commentInlineReplyExpandThreshold,
+                videoDurationSeconds: props.cellEnvironment.commentTimestampJumpContext?.videoDurationSeconds,
+                displayScale: displayScale)
+            measuredCommentLayouts[id] = layout
+            return layout
         }
         private func measureSeedHeight(for item: Item, width: CGFloat) {
             guard width > 10 else { return }
             if case .comment(let id) = item, let displayItem = itemsByID[id] {
-                let hostView = makeCommentRowHostView(
-                    displayItem: displayItem, id: id, fixedWidth: width, isOffscreenMeasurement: true)
-                let controller: UIHostingController<VideoDetailCommentRowHostView>
-                if let existing = sizingCommentHostController {
-                    existing.rootView = hostView
-                    controller = existing
-                } else {
-                    let created = makeClearHostingController(rootView: hostView)
-                    sizingCommentHostController = created
-                    controller = created
-                }
-                let fittingSize = controller.sizeThatFits(in: CGSize(width: width, height: 0))
-                seededHeights[item] = max(fittingSize.height.rounded(.up), 1)
+                let layout =
+                    measuredCommentLayouts[id]
+                    ?? measureNativeCommentLayout(for: id, displayItem: displayItem, width: width)
+                seededHeights[item] = max(layout.totalHeight.rounded(.up), 1)
                 return
             }
             sizingHostController.rootView = AnyView(
@@ -1087,6 +1109,20 @@ private struct VideoDetailCommentRowHostView: View {
                     .frame(width: width, alignment: .topLeading))
             let fittingSize = sizingHostController.sizeThatFits(in: CGSize(width: width, height: 0))
             seededHeights[item] = max(fittingSize.height.rounded(.up), 1)
+        }
+        private func seedImmediateItems(items: [Item], width: CGFloat, forceEvenIfInactive: Bool = false) {
+            guard VideoDetailCommentHeightSeedingPolicy.shouldSeedOffscreen(
+                isActive: props.isActive || forceEvenIfInactive, width: width)
+            else { return }
+            let visibleRows = tableView?.indexPathsForVisibleRows?.map(\.row) ?? []
+            let visibleRange: ClosedRange<Int>? = {
+                guard let minRow = visibleRows.min(), let maxRow = visibleRows.max() else { return nil }
+                return minRow...maxRow
+            }()
+            let partition = VideoDetailCommentHeightSeedPlanner.partition(
+                items: items, alreadySeeded: Set(seededHeights.keys), visibleIndices: visibleRange, immediateBudget: 8,
+                viewportBuffer: 2)
+            for item in partition.immediate { measureSeedHeight(for: item, width: width) }
         }
         private func seedMissingItems(items: [Item], width: CGFloat, forceEvenIfInactive: Bool = false) {
             deferredSeedTask?.cancel()
@@ -1106,8 +1142,19 @@ private struct VideoDetailCommentRowHostView: View {
                 viewportBuffer: 4)
             for item in partition.immediate { measureSeedHeight(for: item, width: width) }
             guard props.isActive else { return }
+            let alreadySeededSet = Set(seededHeights.keys)
+            let offscreenSeededCount: Int = {
+                guard let visibleRange, !items.isEmpty else { return 0 }
+                let lower = max(0, min(visibleRange.lowerBound, items.count - 1))
+                let upper = max(lower, min(visibleRange.upperBound, items.count - 1))
+                let visibleItems = Set(items[lower...upper])
+                return alreadySeededSet.subtracting(visibleItems).count
+            }()
+            let deferredBudget = max(
+                0, VideoDetailCommentHeightSeedingPolicy.maxDeferredSeedCount - offscreenSeededCount)
             let deferredWindow = VideoDetailCommentHeightSeedingPolicy.selectDeferredWindow(
-                items: items, alreadySeeded: Set(seededHeights.keys), visibleIndices: visibleRange)
+                items: items, alreadySeeded: alreadySeededSet, visibleIndices: visibleRange,
+                maxCount: deferredBudget)
             guard !deferredWindow.isEmpty else { return }
             pendingDeferredSeedItems = deferredWindow
             pendingDeferredSeedWidth = width
