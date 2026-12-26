@@ -109,22 +109,15 @@ private enum LoginSheet: Identifiable, Hashable {
     @Published var viewModel: MineViewModel?
     @Published var accountMessageViewModel: AccountMessageCenterViewModel?
     @Published private(set) var totalUnreadMessageCount = 0
-    private var cancellable: AnyCancellable?
     private var messageUnreadCancellable: AnyCancellable?
-    private var lastSnapshot: MineRenderSnapshot?
+    private var observation: RenderSnapshotObserver<MineRenderSnapshot>?
     func configure(api: BiliAPIClient, sessionStore: SessionStore, accountMessageService: AccountMessageService) {
         if viewModel == nil {
             let viewModel = MineViewModel(api: api, sessionStore: sessionStore)
             self.viewModel = viewModel
-            lastSnapshot = MineRenderSnapshot(viewModel)
-            cancellable = viewModel.objectWillChange.sink { [weak self] _ in
-                Task { @MainActor [weak self, weak viewModel] in
-                    guard let self, let viewModel else { return }
-                    let snapshot = MineRenderSnapshot(viewModel)
-                    guard snapshot != self.lastSnapshot else { return }
-                    self.lastSnapshot = snapshot
-                    self.objectWillChange.send()
-                }
+            observation = RenderSnapshotObserver(viewModel, snapshot: MineRenderSnapshot.init) { [weak self] source in
+                guard let self, self.viewModel === source else { return }
+                self.objectWillChange.send()
             }
         }
         if accountMessageViewModel == nil {

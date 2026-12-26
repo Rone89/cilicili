@@ -31,22 +31,15 @@ nonisolated struct LiveFeedCategory: Hashable {
 @MainActor final class LiveViewModelHolder: ObservableObject {
     @Published private(set) var viewModel: LiveViewModel?
     private(set) var followedViewModel: LiveViewModel?
-    private var cancellable: AnyCancellable?
-    private var lastSnapshot: LiveRenderSnapshot?
+    private var observation: RenderSnapshotObserver<LiveRenderSnapshot>?
     func configure(api: BiliAPIClient) {
         guard viewModel == nil else { return }
         followedViewModel = LiveViewModel(api: api, source: .followed)
         let feed = LiveViewModel(api: api)
         viewModel = feed
-        lastSnapshot = LiveRenderSnapshot(feed)
-        cancellable = feed.objectWillChange.sink { [weak self, weak feed] _ in
-            Task { @MainActor in
-                guard let self, let feed, self.viewModel === feed else { return }
-                let snapshot = LiveRenderSnapshot(feed)
-                guard snapshot != self.lastSnapshot else { return }
-                self.lastSnapshot = snapshot
-                self.objectWillChange.send()
-            }
+        observation = RenderSnapshotObserver(feed, snapshot: LiveRenderSnapshot.init) { [weak self] source in
+            guard let self, self.viewModel === source else { return }
+            self.objectWillChange.send()
         }
     }
     func refresh() async {

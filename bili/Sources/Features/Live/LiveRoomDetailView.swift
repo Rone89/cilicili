@@ -434,9 +434,8 @@ struct LivePlayerFailurePlaceholder: View {
 
 @MainActor final class LiveRoomViewModelHolder: ObservableObject {
     @Published var viewModel: LiveRoomViewModel?
-    private var cancellable: AnyCancellable?
     private var cleanupPlayback: (@Sendable () -> Void)?
-    private var lastSnapshot: LiveRoomToolbarSnapshot?
+    private var observation: RenderSnapshotObserver<LiveRoomToolbarSnapshot>?
     private(set) var transferredToMiniPlayer = false
     var requestInAppMiniPlayerOnExit = false
     var surfacePlacementProvider: (() -> (frameInWindow: CGRect?, window: UIWindow?))?
@@ -456,15 +455,9 @@ struct LivePlayerFailurePlaceholder: View {
                 viewModel.stopPlaybackForNavigation()
             }
         }
-        lastSnapshot = LiveRoomToolbarSnapshot(viewModel)
-        cancellable = viewModel.objectWillChange.sink { [weak self] _ in
-            Task { @MainActor [weak self, weak viewModel] in
-                guard let self, let viewModel else { return }
-                let snapshot = LiveRoomToolbarSnapshot(viewModel)
-                guard snapshot != self.lastSnapshot else { return }
-                self.lastSnapshot = snapshot
-                self.objectWillChange.send()
-            }
+        observation = RenderSnapshotObserver(viewModel, snapshot: LiveRoomToolbarSnapshot.init) { [weak self] source in
+            guard let self, self.viewModel === source else { return }
+            self.objectWillChange.send()
         }
     }
     func transferToMiniPlayerIfPossible(

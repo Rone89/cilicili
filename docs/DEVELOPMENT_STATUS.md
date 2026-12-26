@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1216`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1217`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第五轮 08 页面快照订阅，Build 1217）
+- **分支与提交**　`main`，基于 `02b80131` 的本地提交 `perf(ui): coalesce render snapshot changes in shared Combine observer`，未推送。
+- **已完成**　搜索、我的、直播列表和直播间共用快照观察器，同一轮同步发布只比较一次，订阅和排队任务均弱引用模型。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 直接运行观察器与两个新增用例通过，覆盖无关变更、同步合并、释放和取消。
+- **待办**　测试弱引用声明有一条可改为常量的提示，下一项处理。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第五轮 07 纯值隔离边界，Build 1216）
 - **分支与提交**　`main`，基于 `599d5ce0` 的本地提交 `fix(concurrency): keep playback metrics and strategy values nonisolated`，未推送。

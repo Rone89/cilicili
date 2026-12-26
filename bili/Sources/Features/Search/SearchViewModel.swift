@@ -433,21 +433,14 @@ extension BiliAPIClient: SearchAPIProviding {}
 
 @MainActor final class SearchViewModelHolder: ObservableObject {
     @Published var viewModel: SearchViewModel?
-    private var cancellable: AnyCancellable?
-    private var lastSnapshot: SearchRenderSnapshot?
+    private var observation: RenderSnapshotObserver<SearchRenderSnapshot>?
     func configure(api: BiliAPIClient) {
         guard viewModel == nil else { return }
         let viewModel = SearchViewModel(api: api)
         self.viewModel = viewModel
-        lastSnapshot = SearchRenderSnapshot(viewModel)
-        cancellable = viewModel.objectWillChange.sink { [weak self] _ in
-            Task { @MainActor [weak self, weak viewModel] in
-                guard let self, let viewModel else { return }
-                let snapshot = SearchRenderSnapshot(viewModel)
-                guard snapshot != self.lastSnapshot else { return }
-                self.lastSnapshot = snapshot
-                self.objectWillChange.send()
-            }
+        observation = RenderSnapshotObserver(viewModel, snapshot: SearchRenderSnapshot.init) { [weak self] source in
+            guard let self, self.viewModel === source else { return }
+            self.objectWillChange.send()
         }
     }
 }
