@@ -61,7 +61,7 @@ nonisolated enum ResourceCachePresentationPolicy {
 
 struct ResourceCacheManagementView: View {
     enum Mode: Equatable { case user, developer }
-    @EnvironmentObject private var libraryStore: LibraryStore
+    @Environment(LibraryStore.self) private var libraryStore
     @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -359,7 +359,7 @@ enum ResourceCacheByteFormatter {
 }
 
 struct ResourceLoadingDiagnosticsView: View {
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     @State private var snapshot = ResourceLoadingDiagnosticsSnapshot.empty
     @State private var didCopy = false
     var body: some View {
@@ -463,7 +463,7 @@ struct ResourceLoadingDiagnosticsView: View {
 }
 
 struct RemoteImageDiagnosticsView: View {
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     @State private var cacheStatistics: RemoteImageCacheStatistics?
     @State private var displayCacheStatistics: RemoteImageDisplayCacheStatistics?
     @State private var scrollStatistics: RemoteImageScrollLoadSuppressionStatistics?

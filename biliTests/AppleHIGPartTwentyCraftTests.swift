@@ -129,7 +129,7 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
         }
         .environmentObject(deps)
         .environmentObject(deps.sessionStore)
-        .environmentObject(deps.libraryStore)
+        .environmentObject(deps.libraryStore).environment(deps.libraryStore)
         .environment(\.disablesDuoVerticalBar, true)
         .adaptiveDuoFullscreenChrome(isHidden: true, statusBarHidden: false, persistentOverlaysHidden: false)
 

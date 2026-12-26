@@ -254,7 +254,7 @@ private struct ScopedCommentDraftPresentationID: Hashable {
 struct ScopedRichCommentComposerView: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var sessionStore: SessionStore
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     @ObservedObject var cache = ScopedCommentDraftCache.shared
     @Binding var localDraft: RichCommentDraft
     let target: DynamicCommentComposerTarget

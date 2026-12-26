@@ -1143,7 +1143,7 @@ private nonisolated final class AcceptanceWriteTrackingUserDefaults: UserDefault
 
 struct PerformanceAcceptanceSelfTestView: View {
     @EnvironmentObject private var dependencies: AppDependencies
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     @StateObject private var runner = PerformanceAcceptanceSelfTestRunner()
     @StateObject private var scrollBenchmark = PerformanceAcceptanceScrollBenchmarkController()
     @State private var didCopyReport = false

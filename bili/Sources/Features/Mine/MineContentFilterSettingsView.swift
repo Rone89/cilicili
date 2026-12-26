@@ -11,7 +11,7 @@ nonisolated enum ContentFilterPresentationPolicy {
 }
 
 struct MineContentFilterSettingsView: View {
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     @ObservedObject var sessionStore: SessionStore
     let api: BiliAPIClient
     var body: some View {
@@ -114,7 +114,7 @@ struct MineContentFilterSettingsView: View {
 }
 
 struct DynamicKeywordFilterSettingsView: View {
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     var body: some View {
         KeywordFilterSettingsView(
             title: "动态屏蔽词", tintColor: libraryStore.appTintColor, placeholder: "输入关键词",
@@ -147,7 +147,7 @@ nonisolated enum KeywordFilterInputValidationPolicy {
 }
 
 struct CommentKeywordFilterSettingsView: View {
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     var body: some View {
         KeywordFilterSettingsView(
             title: "评论屏蔽词", tintColor: libraryStore.appTintColor, placeholder: "输入关键词或 /正则表达式/",
@@ -160,7 +160,7 @@ struct CommentKeywordFilterSettingsView: View {
 }
 
 struct RecommendKeywordFilterSettingsView: View {
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     var body: some View {
         KeywordFilterSettingsView(
             title: "推荐屏蔽词", tintColor: libraryStore.appTintColor, placeholder: "输入关键词", footer: "命中标题关键词的推荐视频会自动隐藏。",
@@ -251,7 +251,7 @@ private struct KeywordFilterSettingsView: View {
 }
 
 private struct LocalBlockedUPSettingsView: View {
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     let api: BiliAPIClient
     var body: some View {
         let sortedMIDs = libraryStore.blockedHomeRecommendationUPMIDs.sorted()
@@ -296,7 +296,7 @@ private struct LocalBlockedUPSettingsView: View {
 
 private struct AccountBlacklistSettingsView: View {
     @ObservedObject var sessionStore: SessionStore
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     let api: BiliAPIClient
     @State private var users: [AccountBlockedUser] = []
     @State private var nextPage = 1

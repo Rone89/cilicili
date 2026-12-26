@@ -88,7 +88,7 @@ struct VideoDetailDetailPageContext {
 extension View {
     func applyingDetailCellEnvironment(_ env: VideoDetailDetailCellEnvironment) -> some View {
         self.environmentObject(env.dependencies)
-            .environmentObject(env.libraryStore)
+            .environmentObject(env.libraryStore).environment(env.libraryStore)
             .environmentObject(env.sessionStore)
             .environment(\.colorScheme, env.appContentColorScheme ?? env.colorScheme)
             .environment(\.appContentColorScheme, env.appContentColorScheme)

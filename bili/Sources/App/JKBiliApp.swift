@@ -51,27 +51,40 @@ private struct ProductionMainInterfaceHost: View {
     var body: some View {
         RootTabView().environmentObject(
             dependencies
-        ).environmentObject(dependencies.sessionStore).environmentObject(dependencies.libraryStore).environmentObject(
+        ).environmentObject(dependencies.sessionStore).environmentObject(dependencies.libraryStore).environment(
+            dependencies.libraryStore
+        ).environmentObject(
             dependencies.homeRecommendDiagnosticsStore
         ).background {
-            AppFontSizePreferenceInstaller(libraryStore: dependencies.libraryStore).frame(width: 0, height: 0)
+            AppFontSizePreferenceObserver(libraryStore: dependencies.libraryStore).frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }.task { PlaybackHitchSelfTest.shared.startIfRequested(libraryStore: dependencies.libraryStore) }
     }
 }
 
-private struct AppFontSizePreferenceInstaller: UIViewRepresentable {
-    @ObservedObject var libraryStore: LibraryStore
-    func makeUIView(context _: Context) -> AppFontSizePreferenceView {
-        let view = AppFontSizePreferenceView(frame: .zero)
-        updateUIView(view)
-        return view
-    }
-    func updateUIView(_ uiView: AppFontSizePreferenceView, context _: Context) { updateUIView(uiView) }
-    private func updateUIView(_ view: AppFontSizePreferenceView) {
-        view.apply(
+private struct AppFontSizePreferenceObserver: View {
+    let libraryStore: LibraryStore
+    var body: some View {
+        AppFontSizePreferenceInstaller(
             followsSystemFontSize: libraryStore.followsSystemFontSize,
             manualContentSizeCategory: libraryStore.manualFontSize.contentSizeCategory)
+    }
+}
+
+private struct AppFontSizePreferenceInstaller: UIViewRepresentable {
+    let followsSystemFontSize: Bool
+    let manualContentSizeCategory: UIContentSizeCategory
+    func makeUIView(context _: Context) -> AppFontSizePreferenceView {
+        let view = AppFontSizePreferenceView(frame: .zero)
+        view.apply(
+            followsSystemFontSize: followsSystemFontSize,
+            manualContentSizeCategory: manualContentSizeCategory)
+        return view
+    }
+    func updateUIView(_ uiView: AppFontSizePreferenceView, context _: Context) {
+        uiView.apply(
+            followsSystemFontSize: followsSystemFontSize,
+            manualContentSizeCategory: manualContentSizeCategory)
     }
 }
 

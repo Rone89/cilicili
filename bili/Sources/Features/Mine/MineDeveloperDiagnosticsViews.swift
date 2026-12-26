@@ -4,7 +4,7 @@ import UIKit
 struct MineDeveloperDiagnosticsView: View {
     @AppStorage(PlaybackRecoveryTestSettings.showsPlayerMenuEntryKey) private var showsRecoveryTestEntry = false
     @AppStorage(PlaybackDeveloperMenuPolicy.showsPlayerDebugEntriesKey) private var showsPlayerDebugEntries = false
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     let api: BiliAPIClient
     var body: some View {
         Form {
@@ -90,7 +90,7 @@ struct MineDeveloperDiagnosticsView: View {
 
 struct MineHomeRecommendDiagnosticsView: View {
     @EnvironmentObject private var diagnosticsStore: HomeRecommendDiagnosticsStore
-    @EnvironmentObject private var libraryStore: LibraryStore
+    @Environment(LibraryStore.self) private var libraryStore
     @ObservedObject private var feedbackStore = HomeRecommendFeedbackCenter.shared
     @ObservedObject private var baselineMetricsStore = StageOneBaselineMetricsStore.shared
     private var snapshot: HomeRecommendDiagnosticsSnapshot { diagnosticsStore.snapshot }
@@ -264,7 +264,7 @@ struct MineHomeRecommendDiagnosticsView: View {
 }
 
 struct PlayerPerformanceLogView: View {
-    @EnvironmentObject private var libraryStore: LibraryStore
+    @Environment(LibraryStore.self) private var libraryStore
     @StateObject private var store = PlayerPerformanceStore.shared
     @State private var didCopy = false
     var body: some View {
@@ -770,7 +770,7 @@ extension PlaybackDetailPerformanceMilestone {
 }
 
 struct MineMainThreadHangDiagnosticsView: View {
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     @ObservedObject private var store = MainThreadHangDiagnosticsStore.shared
     @State private var copiedReport = false
 
@@ -857,7 +857,7 @@ struct MineMainThreadHangDiagnosticsView: View {
 }
 
 struct MineStartupAccelerationDiagnosticsView: View {
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     @ObservedObject private var perfStore = PlayerPerformanceStore.shared
     @State private var standby = StartupStandbyStats()
     @State private var snapshots: [SWRSnapshotCounter] = []

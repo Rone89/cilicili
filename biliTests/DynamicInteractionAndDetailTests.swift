@@ -198,7 +198,7 @@ import XCTest
                     .environment(\.showsVideoDetailActionCounts, showsCounts)
                     .environment(\.videoDetailActionButtonStyle, style)
                     .environmentObject(deps)
-                    .environmentObject(deps.libraryStore)
+                    .environmentObject(deps.libraryStore).environment(deps.libraryStore)
                     .environmentObject(deps.sessionStore)
 
                     let host = UIHostingController(rootView: root)
@@ -252,7 +252,7 @@ import XCTest
             .environment(\.showsVideoDetailActionCounts, true)
             .environment(\.videoDetailActionButtonStyle, style)
             .environmentObject(deps)
-            .environmentObject(deps.libraryStore)
+            .environmentObject(deps.libraryStore).environment(deps.libraryStore)
             .environmentObject(deps.sessionStore)
 
             let host = UIHostingController(rootView: root)

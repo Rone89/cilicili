@@ -174,7 +174,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
                     summaryHeight = height
                     renderedCID = cid
                 }
-            ).environmentObject(AppDependencies()).environmentObject(api.libraryStore).environmentObject(
+            ).environmentObject(AppDependencies()).environmentObject(api.libraryStore).environment(api.libraryStore).environmentObject(
                 api.sessionStore))
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previousWindow = scene.windows.first(where: \.isKeyWindow)

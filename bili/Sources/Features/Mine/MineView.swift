@@ -682,7 +682,7 @@ private struct MineAccountLibrarySection: View {
 
 private struct MineSettingsSection: View {
     @Environment(\.restrictsHomeFeedLayoutToAdaptiveGrid) private var restrictsHomeFeedLayoutToAdaptiveGrid
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     let onOpenRoute: (MineOverlayRoute) -> Void
     var body: some View {
         Section("体验与浏览") {

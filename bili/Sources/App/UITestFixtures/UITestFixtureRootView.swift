@@ -93,7 +93,7 @@ struct UITestFixtureRootView: View {
             case .commentAction: UITestCommentActionFixtureView(api: dependencies.api)
             case .historyBack: UITestHistoryBackFixtureView()
             }
-        }.environmentObject(dependencies).environmentObject(dependencies.libraryStore).environmentObject(
+        }.environmentObject(dependencies).environmentObject(dependencies.libraryStore).environment(dependencies.libraryStore).environmentObject(
             dependencies.sessionStore)
     }
 }
@@ -232,12 +232,12 @@ struct UITestFixtureRootView: View {
     }
 
     struct UITestCommentSpacingFixtureView: View {
-        @StateObject private var libraryStore: LibraryStore
+        @State private var libraryStore: LibraryStore
         init() {
             let suite = "cc.bili.ui-tests.comment-spacing"
             let defaults = UserDefaults(suiteName: suite)!
             defaults.removePersistentDomain(forName: suite)
-            _libraryStore = StateObject(wrappedValue: LibraryStore(userDefaults: defaults))
+            _libraryStore = State(initialValue: LibraryStore(userDefaults: defaults))
         }
         var body: some View {
             NavigationStack {
@@ -248,7 +248,7 @@ struct UITestFixtureRootView: View {
                         }
                     }.padding(20)
                 }.navigationTitle("评论行距验证")
-            }.environmentObject(libraryStore).environment(
+            }.environmentObject(libraryStore).environment(libraryStore).environment(
                 \.dynamicTypeSize, FixtureSupport.hasArg("--comment-spacing-accessibility") ? .accessibility3 : .large)
         }
         private static let samples = [
@@ -468,7 +468,7 @@ struct UITestFixtureRootView: View {
     }
 
     struct UITestHomeFeedbackFixtureView: View {
-        @StateObject private var library: LibraryStore
+        @State private var library: LibraryStore
         @StateObject private var model: HomeViewModel
         @State private var path = [String]()
         @State private var noticeExpirationRequested = false
@@ -489,7 +489,7 @@ struct UITestFixtureRootView: View {
             let model = HomeViewModel(api: api, libraryStore: library, sessionStore: session)
             model.updateFeed((1...16).map(Self.video))
             model.state = .loaded
-            _library = StateObject(wrappedValue: library)
+            _library = State(initialValue: library)
             _model = StateObject(wrappedValue: model)
         }
         var body: some View {
@@ -533,7 +533,7 @@ struct UITestFixtureRootView: View {
                 }.navigationDestination(for: String.self) { id in
                     Text("视频详情 \(id)").accessibilityIdentifier("fixture.feedback.detail")
                 }
-            }.environmentObject(library)
+            }.environmentObject(library).environment(library)
         }
         private var actions: HomeFeedContentActions {
             HomeFeedContentActions(
@@ -567,7 +567,7 @@ struct UITestFixtureRootView: View {
 
     struct UITestLibraryManagementFixtureView: View {
         @StateObject private var session: SessionStore
-        @StateObject private var library: LibraryStore
+        @State private var library: LibraryStore
         @StateObject private var model: MineViewModel
         @State private var openedTitle = ""
         @State private var copiedLinkForTest = ""
@@ -592,7 +592,7 @@ struct UITestFixtureRootView: View {
                 }
             }
             _session = StateObject(wrappedValue: ctx.session)
-            _library = StateObject(wrappedValue: ctx.library)
+            _library = State(initialValue: ctx.library)
             _model = StateObject(wrappedValue: MineViewModel(api: ctx.api, sessionStore: ctx.session))
             if FixtureSupport.hasArg("--library-comment-missing-images") {
                 _draft = State(
@@ -656,7 +656,7 @@ struct UITestFixtureRootView: View {
                 }
             }.onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
                 if showsDetailMenu { copiedLinkForTest = UIPasteboard.general.string ?? "" }
-            }.environmentObject(session).environmentObject(library)
+            }.environmentObject(session).environmentObject(library).environment(library)
         }
     }
 
@@ -760,7 +760,7 @@ struct UITestFixtureRootView: View {
 
     struct UITestPrivateMessageFixtureView: View {
         @StateObject private var session: SessionStore
-        @StateObject private var library: LibraryStore
+        @State private var library: LibraryStore
         @StateObject private var model: AccountMessageCenterViewModel
         @StateObject private var holder: MineViewModelHolder
         private let api: BiliAPIClient
@@ -779,7 +779,7 @@ struct UITestFixtureRootView: View {
                 ])
             let service = AccountMessageService(sessionStore: ctx.session, api: ctx.api, session: ctx.urlSession)
             _session = StateObject(wrappedValue: ctx.session)
-            _library = StateObject(wrappedValue: ctx.library)
+            _library = State(initialValue: ctx.library)
             let model = AccountMessageCenterViewModel(service: service, sessionStore: ctx.session)
             let holder = MineViewModelHolder()
             holder.accountMessageViewModel = model
@@ -814,7 +814,7 @@ struct UITestFixtureRootView: View {
                     completedRefreshSuspensions = PrivateMessageScrollGesturePriority.refreshPresentationSuspensions
                     completedRefreshActions = PrivateMessageScrollGesturePriority.refreshActionSubmissions
                 }
-            }.environmentObject(session).environmentObject(library).dynamicTypeSize(
+            }.environmentObject(session).environmentObject(library).environment(library).dynamicTypeSize(
                 accessibilitySize ? .accessibility3 : .large
             ).preferredColorScheme(dark ? .dark : .light)
         }
@@ -1382,7 +1382,7 @@ struct UITestFixtureRootView: View {
 
     private struct UITestDynamicFeedTabsFixtureView: View {
         let dependencies: AppDependencies
-        @EnvironmentObject private var libraryStore: LibraryStore
+        @Environment(LibraryStore.self) private var libraryStore
         @State private var path = NavigationPath()
         var body: some View {
             NavigationStack(path: $path) {
@@ -1401,7 +1401,7 @@ struct UITestFixtureRootView: View {
 
     private struct UITestDynamicFeedTabSettingsFixtureView: View {
         let dependencies: AppDependencies
-        @EnvironmentObject private var libraryStore: LibraryStore
+        @Environment(LibraryStore.self) private var libraryStore
         var body: some View {
             NavigationStack { MineInterfaceSettingsView(libraryStore: dependencies.libraryStore) }.safeAreaInset(
                 edge: .bottom, spacing: 0
@@ -1410,7 +1410,7 @@ struct UITestFixtureRootView: View {
     }
 
     private struct UITestDynamicTabsConfigProbe: View {
-        @ObservedObject var libraryStore: LibraryStore
+        let libraryStore: LibraryStore
         var body: some View {
             Text(libraryStore.visibleDynamicFeedKinds.map(\.rawValue).joined(separator: ",")).font(.caption2)
                 .monospaced().foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.bottom, 6)
@@ -1430,7 +1430,7 @@ struct UITestFixtureRootView: View {
                     onOpenRoute: { _ in }
                 ).environment(\.isRootTabContent, true).navigationTitle("").toolbarTitleDisplayMode(.inline)
             }.environmentObject(dependencies).environmentObject(dependencies.sessionStore).environmentObject(
-                dependencies.libraryStore)
+                dependencies.libraryStore).environment(dependencies.libraryStore)
         }
     }
 
@@ -1446,12 +1446,12 @@ struct UITestFixtureRootView: View {
                     holder: holder, accessoryStore: accessoryStore, searchText: $searchText,
                     isSearchFocused: $isSearchFocused, onSubmit: { isSearchFocused = false }
                 ).environment(\.isRootTabContent, true).navigationTitle("").toolbarTitleDisplayMode(.inline)
-            }.environmentObject(dependencies).environmentObject(dependencies.libraryStore)
+            }.environmentObject(dependencies).environmentObject(dependencies.libraryStore).environment(dependencies.libraryStore)
         }
     }
 
     struct UITestVideoOwnerMenuFixtureView: View {
-        @ObservedObject var libraryStore: LibraryStore
+        let libraryStore: LibraryStore
         @State private var isFollowing = false
         @State private var isMutatingFollow = false
         @State private var usesGlassButtons = false
@@ -1844,7 +1844,7 @@ private struct UITestDynamicDetailFixtureView: View {
 }
 
 private struct UITestDanmakuFixtureView: View {
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     @State private var isShowingSettings = false
     @State private var fixturePlaybackTime: TimeInterval = 0
     @StateObject private var store = VideoDetailDanmakuSettingsRenderStore()

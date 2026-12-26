@@ -303,7 +303,7 @@ extension View {
 struct RootMineNavigationDestination: View {
     let route: MineOverlayRoute
     @ObservedObject var holder: MineViewModelHolder
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     @ObservedObject var sessionStore: SessionStore
     let api: BiliAPIClient
     private var managesOwnBottomBar: Bool { route == .history || route == .favorites || route == .watchLater }

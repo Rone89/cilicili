@@ -391,7 +391,7 @@ private struct BiliPlayerViewContent: View {
 private struct BiliPlayerMoreControlsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appThemeTintColor) private var appTintColor
-    @EnvironmentObject private var libraryStore: LibraryStore
+    @Environment(LibraryStore.self) private var libraryStore
     @AppStorage(PlaybackRecoveryTestSettings.showsPlayerMenuEntryKey) private var showsRecoveryTestEntry = false
     @AppStorage(PlaybackDeveloperMenuPolicy.showsPlayerDebugEntriesKey) private var showsPlayerDebugEntries = false
     @ObservedObject var viewModel: PlayerStateViewModel

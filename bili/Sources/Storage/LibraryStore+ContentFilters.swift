@@ -1,0 +1,284 @@
+import Combine
+import Foundation
+import Observation
+
+@Observable @MainActor final class LibraryContentFilterState {
+    var blocksAdDynamics = true
+    var blocksGoodsDynamics = true
+    var blocksGoodsComments = true
+    var blocksPinnedLotteryComments = false
+    var blocksAtOnlyComments = false
+    var blockedCommentAtLimit = 0
+    var blockedCommentKeywords: [String] = []
+    var blockedCommentAuthorMIDs: Set<Int64> = []
+    var defaultCommentSort: CommentSort = .hot
+    var defaultCommentReplySort: CommentSort = .hot
+    var commentBodyCollapseLineLimit = LibraryStore.defaultCommentBodyCollapseLineLimit
+    var commentInlineReplyExpandThreshold = LibraryStore.defaultCommentInlineReplyExpandThreshold
+    var defaultCommentReplySheetViewMode: CommentReplySheetViewMode = LibraryStore.defaultCommentReplySheetViewMode
+    var blocksChargingVideos = false
+    var blockedDynamicKeywords: [String] = []
+    var recommendMinimumDurationSeconds = 0
+    var recommendMinimumViewCount = 0
+    var recommendMinimumLikeRatioPercent = 0
+    var blockedRecommendKeywords: [String] = []
+    var appliesRecommendFiltersToRelatedVideos = false
+    var blockedHomeRecommendationUPMIDs: Set<Int64> = []
+    var blockedHomeRecommendationUPNames: [String: String] = [:]
+
+    @ObservationIgnored let blocksAdDynamicsSubject = CurrentValueSubject<Bool, Never>(true)
+    @ObservationIgnored let blocksGoodsDynamicsSubject = CurrentValueSubject<Bool, Never>(true)
+    @ObservationIgnored let blocksChargingVideosSubject = CurrentValueSubject<Bool, Never>(false)
+    @ObservationIgnored let blockedDynamicKeywordsSubject = CurrentValueSubject<[String], Never>([])
+    @ObservationIgnored let blocksGoodsCommentsSubject = CurrentValueSubject<Bool, Never>(true)
+    @ObservationIgnored let blocksPinnedLotteryCommentsSubject = CurrentValueSubject<Bool, Never>(false)
+    @ObservationIgnored let blocksAtOnlyCommentsSubject = CurrentValueSubject<Bool, Never>(false)
+    @ObservationIgnored let blockedCommentAtLimitSubject = CurrentValueSubject<Int, Never>(0)
+    @ObservationIgnored let blockedCommentKeywordsSubject = CurrentValueSubject<[String], Never>([])
+    @ObservationIgnored let blockedCommentAuthorMIDsSubject = CurrentValueSubject<Set<Int64>, Never>([])
+    @ObservationIgnored let blockedHomeRecommendationUPMIDsSubject = CurrentValueSubject<Set<Int64>, Never>([])
+}
+
+extension LibraryStore {
+    var defaultCommentSort: CommentSort { contentFilterState.defaultCommentSort }
+    var defaultCommentReplySort: CommentSort { contentFilterState.defaultCommentReplySort }
+    var commentBodyCollapseLineLimit: Int { contentFilterState.commentBodyCollapseLineLimit }
+    var commentInlineReplyExpandThreshold: Int { contentFilterState.commentInlineReplyExpandThreshold }
+    var defaultCommentReplySheetViewMode: CommentReplySheetViewMode {
+        contentFilterState.defaultCommentReplySheetViewMode
+    }
+    var recommendMinimumDurationSeconds: Int { contentFilterState.recommendMinimumDurationSeconds }
+    var recommendMinimumViewCount: Int { contentFilterState.recommendMinimumViewCount }
+    var recommendMinimumLikeRatioPercent: Int { contentFilterState.recommendMinimumLikeRatioPercent }
+    var blockedRecommendKeywords: [String] { contentFilterState.blockedRecommendKeywords }
+    var appliesRecommendFiltersToRelatedVideos: Bool { contentFilterState.appliesRecommendFiltersToRelatedVideos }
+    var blockedHomeRecommendationUPNames: [String: String] { contentFilterState.blockedHomeRecommendationUPNames }
+
+    var commentFilterPolicy: BiliCommentFilterPolicy {
+        BiliCommentFilterPolicy(
+            blocksGoodsComments: blocksGoodsComments, blocksPinnedLotteryComments: blocksPinnedLotteryComments,
+            blocksAtOnlyComments: blocksAtOnlyComments, blockedAtMentionLimit: blockedCommentAtLimit,
+            blockedKeywords: blockedCommentKeywords, blockedAuthorMIDs: blockedCommentAuthorMIDs)
+    }
+
+    func setBlocksAdDynamics(_ isEnabled: Bool) {
+        store(
+            contentFilterState, \.blocksAdDynamics, isEnabled, key: Self.blocksAdDynamicsKey,
+            subject: contentFilterState.blocksAdDynamicsSubject)
+    }
+    func setBlocksGoodsDynamics(_ isEnabled: Bool) {
+        store(
+            contentFilterState, \.blocksGoodsDynamics, isEnabled, key: Self.blocksGoodsDynamicsKey,
+            subject: contentFilterState.blocksGoodsDynamicsSubject)
+    }
+    func setBlocksGoodsComments(_ isEnabled: Bool) {
+        store(
+            contentFilterState, \.blocksGoodsComments, isEnabled, key: Self.blocksGoodsCommentsKey,
+            subject: contentFilterState.blocksGoodsCommentsSubject)
+    }
+    func setBlocksPinnedLotteryComments(_ isEnabled: Bool) {
+        store(
+            contentFilterState, \.blocksPinnedLotteryComments, isEnabled, key: Self.blocksPinnedLotteryCommentsKey,
+            subject: contentFilterState.blocksPinnedLotteryCommentsSubject)
+    }
+    func setBlocksAtOnlyComments(_ isEnabled: Bool) {
+        store(
+            contentFilterState, \.blocksAtOnlyComments, isEnabled, key: Self.blocksAtOnlyCommentsKey,
+            subject: contentFilterState.blocksAtOnlyCommentsSubject)
+    }
+    func setBlockedCommentAtLimit(_ limit: Int) {
+        store(
+            contentFilterState, \.blockedCommentAtLimit,
+            Self.normalizedRecommendFilterValue(limit, supportedValues: Self.supportedBlockedCommentAtLimits),
+            key: Self.blockedCommentAtLimitKey, subject: contentFilterState.blockedCommentAtLimitSubject)
+    }
+
+    private func addKeyword(
+        _ keyword: String, to keyPath: ReferenceWritableKeyPath<LibraryContentFilterState, [String]>,
+        key: String, subject: CurrentValueSubject<[String], Never>? = nil
+    ) {
+        guard let normalized = keyword.trimmedNil else { return }
+        let folded = Self.foldedKeywordKey(normalized)
+        var updated = contentFilterState[keyPath: keyPath]
+        guard !updated.contains(where: { Self.foldedKeywordKey($0) == folded }) else { return }
+        updated.append(normalized)
+        updateValue(contentFilterState, keyPath, updated, subject: subject)
+        Self.persistStringArray(updated, forKey: key, in: userDefaults)
+    }
+    private func removeKeyword(
+        _ keyword: String, from keyPath: ReferenceWritableKeyPath<LibraryContentFilterState, [String]>,
+        key: String, subject: CurrentValueSubject<[String], Never>? = nil
+    ) {
+        let folded = Self.foldedKeywordKey(keyword)
+        let current = contentFilterState[keyPath: keyPath]
+        let updated = current.filter { Self.foldedKeywordKey($0) != folded }
+        guard updated.count != current.count else { return }
+        updateValue(contentFilterState, keyPath, updated, subject: subject)
+        Self.persistStringArray(updated, forKey: key, in: userDefaults)
+    }
+    private func clearKeywords(
+        _ keyPath: ReferenceWritableKeyPath<LibraryContentFilterState, [String]>,
+        key: String, subject: CurrentValueSubject<[String], Never>? = nil
+    ) {
+        guard !contentFilterState[keyPath: keyPath].isEmpty else { return }
+        updateValue(contentFilterState, keyPath, [], subject: subject)
+        userDefaults.removeObject(forKey: key)
+    }
+
+    func addBlockedCommentKeyword(_ keyword: String) {
+        addKeyword(
+            keyword, to: \.blockedCommentKeywords, key: Self.blockedCommentKeywordsKey,
+            subject: contentFilterState.blockedCommentKeywordsSubject)
+    }
+    func removeBlockedCommentKeyword(_ keyword: String) {
+        removeKeyword(
+            keyword, from: \.blockedCommentKeywords, key: Self.blockedCommentKeywordsKey,
+            subject: contentFilterState.blockedCommentKeywordsSubject)
+    }
+    func clearBlockedCommentKeywords() {
+        clearKeywords(
+            \.blockedCommentKeywords, key: Self.blockedCommentKeywordsKey,
+            subject: contentFilterState.blockedCommentKeywordsSubject)
+    }
+    func addBlockedCommentAuthorMID(_ mid: Int64) {
+        guard mid > 0 else { return }
+        var updated = contentFilterState.blockedCommentAuthorMIDs
+        guard updated.insert(mid).inserted else { return }
+        updateValue(
+            contentFilterState, \.blockedCommentAuthorMIDs, updated,
+            subject: contentFilterState.blockedCommentAuthorMIDsSubject)
+        Self.persistStringArray(
+            updated.sorted().map(String.init), forKey: Self.blockedCommentAuthorMIDsKey, in: userDefaults)
+    }
+    func removeBlockedCommentAuthorMID(_ mid: Int64) {
+        var updated = contentFilterState.blockedCommentAuthorMIDs
+        guard updated.remove(mid) != nil else { return }
+        updateValue(
+            contentFilterState, \.blockedCommentAuthorMIDs, updated,
+            subject: contentFilterState.blockedCommentAuthorMIDsSubject)
+        Self.persistStringArray(
+            updated.sorted().map(String.init), forKey: Self.blockedCommentAuthorMIDsKey, in: userDefaults)
+    }
+    func syncBlockedCommentAuthorMIDs(_ mids: Set<Int64>) {
+        let valid = Set(mids.filter { $0 > 0 })
+        guard valid != blockedCommentAuthorMIDs else { return }
+        updateValue(
+            contentFilterState, \.blockedCommentAuthorMIDs, valid,
+            subject: contentFilterState.blockedCommentAuthorMIDsSubject)
+        Self.persistStringArray(
+            valid.sorted().map(String.init), forKey: Self.blockedCommentAuthorMIDsKey, in: userDefaults)
+    }
+    func setDefaultCommentSort(_ sort: CommentSort) {
+        storeRaw(contentFilterState, \.defaultCommentSort, sort, key: Self.defaultCommentSortKey)
+    }
+    func setDefaultCommentReplySort(_ sort: CommentSort) {
+        storeRaw(contentFilterState, \.defaultCommentReplySort, sort, key: Self.defaultCommentReplySortKey)
+    }
+    func setCommentBodyCollapseLineLimit(_ lineLimit: Int) {
+        store(
+            contentFilterState, \.commentBodyCollapseLineLimit, Self.normalizedCommentCollapseLineLimit(lineLimit),
+            key: Self.commentBodyCollapseLineLimitKey)
+    }
+    func setCommentInlineReplyExpandThreshold(_ threshold: Int) {
+        store(
+            contentFilterState, \.commentInlineReplyExpandThreshold,
+            CommentInlineReplyExpandPolicy.normalizedThreshold(threshold),
+            key: Self.commentInlineReplyExpandThresholdKey)
+    }
+    func setDefaultCommentReplySheetViewMode(_ mode: CommentReplySheetViewMode) {
+        storeRaw(
+            contentFilterState, \.defaultCommentReplySheetViewMode, mode, key: Self.defaultCommentReplySheetViewModeKey)
+    }
+    func setBlocksChargingVideos(_ isEnabled: Bool) {
+        store(
+            contentFilterState, \.blocksChargingVideos, isEnabled, key: Self.blocksChargingVideosKey,
+            subject: contentFilterState.blocksChargingVideosSubject)
+    }
+    func addBlockedDynamicKeyword(_ keyword: String) {
+        addKeyword(
+            keyword, to: \.blockedDynamicKeywords, key: Self.blockedDynamicKeywordsKey,
+            subject: contentFilterState.blockedDynamicKeywordsSubject)
+    }
+    func removeBlockedDynamicKeyword(_ keyword: String) {
+        removeKeyword(
+            keyword, from: \.blockedDynamicKeywords, key: Self.blockedDynamicKeywordsKey,
+            subject: contentFilterState.blockedDynamicKeywordsSubject)
+    }
+    func clearBlockedDynamicKeywords() {
+        clearKeywords(
+            \.blockedDynamicKeywords, key: Self.blockedDynamicKeywordsKey,
+            subject: contentFilterState.blockedDynamicKeywordsSubject)
+    }
+    func setRecommendMinimumDurationSeconds(_ seconds: Int) {
+        store(
+            contentFilterState, \.recommendMinimumDurationSeconds,
+            Self.normalizedRecommendFilterValue(seconds, supportedValues: Self.supportedRecommendMinimumDurations),
+            key: Self.recommendMinimumDurationSecondsKey)
+    }
+    func setRecommendMinimumViewCount(_ count: Int) {
+        store(
+            contentFilterState, \.recommendMinimumViewCount,
+            Self.normalizedRecommendFilterValue(count, supportedValues: Self.supportedRecommendMinimumViews),
+            key: Self.recommendMinimumViewCountKey)
+    }
+    func setRecommendMinimumLikeRatioPercent(_ percent: Int) {
+        store(
+            contentFilterState, \.recommendMinimumLikeRatioPercent,
+            Self.normalizedRecommendFilterValue(percent, supportedValues: Self.supportedRecommendMinimumLikeRatios),
+            key: Self.recommendMinimumLikeRatioPercentKey)
+    }
+    func setAppliesRecommendFiltersToRelatedVideos(_ isEnabled: Bool) {
+        store(
+            contentFilterState, \.appliesRecommendFiltersToRelatedVideos, isEnabled,
+            key: Self.appliesRecommendFiltersToRelatedVideosKey)
+    }
+    func addBlockedRecommendKeyword(_ keyword: String) {
+        addKeyword(keyword, to: \.blockedRecommendKeywords, key: Self.blockedRecommendKeywordsKey)
+    }
+    func removeBlockedRecommendKeyword(_ keyword: String) {
+        removeKeyword(keyword, from: \.blockedRecommendKeywords, key: Self.blockedRecommendKeywordsKey)
+    }
+    func clearBlockedRecommendKeywords() {
+        clearKeywords(\.blockedRecommendKeywords, key: Self.blockedRecommendKeywordsKey)
+    }
+    func blockHomeRecommendationUP(mid: Int64, name: String? = nil) {
+        guard mid > 0 else { return }
+        if let name = name?.trimmedNil, name != "Unknown" {
+            var updatedNames = contentFilterState.blockedHomeRecommendationUPNames
+            updatedNames[String(mid)] = name
+            updateValue(contentFilterState, \.blockedHomeRecommendationUPNames, updatedNames)
+        }
+        var updatedMIDs = contentFilterState.blockedHomeRecommendationUPMIDs
+        updatedMIDs.insert(mid)
+        updateValue(
+            contentFilterState, \.blockedHomeRecommendationUPMIDs, updatedMIDs,
+            subject: contentFilterState.blockedHomeRecommendationUPMIDsSubject)
+        persistBlockedHomeRecommendationUPs()
+    }
+    func updateBlockedHomeRecommendationUPName(mid: Int64, name: String) {
+        guard blockedHomeRecommendationUPMIDs.contains(mid), let trimmed = name.trimmedNil, trimmed != "Unknown" else {
+            return
+        }
+        var updatedNames = contentFilterState.blockedHomeRecommendationUPNames
+        updatedNames[String(mid)] = trimmed
+        updateValue(contentFilterState, \.blockedHomeRecommendationUPNames, updatedNames)
+        persistBlockedHomeRecommendationUPs()
+    }
+    func unblockHomeRecommendationUP(mid: Int64) {
+        var updatedMIDs = contentFilterState.blockedHomeRecommendationUPMIDs
+        guard updatedMIDs.remove(mid) != nil else { return }
+        updateValue(
+            contentFilterState, \.blockedHomeRecommendationUPMIDs, updatedMIDs,
+            subject: contentFilterState.blockedHomeRecommendationUPMIDsSubject)
+        var updatedNames = contentFilterState.blockedHomeRecommendationUPNames
+        updatedNames.removeValue(forKey: String(mid))
+        updateValue(contentFilterState, \.blockedHomeRecommendationUPNames, updatedNames)
+        persistBlockedHomeRecommendationUPs()
+    }
+    func containsBlockedHomeRecommendationUP(mid: Int64) -> Bool { blockedHomeRecommendationUPMIDs.contains(mid) }
+    private func persistBlockedHomeRecommendationUPs() {
+        userDefaults.set(blockedHomeRecommendationUPNames, forKey: Self.blockedHomeRecommendationUPNamesKey)
+        userDefaults.set(
+            blockedHomeRecommendationUPMIDs.sorted().map(String.init), forKey: Self.blockedHomeRecommendationUPMIDsKey)
+    }
+}

@@ -219,7 +219,7 @@ struct PlaybackSettingsQuickActionsGrid: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject var detailViewModel: VideoDetailViewModel
     let viewModel: PlayerStateViewModel
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     let style: PlaybackSettingsSurfaceStyle
     let danmakuEnabled: Bool
     let onToggleDanmaku: () -> Void
@@ -332,7 +332,7 @@ struct PlaybackSettingsQuickActionsGrid: View {
 
 private struct PlaybackSettingsWatchLaterTile: View {
     @ObservedObject var detailViewModel: VideoDetailViewModel
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     @ObservedObject private var sessionStore: SessionStore
     let style: PlaybackSettingsSurfaceStyle
     let onShowToast: (String) -> Void
@@ -473,7 +473,7 @@ struct PlaybackSettingsInlineSelectorsCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject var detailViewModel: VideoDetailViewModel
     @ObservedObject var viewModel: PlayerStateViewModel
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     let style: PlaybackSettingsSurfaceStyle
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -654,7 +654,7 @@ struct SurfaceOnlyPlaybackDiagnosticsAndInfoPage: View {
     @ObservedObject var detailViewModel: VideoDetailViewModel
     @ObservedObject var viewModel: PlayerStateViewModel
     @ObservedObject private var diagnosticsStore: PlayerDiagnosticsStore
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     let usesLandscapePanel: Bool
     init(
         detailViewModel: VideoDetailViewModel, viewModel: PlayerStateViewModel,
@@ -1328,7 +1328,7 @@ struct SurfaceOnlyMoreControlsSheet: View {
     @AppStorage(PlaybackDeveloperMenuPolicy.showsPlayerDebugEntriesKey) private var showsPlayerDebugEntries = false
     @ObservedObject var detailViewModel: VideoDetailViewModel
     @ObservedObject var viewModel: PlayerStateViewModel
-    @ObservedObject private var libraryStore: LibraryStore
+    private let libraryStore: LibraryStore
     @ObservedObject var qualityStore: VideoDetailQualityControlRenderStore
     @ObservedObject private var danmakuSettingsStore: VideoDetailDanmakuSettingsRenderStore
     @ObservedObject private var subtitleStore: VideoDetailSubtitleStore
@@ -1344,7 +1344,7 @@ struct SurfaceOnlyMoreControlsSheet: View {
     ) {
         self.detailViewModel = detailViewModel
         self.viewModel = viewModel
-        self._libraryStore = ObservedObject(wrappedValue: detailViewModel.libraryStore)
+        self.libraryStore = detailViewModel.libraryStore
         self.qualityStore = qualityStore
         self._danmakuSettingsStore = ObservedObject(wrappedValue: detailViewModel.danmakuSettingsRenderStore)
         self._subtitleStore = ObservedObject(wrappedValue: detailViewModel.subtitleRenderStore)
@@ -1555,7 +1555,7 @@ struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
     @AppStorage(PlaybackDeveloperMenuPolicy.showsPlayerDebugEntriesKey) private var showsPlayerDebugEntries = false
     @ObservedObject var detailViewModel: VideoDetailViewModel
     @ObservedObject var viewModel: PlayerStateViewModel
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     @ObservedObject var qualityStore: VideoDetailQualityControlRenderStore
     @ObservedObject private var danmakuSettingsStore: VideoDetailDanmakuSettingsRenderStore
     let selectPlayVariant: (PlayVariant) -> Void

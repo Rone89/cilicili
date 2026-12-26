@@ -33,7 +33,7 @@ struct MinePlaybackSettingsView: View {
     enum Mode: Equatable { case user, developer }
     @Environment(\.restrictsHomeFeedLayoutToAdaptiveGrid) private var showsLargeScreenRotationSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     let api: BiliAPIClient
     let mode: Mode
     @AppStorage("cc.bili.playback.showsAdvancedSettings.v1") private var showsAdvancedPlaybackSettings = false
@@ -747,7 +747,7 @@ nonisolated enum PlaybackCDNStatusVisualPolicy {
 }
 
 struct PlaybackCDNSelectionSettingsView: View {
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     let api: BiliAPIClient
     @StateObject private var viewModel = PlaybackCDNSelectionViewModel()
     var body: some View {
@@ -935,7 +935,7 @@ struct PlaybackCDNSelectionSettingsView: View {
 }
 
 struct VideoCodecSelectionSettingsView: View {
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     @State private var codecOrder: [VideoCodecFamily]
     init(libraryStore: LibraryStore) {
         self.libraryStore = libraryStore
@@ -1026,7 +1026,7 @@ struct PlaybackPerformanceTestVideoView: View {
 }
 
 struct SponsorBlockSettingsView: View {
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     @State private var customServerDraft = ""
     @State private var serverInputMessage: String?
     @State private var isTestingServer = false

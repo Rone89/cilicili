@@ -278,7 +278,7 @@ nonisolated enum PlaybackNetworkDiagnosticsPresentationPolicy {
 struct PlaybackNetworkDiagnosticsSheet: View {
     @ObservedObject var diagnosticsStore: VideoDetailNetworkDiagnosticsRenderStore
     @ObservedObject var relatedStore: VideoDetailRelatedRenderStore
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
     @Environment(\.appThemeTintColor) private var appTintColor

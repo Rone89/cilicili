@@ -164,7 +164,7 @@ final class AppleHIGPartTwentyOneCraftTests: XCTestCase {
             .environment(\.appThemeTintFillColor, pink)
             .environmentObject(deps)
             .environmentObject(deps.sessionStore)
-            .environmentObject(deps.libraryStore)
+            .environmentObject(deps.libraryStore).environment(deps.libraryStore)
         }
         .tint(pink)
 

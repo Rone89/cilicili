@@ -71,7 +71,7 @@ struct MineAccountManagementView: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
     @ObservedObject var sessionStore: SessionStore
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     let api: BiliAPIClient
     @State private var isShowingWebLogin = false
     @State private var isAddingAccount = false

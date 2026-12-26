@@ -1672,7 +1672,7 @@ struct VideoDetailSplitDetailPane: View {
             retryRelated: { [weak viewModel] in await viewModel?.retryRelated() }
         )
             .environmentObject(dependencies)
-            .environmentObject(dependencies.libraryStore)
+            .environmentObject(dependencies.libraryStore).environment(dependencies.libraryStore)
             .environmentObject(dependencies.sessionStore)
             .environment(\.colorScheme, appContentColorScheme ?? colorScheme)
             .environment(\.appContentColorScheme, appContentColorScheme)
@@ -2218,7 +2218,7 @@ extension EnvironmentValues {
     }
     private func wrappedEnvironment<V: View>(_ content: V, onDismiss: @escaping () -> Void) -> AnyView {
         AnyView(
-            content.environmentObject(dependencies).environmentObject(dependencies.libraryStore).environmentObject(
+            content.environmentObject(dependencies).environmentObject(dependencies.libraryStore).environment(dependencies.libraryStore).environmentObject(
                 dependencies.sessionStore
             ).environment(\.appThemeTintColor, dependencies.libraryStore.appTintColor).environment(
                 \.commentBodyCollapseLineLimit, dependencies.libraryStore.commentBodyCollapseLineLimit

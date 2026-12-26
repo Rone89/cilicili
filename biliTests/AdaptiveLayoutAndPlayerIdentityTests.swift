@@ -229,7 +229,7 @@ import XCTest
             onExitFullscreen: { coordinator.setInPlaceFullscreen(false) }, onToggleDanmaku: {},
             onShowDanmakuSettings: {}, onNavigateBack: {})
         let controller = UIHostingController(
-            rootView: root.environmentObject(dependencies).environmentObject(dependencies.libraryStore)
+            rootView: root.environmentObject(dependencies).environmentObject(dependencies.libraryStore).environment(dependencies.libraryStore)
                 .environmentObject(dependencies.sessionStore))
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previousKey = scene.windows.first { $0.isKeyWindow }

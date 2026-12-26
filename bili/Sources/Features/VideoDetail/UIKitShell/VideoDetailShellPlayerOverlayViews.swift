@@ -599,7 +599,7 @@ struct SurfaceOnlyPlayerOverlayRoot: View {
         }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.clear).background {
             PlaybackDetailPlayerReadinessProbe(
                 playerViewModel: viewModel, context: .video(overlaySnapshot.historyVideo))
-        }.environmentObject(dependencies).environmentObject(libraryStore).environment(
+        }.environmentObject(dependencies).environmentObject(libraryStore).environment(libraryStore).environment(
             \.appThemeTintColor, runtimeSettings.appTintColor
         ).environment(\.commentBodyCollapseLineLimit, runtimeSettings.commentBodyCollapseLineLimit).environment(
             \.commentInlineReplyExpandThreshold, runtimeSettings.commentInlineReplyExpandThreshold

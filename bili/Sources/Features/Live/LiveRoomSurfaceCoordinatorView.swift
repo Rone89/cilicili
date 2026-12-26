@@ -251,7 +251,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
     @ObservedObject var playbackControlsVisibility: PlayerPlaybackControlsVisibilityModel
     let danmakuOverlayState: LiveDanmakuOverlayState
     @ObservedObject var viewModel: LiveRoomViewModel
-    @ObservedObject private var libraryStore: LibraryStore
+    private let libraryStore: LibraryStore
     let dependencies: AppDependencies
     let onRequestFullscreen: (PlayerStateViewModel?) -> Void
     let onExitFullscreen: (PlayerStateViewModel?) -> Void
@@ -373,7 +373,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
         }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.clear).background {
             PlaybackDetailPlayerReadinessProbe(
                 playerViewModel: playerViewModel, context: .live(roomID: viewModel.roomID, title: viewModel.title))
-        }.environmentObject(dependencies).environmentObject(libraryStore)
+        }.environmentObject(dependencies).environmentObject(libraryStore).environment(libraryStore)
             .environment(\.appThemeTintColor, libraryStore.appTintColor)
             .environment(\.playerNativeControlMetrics, renderState.controlMetrics).biliPlayerLifecycle(
                 isFullscreenActive: configuration.isFullscreenActive, presentation: configuration.presentation,

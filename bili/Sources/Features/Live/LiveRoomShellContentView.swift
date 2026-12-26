@@ -928,7 +928,7 @@ private struct LiveRoomQuickActionsGrid: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.appThemeTintColor) private var appTintColor
     @ObservedObject var viewModel: LiveRoomViewModel
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     let style: PlaybackSettingsSurfaceStyle
     let onDismiss: () -> Void
     let onShowToast: (String) -> Void

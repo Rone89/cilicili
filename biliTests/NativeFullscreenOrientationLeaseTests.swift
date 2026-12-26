@@ -429,7 +429,7 @@ private struct NativeControlsRegressionHost: View {
             }
         }.environmentObject(dependencies).environmentObject(dependencies.sessionStore).environmentObject(
             dependencies.libraryStore
-        ).environmentObject(dependencies.homeRecommendDiagnosticsStore).environment(\.colorScheme, .light).environment(
+        ).environment(dependencies.libraryStore).environmentObject(dependencies.homeRecommendDiagnosticsStore).environment(\.colorScheme, .light).environment(
             \.appContentColorScheme, .light
         ).preferredColorScheme(.dark)
     }

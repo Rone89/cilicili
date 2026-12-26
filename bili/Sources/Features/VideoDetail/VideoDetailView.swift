@@ -642,7 +642,7 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                     submitReplyWithMetadata: dialog.submitReplyWithMetadata
                 )
                 .environmentObject(dependencies)
-                .environmentObject(libraryStore)
+                .environmentObject(libraryStore).environment(libraryStore)
                 .environmentObject(dependencies.sessionStore)
                 .environment(\.openVideoOwnerRouteAction, openVideoOwnerRoute)
                 .environment(
@@ -865,7 +865,7 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
         return viewModel.makeCommentRepliesSheet(
             presentation: presentation, submitReply: submitReply,
             submitReplyWithMetadata: submitReplyWithMetadata
-        ).environmentObject(dependencies).environmentObject(libraryStore).environmentObject(dependencies.sessionStore)
+        ).environmentObject(dependencies).environmentObject(libraryStore).environment(libraryStore).environmentObject(dependencies.sessionStore)
             .environment(\.openVideoOwnerRouteAction, openVideoOwnerRoute)
             .environment(\.videoDetailStandardHorizontalInset, sheetHorizontalInset)
             .environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight).environment(
@@ -1186,7 +1186,7 @@ private struct VideoDetailViewContentResolver: View {
 
 private struct VideoDetailComposerPresentersBackground: View {
     let viewModel: VideoDetailViewModel
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     @ObservedObject var sessionStore: SessionStore
     let dependencies: AppDependencies
     @Binding var commentComposerTarget: DynamicCommentComposerTarget?
@@ -1230,7 +1230,7 @@ private struct VideoDetailComposerPresentersBackground: View {
 
 private struct VideoDetailFavoriteFoldersReloadObserver: View {
     let viewModel: VideoDetailViewModel
-    @ObservedObject var libraryStore: LibraryStore
+    let libraryStore: LibraryStore
     @ObservedObject var sessionStore: SessionStore
     let isDeferredForPortraitFeed: Bool
     @State private var currentAID: Int

@@ -149,7 +149,7 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
                 onRequestFullscreen: {}, onExitFullscreen: {}, onToggleDanmaku: {}, onShowDanmakuSettings: {},
                 onNavigateBack: {})
             let controller = UIHostingController(
-                rootView: root.environmentObject(dependencies).environmentObject(dependencies.libraryStore)
+                rootView: root.environmentObject(dependencies).environmentObject(dependencies.libraryStore).environment(dependencies.libraryStore)
                     .environmentObject(dependencies.sessionStore))
             let window = try makeWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
             let previousWindow = window.windowScene?.windows.first { $0.isKeyWindow }
@@ -1409,7 +1409,7 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
             openVideoOwnerRoute: nil, onShowMoreControls: { _ in }, onDismissMoreControls: {}, onRequestFullscreen: {},
             onExitFullscreen: {}, onToggleDanmaku: {}, onShowDanmakuSettings: {}, onNavigateBack: {})
         let controller = UIHostingController(
-            rootView: root.environmentObject(dependencies).environmentObject(dependencies.libraryStore)
+            rootView: root.environmentObject(dependencies).environmentObject(dependencies.libraryStore).environment(dependencies.libraryStore)
                 .environmentObject(dependencies.sessionStore))
         controller.safeAreaRegions = []
         let window = try makeWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 956))
@@ -1517,7 +1517,7 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
             openVideoOwnerRoute: nil, onShowMoreControls: { _ in }, onDismissMoreControls: {}, onRequestFullscreen: {},
             onExitFullscreen: {}, onToggleDanmaku: {}, onShowDanmakuSettings: {}, onNavigateBack: {})
         let controller = UIHostingController(
-            rootView: root.environmentObject(dependencies).environmentObject(dependencies.libraryStore)
+            rootView: root.environmentObject(dependencies).environmentObject(dependencies.libraryStore).environment(dependencies.libraryStore)
                 .environmentObject(dependencies.sessionStore))
         controller.safeAreaRegions = []
         let window = try makeWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 956))

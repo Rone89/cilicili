@@ -391,7 +391,7 @@ import XCTest
         final class Driver: ObservableObject { @Published var path = NavigationPath() }
         struct Host: View {
             @ObservedObject var driver: Driver
-            @ObservedObject var libraryStore: LibraryStore
+            let libraryStore: LibraryStore
             let dependencies: AppDependencies
             @State private var usesVideoStatusBarContrast = false
             @State private var videoContentColorScheme: ColorScheme?
@@ -407,7 +407,7 @@ import XCTest
                     }
                 }.environmentObject(dependencies).environmentObject(dependencies.sessionStore).environmentObject(
                     libraryStore
-                ).environmentObject(dependencies.homeRecommendDiagnosticsStore).preferredColorScheme(
+                ).environment(libraryStore).environmentObject(dependencies.homeRecommendDiagnosticsStore).preferredColorScheme(
                     usesVideoStatusBarContrast ? .dark : nil
                 ).onPreferenceChange(VideoDetailStatusBarContrastPreferenceKey.self) { active in
                     guard usesVideoStatusBarContrast != active else { return }
@@ -515,7 +515,7 @@ import XCTest
         final class Driver: ObservableObject { @Published var path = NavigationPath() }
         struct Host: View {
             @ObservedObject var driver: Driver
-            @ObservedObject var libraryStore: LibraryStore
+            let libraryStore: LibraryStore
             let dependencies: AppDependencies
             var body: some View {
                 TabView {
@@ -529,7 +529,7 @@ import XCTest
                     }
                 }.environmentObject(dependencies).environmentObject(dependencies.sessionStore).environmentObject(
                     libraryStore
-                ).environmentObject(dependencies.homeRecommendDiagnosticsStore)
+                ).environment(libraryStore).environmentObject(dependencies.homeRecommendDiagnosticsStore)
             }
         }
         let mediaURL = try await makeLocalTestVideoURL()
