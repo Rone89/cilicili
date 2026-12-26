@@ -822,6 +822,34 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
                 BiliReplyMainListCodec.endpointPath, BiliReplyMainListCodec.endpointPath, "/x/v2/reply/main",
             ])
     }
+    @MainActor func testGuestCommentReadsStayAnonymousAfterGrpcFailure() async throws {
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            if request.url?.path.hasPrefix("/x/v2/reply/") == true {
+                return Self.response(for: request, body: #"{"code":0,"data":{"replies":[]}}"#)
+            }
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["grpc-status": "13"])!
+            return (response, Data())
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let api = try makeAPI(
+            cookieHeader: "SESSDATA=test; DedeUserID=1001; bili_jct=csrf", accessKey: "test-key", guestModeEnabled: true)
+        _ = try await api.fetchComments(oid: "456", type: 1)
+        _ = try await api.fetchCommentReplies(oid: "456", type: 1, root: 123)
+        _ = try await api.fetchCommentDialog(oid: "456", type: 1, root: 123, dialog: 456)
+        let requests = recorder.requests
+        XCTAssertEqual(requests.compactMap { $0.url?.path }.filter { $0.hasPrefix("/x/v2/reply/") },
+            ["/x/v2/reply/main", "/x/v2/reply/reply", "/x/v2/reply/dialog/cursor"])
+        for request in requests {
+            let cookies = cookieValues(in: request.value(forHTTPHeaderField: "Cookie"))
+            XCTAssertNil(cookies["SESSDATA"])
+            XCTAssertNil(cookies["DedeUserID"])
+            XCTAssertNil(cookies["bili_jct"])
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+        }
+    }
     @MainActor func testMainCommentsInGuestModeUsesAnonymousGrpcWithoutAuthorizationHeader() async throws {
         await BiliAPIResponseMemoryCache.shared.clear()
         let emptyAuthHeaders = BiliListenerPlaylistCodec.grpcHeaders(

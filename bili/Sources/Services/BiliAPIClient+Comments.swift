@@ -1262,7 +1262,8 @@ extension BiliAPIClient {
     }
     private func resolvedCommentCookieHeader(_ cookieHeader: String?) async -> String {
         if let cookieHeader { return cookieHeader }
-        return await interactionRequestContext().cookieHeader
+        let context = await transportRequestContext(purpose: .interaction)
+        return context.guestModeEnabled ? context.anonymousCookieHeader : context.cookieHeader
     }
     // MARK: - Danmaku
     nonisolated static func parseDanmakuXML(_ data: Data, context: DanmakuXMLParseContext) async throws -> [DanmakuItem]

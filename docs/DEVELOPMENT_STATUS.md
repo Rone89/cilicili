@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1247`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1249`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 11 游客评论回退，Build 1249）
+- **分支与提交**　`main`，基于 `76525f6c` 的本地提交 `fix(comments): keep guest HTTP fallback anonymous after gRPC failure`，未推送。
+- **已完成**　评论、回复、对话的默认 HTTP 回退按游客设置选择匿名 Cookie。保留显式请求头和非游客互动账号选择。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，使用本地 URLProtocol 模拟 gRPC 失败，修复前 3 个入口共 9 条凭据断言失败，修复后 17/17 评论契约用例通过。
+- **待办**　隔离不同身份的首屏缓存。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮阶段汇总，Build 1247）
 - **分支与提交**　`main`，基于 `d312ff9a` 的本地提交 `docs: record Build 1247 regression results and follow-up checks`，未推送。
