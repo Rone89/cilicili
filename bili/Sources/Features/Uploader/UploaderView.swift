@@ -172,11 +172,6 @@ struct UploaderSpaceBottomToolbarContent: ToolbarContent {
     }
 }
 
-nonisolated private struct UploaderViewportGeometry: Equatable, Sendable {
-    let safeSize: CGSize
-    let trailingChromeClearance: CGFloat
-}
-
 nonisolated enum UploaderHeaderCopyPolicy {
     static func uidDisplayText(mid: Int, isCopied: Bool) -> String {
         isCopied ? "已复制 UID: \(mid)" : "UID: \(mid)"
@@ -358,13 +353,7 @@ struct UploaderSpaceContentView: View {
             let next = UploaderSpaceLayoutPolicy.showsScrolledNavigationTitle(
                 scrollOffset: offset, hasBanner: backgroundURL != nil)
             if next != showsScrolledTitle { showsScrolledTitle = next }
-        }.duoCoverFullWidthContainer().nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).onGeometryChange(
-            for: UploaderViewportGeometry.self
-        ) { proxy in
-            UploaderViewportGeometry(
-                safeSize: AdaptiveLayoutPolicy.gridViewportSize(for: proxy),
-                trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy))
-        } action: { geometry in
+        }.duoCoverFullWidthContainer().nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).onAdaptiveViewportChange(.grid) { geometry in
             let rounded = CGSize(width: geometry.safeSize.width, height: geometry.safeSize.height.rounded(.down))
             if abs(rounded.width - containerSize.width) > 0.5 || abs(rounded.height - containerSize.height) > 0.5 {
                 containerSize = rounded

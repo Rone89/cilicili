@@ -1,11 +1,6 @@
 import SwiftUI
 import UIKit
 
-nonisolated private struct SearchListViewportGeometry: Equatable, Sendable {
-    let safeSize: CGSize
-    let trailingChromeClearance: CGFloat
-}
-
 private struct SearchTitleScrollSample: Equatable { let sum, insetsTop: CGFloat }
 
 nonisolated struct SearchActionFeedbackNotice: Equatable {
@@ -127,11 +122,7 @@ struct SearchListView: View {
                 maxWidth: AdaptiveLayoutPolicy.searchResultsMaxWidth, horizontalInset: horizontalInset,
                 trailingChromeClearance: trailingChromeClearance
             ).padding(.bottom, 18)
-        }.onGeometryChange(for: SearchListViewportGeometry.self) { geometry in
-            SearchListViewportGeometry(
-                safeSize: AdaptiveLayoutPolicy.gridViewportSize(for: geometry),
-                trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: geometry))
-        } action: { _, geometry in
+        }.onAdaptiveViewportChange(.grid) { geometry in
             let rounded = CGSize(width: geometry.safeSize.width, height: geometry.safeSize.height.rounded(.down))
             if abs(rounded.width - containerSize.width) > 0.5 || abs(rounded.height - containerSize.height) > 0.5 {
                 containerSize = rounded

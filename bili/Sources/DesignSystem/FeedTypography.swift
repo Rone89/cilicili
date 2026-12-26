@@ -203,28 +203,21 @@ enum FeedTypography {
 }
 
 private struct StandardPageHorizontalContentMarginsModifier: ViewModifier {
-    nonisolated private struct Metrics: Equatable, Sendable { let leadingMargin, trailingChromeClearance: CGFloat }
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.isDuoFoldedCoverDisplay) private var isDuoFoldedCoverDisplay
     @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
-    @State private var metrics: Metrics?
+    @State private var metrics: AdaptiveViewportGeometry?
     let baseInset: CGFloat?
     let maxContentWidth: CGFloat
     func body(content: Content) -> some View {
-        let sizeClass = horizontalSizeClass
-        let explicitBaseInset = baseInset
-        let maxContentWidth = maxContentWidth
         let isDuoFullWidthDisplay = isDuoFoldedCoverDisplay || isDuoUnfoldedInnerDisplay
-        let leadingMargin = metrics?.leadingMargin ?? explicitBaseInset ?? LibraryStore.standardPageHorizontalInset
+        let leadingMargin = metrics.map {
+            AdaptiveLayoutPolicy.standardPageLeadingMargin(
+                containerSize: $0.safeSize, horizontalSizeClass: horizontalSizeClass, explicitBaseInset: baseInset,
+                maxContentWidth: maxContentWidth, adaptiveEnabled: true)
+        } ?? baseInset ?? LibraryStore.standardPageHorizontalInset
         let trailingChromeClearance = metrics?.trailingChromeClearance ?? 0
-        let styled = content.onGeometryChange(for: Metrics.self) { proxy in
-            let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: proxy)
-            return Metrics(
-                leadingMargin: AdaptiveLayoutPolicy.standardPageLeadingMargin(
-                    containerSize: safeSize, horizontalSizeClass: sizeClass, explicitBaseInset: explicitBaseInset,
-                    maxContentWidth: maxContentWidth, adaptiveEnabled: true),
-                trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedContentMarginsTrailingClearance(for: proxy))
-        } action: { newMetrics in
+        let styled = content.onAdaptiveViewportChange(.scrollMargins) { newMetrics in
             if metrics != newMetrics { metrics = newMetrics }
         }.contentMargins(.leading, leadingMargin, for: .scrollContent).contentMargins(
             .trailing, leadingMargin + trailingChromeClearance, for: .scrollContent

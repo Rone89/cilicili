@@ -95,11 +95,6 @@ private func liveFeedGridMetrics(
     return (inset, columns)
 }
 
-nonisolated private struct LiveFeedViewportGeometry: Equatable, Sendable {
-    let safeSize: CGSize
-    let trailingChromeClearance: CGFloat
-}
-
 private struct LiveTitleScrollSample: Equatable {
     let offset, topInset: CGFloat
 }
@@ -175,10 +170,7 @@ struct LiveFeedView: View {
             }.adaptiveCenteredFeedContainer(
                 maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth, horizontalInset: metrics.inset,
                 trailingChromeClearance: trailingChromeClearance).padding(.bottom, 22)
-        }.onGeometryChange(for: LiveFeedViewportGeometry.self) { geometry in
-            LiveFeedViewportGeometry(safeSize: AdaptiveLayoutPolicy.gridViewportSize(for: geometry),
-                trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: geometry))
-        } action: { _, geometry in
+        }.onAdaptiveViewportChange(.grid) { geometry in
             let rounded = CGSize(width: geometry.safeSize.width, height: geometry.safeSize.height.rounded(.down))
             if abs(rounded.width - containerSize.width) > 0.5 || abs(rounded.height - containerSize.height) > 0.5 {
                 containerSize = rounded

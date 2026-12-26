@@ -6,6 +6,24 @@ import XCTest
 @testable import bili
 
 @MainActor final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
+    func testViewportModesRespectWindowWidthGridHeightAndScrollMargins() {
+        let input = AdaptiveGeometryInput(
+            size: CGSize(width: 390.8, height: 720.5),
+            safeAreaInsets: EdgeInsets(top: 30, leading: 8, bottom: 12, trailing: 60))
+        func resolve(_ kind: AdaptiveViewportGeometry.Kind, window: CGSize? = nil) -> AdaptiveViewportGeometry {
+            AdaptiveLayoutPolicy.viewport(for: input, kind: kind, windowSize: window, windowInsets: nil, idiom: .phone)
+        }
+        XCTAssertEqual(resolve(.content).safeSize, CGSize(width: 322, height: 720.5))
+        XCTAssertEqual(resolve(.grid).safeSize, CGSize(width: 322, height: 762))
+        XCTAssertEqual(resolve(.grid).trailingChromeClearance, 0)
+        XCTAssertEqual(resolve(.scrollMargins).trailingChromeClearance, 60)
+        for width in [480, 640] {
+            let window = CGSize(width: CGFloat(width), height: 888)
+            XCTAssertEqual(resolve(.content, window: window).safeSize.width, CGFloat(width - 8))
+            XCTAssertEqual(resolve(.scrollMargins, window: window).trailingChromeClearance, 0)
+        }
+    }
+
     func testAdaptiveLayoutPolicyBreakpointsAndExperimentFallback() {
         XCTAssertEqual(
             AdaptiveLayoutPolicy.widthTier(

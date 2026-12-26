@@ -241,12 +241,6 @@ struct DailyPicksToolbar: ToolbarContent {
     }
 }
 
-nonisolated private struct DailyPicksViewportGeometry: Equatable, Sendable {
-    let safeWidth: CGFloat
-    let viewportHeight: CGFloat
-    let trailingChromeClearance: CGFloat
-}
-
 private struct DailyPicksTitleScrollSample: Equatable {
     let offset: CGFloat
     let topInset: CGFloat
@@ -658,15 +652,9 @@ struct DailyPicksView: View {
                 ).frame(width: 0, height: 0)
             }
         }
-        .onGeometryChange(for: DailyPicksViewportGeometry.self) { geometry in
-            let viewportSize = AdaptiveLayoutPolicy.gridViewportSize(for: geometry)
-            return DailyPicksViewportGeometry(
-                safeWidth: viewportSize.width,
-                viewportHeight: viewportSize.height,
-                trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: geometry))
-        } action: { _, geometry in
-            viewportState.updateFeedContainerWidth(geometry.safeWidth)
-            _ = viewportState.updateViewportHeight(geometry.viewportHeight)
+        .onAdaptiveViewportChange(.grid) { geometry in
+            viewportState.updateFeedContainerWidth(geometry.safeSize.width)
+            _ = viewportState.updateViewportHeight(geometry.safeSize.height)
             if abs(trailingChromeClearance - geometry.trailingChromeClearance) > 0.5 {
                 trailingChromeClearance = geometry.trailingChromeClearance
             }

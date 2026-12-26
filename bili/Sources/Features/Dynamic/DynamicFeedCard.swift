@@ -381,7 +381,7 @@ private struct DynamicDetailView: View {
     @State private var richCommentComposerTarget: DynamicCommentComposerTarget?
     @StateObject private var richCommentDrafts = RichCommentDraftStore()
     @StateObject private var commentActionCoordinator = CommentActionCoordinator()
-    @State private var viewportGeometry: DetailViewportGeometry?
+    @State private var viewportGeometry: AdaptiveViewportGeometry?
     @State private var currentLikeCount: Int
     private let display: DynamicFeedCardDisplayModel
     init(
@@ -444,13 +444,7 @@ private struct DynamicDetailView: View {
         }.duoCoverFullWidthContainer().defersRemoteImageLoadsDuringFastScroll().accessibilityIdentifier("dynamic.detail.scroll").scrollIndicators(
             .hidden
         ).scrollEdgeEffectStyle(.soft, for: .top).nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
-            .nativeBottomScrollEdgeBlurVisibility(isHidden: richCommentComposerTarget != nil).onGeometryChange(
-                for: DetailViewportGeometry.self
-            ) { geometry in
-                DetailViewportGeometry(
-                    safeSize: AdaptiveLayoutPolicy.safeContentSize(for: geometry),
-                    trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: geometry))
-            } action: { _, nextGeometry in
+            .nativeBottomScrollEdgeBlurVisibility(isHidden: richCommentComposerTarget != nil).onAdaptiveViewportChange(.content) { nextGeometry in
                 if viewportGeometry != nextGeometry { viewportGeometry = nextGeometry }
             }.onScrollGeometryChange(for: Bool.self) {
                 $0.contentOffset.y + $0.contentInsets.top > 18
