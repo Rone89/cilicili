@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1181`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1185`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第一轮 03 播放请求与续播，Build 1185）
+- **分支与提交**　`main`，基于 `622a07e4` 的本地提交 `fix(player): reject superseded playback loads and distinguish history redirects`，未推送。
+- **已完成**　用视频标识和加载代次校验异步结果，区分手动切集与历史重定向，校验缓存回退、重试、预热和迟到进度。将只组装字符串的 HLS 请求头方法标记为 nonisolated。
+- **已验证**　经本轮授权使用 iPhone Duo（iOS 27.1）模拟器，修复前复现手动切集误判及旧请求写回来源、300 秒进度。1185 五套播放测试共 77 项，重复三轮 231 次全过。1184 扩展回归发现竖屏封面测试的两处旧断言与等比适配不一致。
+- **待办**　预热等待目前固定为零，非零分支仅静态防护。待单独修正封面测试并复跑。 尚未真机验收。
 
 ### 本轮更新（2026-12-26：第一轮 02 相关推荐图片预取，Build 1181）
 - **分支与提交**　`main`，基于 `c7f22219` 的本地提交 `fix(detail): keep replacement image prefetch tasks registered`，未推送。

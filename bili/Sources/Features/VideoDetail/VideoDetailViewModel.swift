@@ -551,6 +551,23 @@ extension UIApplication {
     var startupPlayURLTask: Task<PlayURLData, Error>?
     var startupPlayURLTaskKey: String?
     var startupPlayURLRequestLease: StartupPlayURLRequestLease?
+    // One playback load may share or replace multiple network requests.
+    struct PlaybackLoad: Sendable {
+        let bvid: String
+        let generation: Int
+    }
+    private var playbackLoadGeneration = 0
+    var currentPlaybackLoad: PlaybackLoad { PlaybackLoad(bvid: detail.bvid, generation: playbackLoadGeneration) }
+
+    @discardableResult func beginPlaybackLoad() -> PlaybackLoad {
+        playbackLoadGeneration &+= 1
+        return currentPlaybackLoad
+    }
+
+    func isCurrentPlaybackLoad(_ load: PlaybackLoad, cid: Int? = nil, page: Int? = nil) -> Bool {
+        load.generation == playbackLoadGeneration && isCurrentPlaybackContext(bvid: load.bvid, cid: cid, page: page)
+    }
+
     var startupPlayURLGeneration = 0
     var cloudHistoryResumeTask: Task<VideoHistoryProgress?, Never>?
     var cloudHistoryResumeTaskAid: Int?
