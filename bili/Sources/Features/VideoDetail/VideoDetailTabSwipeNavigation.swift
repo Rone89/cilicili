@@ -1640,28 +1640,24 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
     ) -> Bool {
         isHidden || (isTwoColumnSplit && !isVerticalRightRail)
     }
-    private nonisolated struct ToolbarGeometry: Equatable, Sendable {
+    nonisolated struct ToolbarGeometry: Equatable, Sendable {
         let usesVerticalRightRail: Bool
         let isTwoColumnSplit: Bool
     }
-    private func resolveToolbarGeometry(proxy: GeometryProxy) -> ToolbarGeometry {
-        let keyWindow = UIApplication.shared.playbackDetailForegroundKeyWindow
-        let verticalRail: Bool
-        if AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
-            containerSize: proxy.size, safeAreaInsets: proxy.safeAreaInsets)
-        {
-            verticalRail = true
-        } else {
-            verticalRail = AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(for: keyWindow)
-        }
+    nonisolated static func resolveToolbarGeometry(
+        input: AdaptiveGeometryInput, windowSize: CGSize?, windowUsesVerticalRail: Bool,
+        horizontalSizeClass: UserInterfaceSizeClass?
+    ) -> ToolbarGeometry {
+        let verticalRail = windowUsesVerticalRail || AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
+            containerSize: input.size, safeAreaInsets: input.safeAreaInsets)
         let referenceSize: CGSize = {
-            guard let windowSize = keyWindow?.bounds.size,
+            guard let windowSize,
                 windowSize.width > 0, windowSize.height > 0,
-                abs(windowSize.width - proxy.size.width) <= 96
+                abs(windowSize.width - input.size.width) <= 96
             else {
-                return proxy.size
+                return input.size
             }
-            return CGSize(width: max(proxy.size.width, windowSize.width), height: max(proxy.size.height, windowSize.height))
+            return CGSize(width: max(input.size.width, windowSize.width), height: max(input.size.height, windowSize.height))
         }()
         let split = AdaptiveLayoutPolicy.videoDetailMode(
             containerSize: referenceSize, horizontalSizeClass: horizontalSizeClass,
@@ -1671,9 +1667,13 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if isEnabled {
             let isVerticalRightRail = !disablesDuoVerticalBar && (envUsesDuoVerticalBar || usesVerticalRightRail)
+            let window = UIApplication.shared.playbackDetailForegroundKeyWindow
+            let windowSize = window?.bounds.size
+            let windowUsesVerticalRail = AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(for: window)
+            let sizeClass = horizontalSizeClass
             let effectiveTwoColumnSplit: Bool = {
                 if isTwoColumnSplit { return true }
-                guard let windowSize = UIApplication.shared.playbackDetailForegroundKeyWindow?.bounds.size,
+                guard let windowSize,
                     windowSize.width > 0, windowSize.height > 0
                 else { return false }
                 return AdaptiveLayoutPolicy.videoDetailMode(
@@ -1691,7 +1691,10 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                 isPausedCollapsedToolbarVisible: isPausedCollapsedToolbarVisible,
                 allowsWhenImmersiveSplit: allowsSplitToolbarBackWhenImmersive)
             content.onGeometryChange(for: ToolbarGeometry.self) { proxy in
-                resolveToolbarGeometry(proxy: proxy)
+                Self.resolveToolbarGeometry(
+                    input: AdaptiveGeometryInput(size: proxy.size, safeAreaInsets: proxy.safeAreaInsets),
+                    windowSize: windowSize, windowUsesVerticalRail: windowUsesVerticalRail,
+                    horizontalSizeClass: sizeClass)
             } action: { nextValue in
                 usesVerticalRightRail = nextValue.usesVerticalRightRail
                 isTwoColumnSplit = nextValue.isTwoColumnSplit

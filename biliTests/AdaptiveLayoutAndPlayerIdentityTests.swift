@@ -6,6 +6,23 @@ import XCTest
 @testable import bili
 
 @MainActor final class AdaptiveLayoutAndPlayerIdentityTests: XCTestCase {
+    func testDetailToolbarResolvesWindowWidthToleranceAndVerticalRail() {
+        func resolve(_ width: CGFloat, trailing: CGFloat = 0, windowRail: Bool = false)
+            -> VideoDetailBottomToolbarModifier.ToolbarGeometry
+        {
+            VideoDetailBottomToolbarModifier.resolveToolbarGeometry(
+                input: AdaptiveGeometryInput(size: CGSize(width: 650, height: 560),
+                    safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: trailing)),
+                windowSize: CGSize(width: width, height: 560), windowUsesVerticalRail: windowRail,
+                horizontalSizeClass: .regular)
+        }
+        XCTAssertTrue(resolve(746).isTwoColumnSplit)
+        XCTAssertFalse(resolve(747).isTwoColumnSplit)
+        XCTAssertFalse(resolve(650).usesVerticalRightRail)
+        XCTAssertTrue(resolve(650, trailing: 60).usesVerticalRightRail)
+        XCTAssertTrue(resolve(650, windowRail: true).usesVerticalRightRail)
+    }
+
     func testViewportModesRespectWindowWidthGridHeightAndScrollMargins() {
         let input = AdaptiveGeometryInput(
             size: CGSize(width: 390.8, height: 720.5),

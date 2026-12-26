@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1212`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1213`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第五轮 04 详情工具栏几何隔离，Build 1213）
+- **分支与提交**　`main`，基于 `82cbfbdc` 的本地提交 `refactor(layout): isolate detail toolbar geometry from window access`，未推送。
+- **已完成**　主线程取窗口尺寸和竖栏属性，测量闭包只接收值。保留 96 点容差与根 TabBar 现有控制。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 提取几何函数验证 96 和 97 点边界、本地及窗口竖栏。工具栏两条跨隔离警告消除。
+- **待办**　待横屏与分栏过渡检查。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第五轮 03 分页窗口，Build 1212）
 - **分支与提交**　`main`，基于 `81978998` 的本地提交 `perf(feeds): restrict pagination checks to the trailing window`，未推送。
