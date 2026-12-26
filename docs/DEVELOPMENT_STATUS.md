@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1219`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1220`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第六轮 01 分块标记查找，Build 1220）
+- **分支与提交**　`main`，基于 `a589de98` 的本地提交 `perf(network): use Data range search for streaming play info markers`，未推送。
+- **已完成**　整页和流式解析共享标记顺序，保留跨块重叠区，使用 Data 范围查找。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 四项流式测试通过，含三种标记每个字节分割点。510057 字节样本分 16 KiB 块，15 次平均约 2.2 毫秒降为 0.28 毫秒。
+- **待办**　下一步统一 JSON 边界判断。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第五轮汇总与第六轮计划，Build 1219）
 - **分支与提交**　`main`，基于 `7a667932` 的本地提交 `docs: record Build 1219 verification and parser benchmarks to pursue`，未推送。

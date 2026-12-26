@@ -46,6 +46,30 @@ final class ResourceLoadingServicesTests: XCTestCase {
         XCTAssertEqual(PlayerOfflineNotice.message(isBuffering: false), "网络已断开")
         XCTAssertEqual(PlayerOfflineNotice.message(isBuffering: true), "网络已断开，等待网络恢复")
     }
+    func testPlayInfoMarkersAndJSONSurviveEveryChunkBoundary() throws {
+        let payload = #"{"title":"中文🚲} \" {","nested":{"value":true}}"#
+        for marker in ["window.__playinfo__=", "window.__playinfo__ =", "__playinfo__="] {
+            let page = Data(("前缀" + marker + "  " + payload + ";next={}").utf8)
+            for split in 0...page.count {
+                var parser = BiliWebPagePlayInfoStreamParser()
+                _ = parser.append(page.prefix(split))
+                XCTAssertEqual(parser.append(page.suffix(from: split)), payload, "marker \(marker), split \(split)")
+            }
+        }
+    }
+
+    func testPlayInfoStreamPreservesMarkerPriorityAndIncompleteInput() {
+        var parser = BiliWebPagePlayInfoStreamParser()
+        let page = Data(#"__playinfo__={"other":1};window.__playinfo__={"selected":true}"#.utf8)
+        XCTAssertEqual(parser.append(page), #"{"selected":true}"#)
+        var truncated = BiliWebPagePlayInfoStreamParser()
+        let prefix = Data(#"window.__playinfo__={"nested":{"id":1}"#.utf8)
+        for byte in prefix { XCTAssertNil(truncated.append(Data([byte]))) }
+        XCTAssertNil(truncated.append(Data()))
+        XCTAssertEqual(truncated.buffer, prefix)
+        XCTAssertEqual(truncated.append(Data("}".utf8)), #"{"nested":{"id":1}}"#)
+    }
+
     func testWebPagePlayInfoStreamParserExtractsAcrossChunkBoundaries() throws {
         var parser = BiliWebPagePlayInfoStreamParser()
         let first = Data("<html><script>window.__playin".utf8)

@@ -405,8 +405,8 @@ nonisolated struct BiliWebPagePlayInfoStreamResult: Sendable {
 }
 
 nonisolated struct BiliWebPagePlayInfoStreamParser: Sendable {
-    private static let markers = [Array("window.__playinfo__=".utf8), Array("window.__playinfo__ =".utf8),
-        Array("__playinfo__=".utf8)]
+    static let markerStrings = ["window.__playinfo__=", "window.__playinfo__ =", "__playinfo__="]
+    private static let markers = markerStrings.map { Data($0.utf8) }
     private static let maximumMarkerLength = markers.map(\.count).max() ?? 0
     private(set) var buffer = Data()
     private var markerSearchStart = 0
@@ -460,14 +460,10 @@ nonisolated struct BiliWebPagePlayInfoStreamParser: Sendable {
         return nil
     }
     private mutating func locateMarker() {
-        for marker in Self.markers where buffer.count >= marker.count {
-            let lastStart = buffer.count - marker.count
-            guard markerSearchStart <= lastStart else { continue }
-            for candidate in markerSearchStart...lastStart {
-                if marker.indices.allSatisfy({ buffer[candidate + $0] == marker[$0] }) {
-                    scanIndex = candidate + marker.count
-                    return
-                }
+        for marker in Self.markers where buffer.count - markerSearchStart >= marker.count {
+            if let range = buffer.range(of: marker, in: markerSearchStart..<buffer.endIndex) {
+                scanIndex = range.upperBound
+                return
             }
         }
         markerSearchStart = max(0, buffer.count - Self.maximumMarkerLength + 1)

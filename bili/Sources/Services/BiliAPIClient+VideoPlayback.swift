@@ -2458,7 +2458,7 @@ extension BiliAPIClient {
         return try requirePlayURLData(response)
     }
     private static func extractWebPagePlayInfoJSON(from html: String) -> String? {
-        for marker in ["window.__playinfo__=", "window.__playinfo__ =", "__playinfo__="] {
+        for marker in BiliWebPagePlayInfoStreamParser.markerStrings {
             if let range = html.range(of: marker), let json = extractBalancedJSONObject(from: html[range.upperBound...])
             { return json }
         }
