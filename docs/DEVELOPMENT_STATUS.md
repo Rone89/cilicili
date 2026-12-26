@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1282`，已归位第 8/9 轮检查点 `2c4da822` 并在此之上合入 PR #102 本地提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1284`，已完成第十轮 P0 全部两项本地提交 `df3d8604` 与 `e734ce15`，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,18 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-27：第十轮 P0-B `LibraryStore` 细粒度 Observation 改造与按域拆分，Build 1284）
+- **分支与提交**　`main`，基于 `df3d8604` 的本地提交 `e734ce15`（`refactor(storage): migrate LibraryStore to fine-grained Observation and split by domain (Build 1284)`），未推送远端。由 `Gemini Helium (XHigh)` 子代理开发、主代理独立审查验收。
+- **已实现**　将 1,938 行单文件 `LibraryStore.swift`（含 234 行 `loadPreferencesFromDefaults`）拆分为 8 个职责文件（均 < 500 行，8 个聚焦加载函数，241 个 `cc.bili.*` 键与 119 个属性零遗漏）。`LibraryStore` 改为同时遵循 `ObservableObject` 与 `Observation.Observable`，119 个属性迁入 6 个 `@Observable` 域状态对象（0 个 `@Published`），其中 37 个存在 Combine 订阅的属性通过 `@TrackedPublished` 桥接 `$property` 与 `CurrentValueSubject`（全写路径 subject 与 `syncsRequestSettings` 均 0 遗漏），同时保留 `objectWillChange` 供 `SettingsBackupService` 使用。全仓 `bili/Sources` 全部 56 处 `@ObservedObject`/`@EnvironmentObject` 与 4 处 `@StateObject` 以及 `biliTests` 2 处 `@ObservedObject` 对 `LibraryStore` 的粗粒度绑定全部清零（改用 `let` / `@Environment(LibraryStore.self)`，并配齐全部 `.environment(libraryStore)` 注入点）；唯一 `UIViewRepresentable`（`AppFontSizePreferenceInstaller`）改由 `AppFontSizePreferenceObserver` 包装按值传递。新增 `biliTests/LibraryStoreObservationIsolationTests.swift`（5 项隔离与持久化测试）。6 项构建配置同步至 `1284`。
+- **已验证（编译与静态审计）**　通用 iOS Simulator Release `build`（`** BUILD SUCCEEDED **`，全仓仅剩 6 条既有弃用告警，改动文件 0 警告）与 Debug `build-for-testing`（`** TEST BUILD SUCCEEDED **`，全部 8 个 `LibraryStore*.swift` 及新测试 0 警告）均通过；`git grep` 确认 `LibraryStore` 粗粒度绑定剩余 0 处。
+- **待办（测试与真机）**　本机缺少默认 `iPhone 18 Pro Max`（iOS 27.0）模拟器，未擅自使用 `iPhone Duo`（iOS 27.1）运行 XCTest；待用户授权后在 `iPhone Duo` 执行 P0-A/P0-B 相关单测套件，并通过 `make device-install` 将 Build `1284` 安装至真机 `RCe2027` 验收（先前 Build `1281` 已成功通过 `make device-install` 安装并拉起于 `RCe2027`，证书与无线通道已恢复可用）。
+
+### 本轮更新（2026-12-27：第十轮 P0-A `@Entry` 闭包封装、`#NoUsage` 清零与视图更新期发布修复，Build 1283）
+- **分支与提交**　`main`，基于 `76f7c5d1` 的本地提交 `df3d8604`（`fix(swiftui): wrap @Entry closures in Equatable handles and defer view-update publishes (Build 1283)`），未推送远端。由 `Gemini Helium (XHigh)` 子代理开发、主代理独立审查退回补修音频模式 PiP 边界后验收提交。
+- **已实现**　新增 `bili/Sources/App/EnvironmentActions.swift`（`EnvironmentActionSlot`、`EnvironmentHandler`、`RootRoutingActionRegistry`），将全部 13 处闭包型 `@Entry` 封装为 `Equatable` 可调用句柄；`RootTabView` 通过稳定 `RootRoutingActionRegistry` 注入 7 个根路由动作，避免父视图重算引发子树失效且杜绝陈旧闭包。清理 `RichCommentComposer.swift:1025`（保留 `self != nil` 存活判断）与 `CommentSharedPresentation.swift:749` 2 处 `#NoUsage` 告警。修复 `VideoSurfaceView` / `PlayerStateViewModel.attachSurface`（含音频模式 `effectivePictureInPictureEnabled` 与 `resolvedNativePiP` 一致性）、`NavigationHistoryController` 及 `RootTabView` / `DailyPicksView` / `VideoDetailView` 的 `runtimeSettings.bind` 在视图更新周期内同步发布状态的问题，并为多处布局测量回调补充无变化短接。新增 `biliTests/P0ViewUpdateAndEnvironmentActionTests.swift`（9 项测试）。6 项构建配置同步至 `1283`。
+- **已验证（编译与审查）**　通用 iOS Simulator Release `build`（`** BUILD SUCCEEDED **`，13 条 `@Entry` 告警与 2 条 `#NoUsage` 告警全部归零，仅剩 6 条既有弃用告警）与 Debug `build-for-testing`（`** TEST BUILD SUCCEEDED **`，改动与新增文件 0 警告）均通过。
+- **待办（测试与真机）**　随 P0-B（Build `1284`）在获得模拟器授权后一并运行 `P0ViewUpdateAndEnvironmentActionTests` 及关联套件并安装真机验收。
 
 ### 本轮更新（2026-12-27：摘取 PR #102 修复合集手动选集后相关推荐卡加载，Build 1282）
 - **分支与提交**　先从 `build/checkpoints/round9-1281.bundle` 将第 8/9 轮 20 个检查点无损归位至主仓 `main`（`2c4da822`），再基于 `2c4da822` 单独创建本地提交（保留原作者 `829304` 的 `Co-authored-by` 署名），未推送远端。
