@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1218`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1219`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第五轮 10 JSON 编解码器，Build 1219）
+- **分支与提交**　`main`，基于 `622435ec` 的本地提交 `refactor(network): remove unnecessary unsafe shared coder declarations`，未推送。
+- **已完成**　共享 JSON 编解码器使用不可变静态实例与系统默认键策略，去掉不必要的 unsafe 标注和转发属性。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 500 次并发往返和实例复用通过，临时包合计 31 项检查通过。
+- **待办**　待运行完整网络响应契约测试。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第五轮 09 动态快照订阅，Build 1218）
 - **分支与提交**　`main`，基于 `c52b68f5` 的本地提交 `refactor(dynamic): share snapshot observation while retaining refresh delay`，未推送。
