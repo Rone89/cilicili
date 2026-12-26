@@ -133,14 +133,16 @@ nonisolated final class LocalHLSSharedListenerHub: @unchecked Sendable {
                 }
             }
         }
-        var probeIsAlive: Bool?
+        let probeIsAlive: Bool?
         if let port = probeCandidate {
             probeIsAlive = await Task.detached(priority: .userInitiated) {
                 Self.isLoopbackPortAcceptingConnections(port)
             }.value
+        } else {
+            probeIsAlive = nil
         }
         return try await withCheckedThrowingContinuation { continuation in
-            queue.async {
+            queue.async { [self] in
                 if let probedPort = probeCandidate, let isAlive = probeIsAlive, self.listeningPort == probedPort {
                     if isAlive {
                         self.needsLivenessProbeBeforeReuse = false

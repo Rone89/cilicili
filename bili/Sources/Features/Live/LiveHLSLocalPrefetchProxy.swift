@@ -1041,7 +1041,7 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
         for (key, value) in extraHeaders { headers[key] = value }
         var raw = HLSProxyHTTPResponse(statusLine: built.statusLine, headers: headers).headerData
         raw.append(responseBody)
-        queue.async {
+        queue.async { [raw] in
             connection.send(content: raw, completion: .contentProcessed { _ in
                 connection.cancel()
             })
@@ -1052,7 +1052,7 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
         let built = HLSProxyHTTPResponseBuilder.errorResponse(statusCode: statusCode, reason: reason)
         var raw = built.response.headerData
         raw.append(built.body)
-        queue.async {
+        queue.async { [raw] in
             connection.send(content: raw, completion: .contentProcessed { _ in
                 connection.cancel()
             })

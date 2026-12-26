@@ -767,7 +767,7 @@ struct LocalHLSBridge: Sendable {
             let fetchStart = CACurrentMediaTime()
             let sourceURLs = [track.url] + track.fallbackURLs
             #if DEBUG
-                func bootstrapSuffix(_ kind: String) -> String { kind == "initialization" ? "Init" : "Index" }
+                @Sendable func bootstrapSuffix(_ kind: String) -> String { kind == "initialization" ? "Init" : "Index" }
                 let onBootstrapRequestStart: @Sendable (String, HTTPByteRange) async -> Void = { kind, range in
                     await Self.recordManifestStage(metricsID: metricsID,
                         "\(mediaType)\(bootstrapSuffix(kind))RangeRequestStart range=\(range.start)-\(range.endInclusive) bytes=\(range.length) rangeKind=\(kind) initRange=\(initialization.start)-\(initialization.endInclusive) indexRange=\(indexRange.start)-\(indexRange.endInclusive) cdn=\(RelatedPrefetchDiagnostics.cdnHostLabel(track.url.host))"
@@ -880,7 +880,7 @@ struct LocalHLSBridge: Sendable {
                 let combinedData = try await fetchByteRange(
                     combinedRange, from: urls, headers: headers, policy: strategy,
                     onFirstByte: onFirstByte.map { callback in
-                        { url, count, ttfb, at in
+                        { @Sendable url, count, ttfb, at in
                             await callback("combinedInitAndIndex", url, count, ttfb, at)
                         }
                     }, onComplete: { source, url, count, elapsed in
@@ -900,7 +900,7 @@ struct LocalHLSBridge: Sendable {
         await onRequestStart?("indexOnly", indexRange)
         let indexData = try await fetchByteRange(indexRange, from: urls, headers: headers, policy: strategy,
             onFirstByte: onFirstByte.map { callback in
-                { url, count, ttfb, at in await callback("indexOnly", url, count, ttfb, at) }
+                { @Sendable url, count, ttfb, at in await callback("indexOnly", url, count, ttfb, at) }
             },
             onComplete: { source, url, count, elapsed in await onComplete?("indexOnly", source, url, count, elapsed) })
         return HLSRenditionBootstrapPayload(
@@ -1372,7 +1372,7 @@ struct LocalHLSBridge: Sendable {
         return try await fetchByteRange(initialization, from: sourceURLs, headers: headers,
             policy: bootstrapFetchStrategy(urlCount: sourceURLs.count),
             onFirstByte: onFirstByte.map { callback in
-                { url, count, ttfb, at in await callback("initialization", url, count, ttfb, at) }
+                { @Sendable url, count, ttfb, at in await callback("initialization", url, count, ttfb, at) }
             },
             onComplete: { source, url, count, elapsed in
                 await onComplete?("initialization", source, url, count, elapsed)

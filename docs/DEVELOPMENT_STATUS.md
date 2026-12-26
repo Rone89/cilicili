@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1245`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1246`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 09 HLS 回调捕获，Build 1246）
+- **分支与提交**　`main`，基于 `4c0c722e` 的本地提交 `fix(hls): capture immutable response bytes and sendable bootstrap callbacks`，未推送。
+- **已完成**　直播代理捕获完成组装的数据，端口探测使用不可变结果，显式区分排队任务强引用与监听回调弱引用，标注引导阶段可并发执行的回调。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，监听器后台恢复、传输调度、直播预取等 39/39 通过，三个源文件的 12 处相关警告已消除。
+- **待办**　复核共享端口与会话隔离集成测试。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 08 弹幕字形内存泄漏，Build 1245）
 - **分支与提交**　`main`，基于 `1afad8cb` 的本地提交 `fix(danmaku): break glyph LRU retain cycles on clear and teardown`，未推送。
