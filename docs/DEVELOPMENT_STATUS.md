@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1214`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1215`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第五轮 06 推荐快照保存，Build 1215）
+- **分支与提交**　`main`，基于 `cde5f63e` 的本地提交 `fix(home): persist metadata delivered through incremental batches`，未推送。
+- **已完成**　记录分批合并实际变更的 ID，完成后统一保存和预取，避免末次重复合并得到空集合导致漏存。增加快照写入断言。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 延迟请求实验修复前写入 0 次，修复后写入 1 次，取消旧请求仍未污染替代请求。
+- **待办**　待真实首页恢复及网络分批测试。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第五轮 05 推荐补全取消隔离，Build 1214）
 - **分支与提交**　`main`，基于 `448998d4` 的本地提交 `fix(home): prevent stale hydration tasks from releasing replacement batches`，未推送。

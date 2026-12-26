@@ -652,21 +652,27 @@ private enum RecommendationUndoRecord {
                 for: .home)
             if foregroundDelay > 0 { try? await Task.sleep(nanoseconds: foregroundDelay) }
             guard !Task.isCancelled else { return }
-            let hydratedVideos = await api.hydrateRecommendMetadataIfNeeded(batchCandidates, policy: policy) {
-                [weak self] batch in
-                await self?.applyHydrationBatch(batch, taskKey: taskKey, revision: revision)
+            // Every successful detail is emitted in a batch before the request returns.
+            // Track what actually changed so an idempotent final merge cannot hide updates.
+            var changedIDs = Set<String>()
+            let apply: @MainActor @Sendable ([VideoItem]) -> Void = { [weak self] batch in
+                guard let self, !Task.isCancelled, self.recommendMetadataHydrationTasks[taskKey] != nil else { return }
+                let changed = self.mergeHydratedVideosIfNeeded(batch, revision: revision)
+                changedIDs.formUnion(changed.map(\.id))
             }
-            guard let self, !Task.isCancelled, self.recommendMetadataHydrationTasks[taskKey] != nil else { return }
-            let changed = self.mergeHydratedVideosIfNeeded(hydratedVideos, revision: revision)
+            _ = await api.hydrateRecommendMetadataIfNeeded(batchCandidates, policy: policy) { batch in
+                await apply(batch)
+            }
+            guard let self, !Task.isCancelled, self.recommendMetadataHydrationTasks[taskKey] != nil,
+                revision == self.requestRevision, self.mode == .recommend,
+                self.pageCoordinator.usesNativeAppRecommendSource(for: self.mode), !changedIDs.isEmpty
+            else { return }
+            let changed = self.videos.lazy.filter { changedIDs.contains($0.id) }
             guard !changed.isEmpty else { return }
             self.snapshotCoordinator.save(
                 videos: self.videos, mode: self.mode, lastSeenMarkerIndex: self.lastSeenMarkerIndex)
             self.mediaPreloadCoordinator.scheduleImagePrefetch(for: Array(changed.prefix(8)))
         }
-    }
-    private func applyHydrationBatch(_ batch: [VideoItem], taskKey: UUID, revision: Int) {
-        guard !Task.isCancelled, recommendMetadataHydrationTasks[taskKey] != nil else { return }
-        mergeHydratedVideosIfNeeded(batch, revision: revision)
     }
     private func finishRecommendMetadataHydration(taskKey: UUID, batchIDs: [String], completed: Bool) {
         // A cancelled batch may finish after a replacement has reserved the same videos.

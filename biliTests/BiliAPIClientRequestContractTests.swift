@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftUI
 import UIKit
 import XCTest
@@ -39,7 +40,9 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         let api = try makeAPI(cookieHeader: "", recommendSource: .app)
         let seed = try JSONDecoder.bili.decode(
             VideoItem.self, from: Data(#"{"bvid":"BVDuplicateHydration","aid":1,"title":"原始标题"}"#.utf8))
-        let model = HomeViewModel(api: api, libraryStore: api.libraryStore, sessionStore: api.sessionStore)
+        let snapshots = HydrationSnapshotRecorder()
+        let model = HomeViewModel(api: api, libraryStore: api.libraryStore, sessionStore: api.sessionStore,
+            snapshotStorage: snapshots)
         model.updateFeed([seed])
         model.scheduleRecommendMetadataHydration(
             for: [seed, seed], revision: model.requestRevision)
@@ -48,6 +51,8 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         XCTAssertEqual(model.videos.count, 1)
         XCTAssertEqual(model.videos.first?.bvid, seed.bvid)
         XCTAssertEqual(model.videos.first?.pubdate, 1_700_000_000)
+        XCTAssertEqual(snapshots.saved.withLock { $0.count }, 1)
+        XCTAssertEqual(snapshots.saved.withLock { $0.first?.first?.pubdate }, 1_700_000_000)
         XCTAssertTrue(model.recommendMetadataHydrationTasks.isEmpty)
     }
     @MainActor func testRecommendMetadataLookaheadHydratesTailCardsBeyondInitialLimitWithoutDuplicates() async throws {
@@ -5729,6 +5734,14 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
             $0.size.height
         } action: { onHeight($0) }
     }
+}
+
+private nonisolated final class HydrationSnapshotRecorder: HomeFeedSnapshotStoring {
+    let saved = OSAllocatedUnfairLock(initialState: [[VideoItem]]())
+    func save(videos: [VideoItem], context: HomeFeedSnapshotContext, lastSeenMarkerIndex: Int?) {
+        saved.withLock { $0.append(videos) }
+    }
+    func load(context: HomeFeedSnapshotContext) async -> HomeFeedSnapshotRestore? { nil }
 }
 
 private final class RequestContractRecorder: @unchecked Sendable {
