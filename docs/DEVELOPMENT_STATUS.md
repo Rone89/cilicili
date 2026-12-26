@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1261`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1262`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 19 评论媒体预取，Build 1262）
+- **分支与提交**　`main`，基于 `af17f813` 的本地提交 `perf(comments): freeze prefetch batches and skip empty image work`，未推送。
+- **已完成**　按值捕获头像、表情和图片预取批次，表情收满立即结束循环，空图片批次和取消任务在等待抑制门之前返回。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，评论渲染、远程图片和深链 44/44 通过，原 6 条捕获告警已消除。
+- **待办**　复测第七轮全部选定用例，验证 Release 并更新计划。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 18 URLCache 测试隔离与 468 项回归，Build 1261）
 - **分支与提交**　`main`，基于 `3cd7feed` 的本地提交 `test(cache): isolate disk eviction checks from shared URL traffic`，未推送。

@@ -1036,6 +1036,7 @@ actor RemoteImageCache {
     }
     func prefetch(_ sources: [RemoteImageSource], scale: CGFloat = 1, targetPixelSize: Int? = 760,
         maximumConcurrentLoads: Int = 3, decodePolicy: RemoteImageDecodePolicy = .standard) async {
+        guard !sources.isEmpty, !Task.isCancelled else { return }
         await RemoteImageLoadSuppressionGate.shared.waitUntilAllowed(priority: .prefetch)
         guard !Task.isCancelled else { return }
         applyAdaptiveBudgetIfNeeded()

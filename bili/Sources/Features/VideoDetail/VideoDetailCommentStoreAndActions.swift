@@ -1585,6 +1585,7 @@ extension VideoDetailViewModel {
         let conservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
         let commentLimit = conservative ? 6 : 12
         let pictureLimit = conservative ? 3 : 6
+        let emoteLimit = conservative ? 8 : 18
         var seenAvatars = Set<String>()
         var avatarSources: [RemoteImageSource] = []
         var seenEmotes = Set<String>()
@@ -1599,10 +1600,10 @@ extension VideoDetailViewModel {
             {
                 avatarSources.append(RemoteImageSource(url: thumb, fallbackURL: URL(string: rawAvatar)))
             }
-            if emoteURLs.count < (conservative ? 8 : 18), let emotes = comment.content?.emotes {
+            if emoteURLs.count < emoteLimit, let emotes = comment.content?.emotes {
                 for emote in emotes.values {
-                    guard emoteURLs.count < (conservative ? 8 : 18),
-                        let rawURL = emote.displayURL,
+                    guard emoteURLs.count < emoteLimit else { break }
+                    guard let rawURL = emote.displayURL,
                         seenEmotes.insert(rawURL).inserted,
                         let url = URL(string: rawURL)
                     else { continue }
@@ -1627,21 +1628,13 @@ extension VideoDetailViewModel {
         guard !avatarSources.isEmpty || !emoteURLs.isEmpty || !pictureSources.isEmpty else { return }
         let concurrency = conservative ? 2 : 5
         commentMediaPrefetchTask?.cancel()
-        commentMediaPrefetchTask = Task(priority: .utility) {
-            async let avatarsTask: Void = {
-                guard !avatarSources.isEmpty else { return }
-                await RemoteImageCache.shared.prefetch(
-                    avatarSources, targetPixelSize: 96, maximumConcurrentLoads: concurrency)
-            }()
-            async let emotesTask: Void = {
-                guard !emoteURLs.isEmpty else { return }
-                await BiliEmoteImageStore.shared.prefetch(emoteURLs, maximumConcurrentLoads: concurrency)
-            }()
-            async let picturesTask: Void = {
-                guard !pictureSources.isEmpty else { return }
-                await RemoteImageCache.shared.prefetch(
-                    pictureSources, targetPixelSize: 360, maximumConcurrentLoads: conservative ? 1 : 3)
-            }()
+        commentMediaPrefetchTask = Task(priority: .utility) { [avatarSources, emoteURLs, pictureSources] in
+            async let avatarsTask: Void = RemoteImageCache.shared.prefetch(
+                avatarSources, targetPixelSize: 96, maximumConcurrentLoads: concurrency)
+            async let emotesTask: Void = BiliEmoteImageStore.shared.prefetch(
+                emoteURLs, maximumConcurrentLoads: concurrency)
+            async let picturesTask: Void = RemoteImageCache.shared.prefetch(
+                pictureSources, targetPixelSize: 360, maximumConcurrentLoads: conservative ? 1 : 3)
             _ = await (avatarsTask, emotesTask, picturesTask)
         }
     }
