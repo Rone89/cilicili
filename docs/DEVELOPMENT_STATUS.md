@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1281`，工作区已修改，主仓 HEAD 仍为 `6f353695`，检查点另存于本地 Git bundle，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1282`，已归位第 8/9 轮检查点 `2c4da822` 并在此之上合入 PR #102 本地提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-27：摘取 PR #102 修复合集手动选集后相关推荐卡加载，Build 1282）
+- **分支与提交**　先从 `build/checkpoints/round9-1281.bundle` 将第 8/9 轮 20 个检查点无损归位至主仓 `main`（`2c4da822`），再基于 `2c4da822` 单独创建本地提交（保留原作者 `829304` 的 `Co-authored-by` 署名），未推送远端。
+- **已实现**　摘取外部 PR #102（原基于 Build 1135/1136）的有效代码与测试，舍弃旧 `project.pbxproj` 版本号与旧文档变更：在 `VideoDetailEpisodeAndPageSelection.swift` 的 `selectUgcSeasonEpisode` 中 `switchEpisodeContent` 后显式调用 `scheduleRelatedLoadIfNeeded()`，避免手动选集（`reloadsInlineContent: false`）清空 `related` 后停留在 `.idle` 骨架屏；新增 `biliTests/VideoDetailSeasonSwitchRelatedLoadTests.swift` 回归测试；全部 6 项构建配置同步递增至 `CURRENT_PROJECT_VERSION = 1282`。
+- **已验证**　通用 iOS Simulator Debug `build-for-testing` 通过（0 新增编译告警）；经用户授权在已启动的 `iPhone Duo`（iOS 27.1）串行实跑 `VideoDetailSeasonSwitchRelatedLoadTests`、`VideoDetailOwnerMenuTests`、`VideoPlaybackOrderPolicyTests`、`VideoDetailRelatedVideoLifetimeTests` 共 **32/32 PASSED（0 失败）**。
+- **待办**　未安装真机复验（沿用前轮待办，待签名环境恢复后随 1281+ 改动一并实机验收）；下次推送 `main` 至远端后在 GitHub 关闭 PR #102 并致谢作者。
 
 ### 本轮更新（2026-12-27：第九轮历史失败修复，Build 1281）
 - **分支与提交**　主仓 `main` 基线 `6f353695`，当前环境禁止写入主仓 Git 索引，工作区保留全部修改。独立本地副本从 `094f0ed0` 继续，未推送。`build/checkpoints/round9-1281.bundle` 包含第八、九轮提交，`round9-1275-to-1281.patch` 仅含本轮增量。
