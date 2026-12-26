@@ -424,6 +424,7 @@ actor LiveHLSSegmentPrefetchStore {
     private var totalBytes = 0
     private var pending: [URL: Task<CachedSegment, Error>] = [:]
     private var activePrefetches = 0
+    private var generation: UInt64 = 0
 
     private var cacheHits = 0
     private var coalescedHits = 0
@@ -453,6 +454,7 @@ actor LiveHLSSegmentPrefetchStore {
         guard entries[url] == nil, pending[url] == nil else { return }
         guard isInit || activePrefetches < maxPrefetchConcurrency else { return }
 
+        let scheduledGeneration = generation
         activePrefetches += 1
         let task = Task<CachedSegment, Error>(priority: .utility) {
             let fetched = try await fetcher()
@@ -464,9 +466,11 @@ actor LiveHLSSegmentPrefetchStore {
         Task(priority: .utility) {
             do {
                 let segment = try await task.value
-                self.completePrefetch(url: url, task: task, result: .success(segment))
+                self.completePrefetch(
+                    url: url, task: task, generation: scheduledGeneration, result: .success(segment))
             } catch {
-                self.completePrefetch(url: url, task: task, result: .failure(error))
+                self.completePrefetch(
+                    url: url, task: task, generation: scheduledGeneration, result: .failure(error))
             }
         }
     }
@@ -481,10 +485,13 @@ actor LiveHLSSegmentPrefetchStore {
             cacheHits += 1
             return hit
         }
+        let requestGeneration = generation
         if let existingTask = pending[url] {
             coalescedHits += 1
             let segment = try await existingTask.value
-            store(segment, for: url)
+            if requestGeneration == generation {
+                store(segment, for: url)
+            }
             return segment
         }
 
@@ -497,16 +504,19 @@ actor LiveHLSSegmentPrefetchStore {
         pending[url] = task
         do {
             let segment = try await task.value
-            if pending[url] == task { pending[url] = nil }
-            store(segment, for: url)
+            if requestGeneration == generation {
+                if pending[url] == task { pending[url] = nil }
+                store(segment, for: url)
+            }
             return segment
         } catch {
-            if pending[url] == task { pending[url] = nil }
+            if requestGeneration == generation, pending[url] == task { pending[url] = nil }
             throw error
         }
     }
 
     func invalidateAll() {
+        generation &+= 1
         for task in pending.values { task.cancel() }
         pending.removeAll()
         entries.removeAll()
@@ -526,7 +536,10 @@ actor LiveHLSSegmentPrefetchStore {
             failovers: failovers)
     }
 
-    private func completePrefetch(url: URL, task: Task<CachedSegment, Error>, result: Result<CachedSegment, Error>) {
+    private func completePrefetch(
+        url: URL, task: Task<CachedSegment, Error>, generation: UInt64, result: Result<CachedSegment, Error>
+    ) {
+        guard generation == self.generation else { return }
         activePrefetches = max(0, activePrefetches - 1)
         if pending[url] == task { pending[url] = nil }
         if case .success(let segment) = result {

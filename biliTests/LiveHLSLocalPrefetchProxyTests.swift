@@ -400,6 +400,108 @@ final class LiveHLSLocalPrefetchProxyTests: XCTestCase {
         let metrics = await proxy.metricsSnapshot()
         XCTAssertGreaterThanOrEqual(metrics.failovers, 1)
     }
+
+    func testLiveHLSSegmentPrefetchStoreIgnoresStalePrefetchAfterInvalidationAndPreservesConcurrencyBudget() async throws {
+        let store = LiveHLSSegmentPrefetchStore(maxPrefetchConcurrency: 1)
+        let staleURL = try XCTUnwrap(URL(string: "https://cdn-live.example.invalid/stale-1.m4s"))
+        let activeURL = try XCTUnwrap(URL(string: "https://cdn-live.example.invalid/active-2.m4s"))
+        let blockedURL = try XCTUnwrap(URL(string: "https://cdn-live.example.invalid/blocked-3.m4s"))
+
+        let staleGate = LivePrefetchTestGate()
+        let staleStarted = LivePrefetchTestGate()
+        let activeGate = LivePrefetchTestGate()
+        let activeStarted = LivePrefetchTestGate()
+        let blockedStarts = OSAllocatedUnfairLock(initialState: 0)
+
+        await store.schedulePrefetch(url: staleURL, isInit: false) {
+            staleStarted.open()
+            await staleGate.wait()
+            return (Data("stale-bytes".utf8), "video/mp4")
+        }
+        await staleStarted.wait()
+
+        // Invalidate resets entries & concurrency budget for the new generation.
+        await store.invalidateAll()
+
+        await store.schedulePrefetch(url: activeURL, isInit: false) {
+            activeStarted.open()
+            await activeGate.wait()
+            return (Data("active-bytes".utf8), "video/mp4")
+        }
+        await activeStarted.wait()
+
+        // Release stale prefetch from the previous generation.
+        staleGate.open()
+        try await Task.sleep(for: .milliseconds(30))
+
+        // Budget must still be saturated by activeURL, so blockedURL must not start,
+        // and staleURL must not be stored or counted in prefetchCompleted.
+        await store.schedulePrefetch(url: blockedURL, isInit: false) {
+            blockedStarts.withLock { $0 += 1 }
+            return (Data("blocked".utf8), "video/mp4")
+        }
+        try await Task.sleep(for: .milliseconds(25))
+
+        let midMetrics = await store.metrics(playlistCount: 0, failovers: 0)
+        XCTAssertEqual(blockedStarts.withLock { $0 }, 0)
+        XCTAssertEqual(midMetrics.prefetchCompleted, 0)
+        XCTAssertEqual(midMetrics.cachedEntryCount, 0)
+
+        activeGate.open()
+        try await Task.sleep(for: .milliseconds(30))
+        let finalMetrics = await store.metrics(playlistCount: 0, failovers: 0)
+        XCTAssertEqual(finalMetrics.prefetchCompleted, 1)
+        XCTAssertEqual(finalMetrics.cachedEntryCount, 1)
+        XCTAssertEqual(finalMetrics.cachedBytes, Data("active-bytes".utf8).count)
+    }
+
+    func testLiveHLSSegmentPrefetchStoreInFlightFetchOrJoinDoesNotRepopulateAfterInvalidation() async throws {
+        let store = LiveHLSSegmentPrefetchStore()
+        let url = try XCTUnwrap(URL(string: "https://cdn-live.example.invalid/inflight-fetch.m4s"))
+        let gate = LivePrefetchTestGate()
+        let started = LivePrefetchTestGate()
+
+        let fetchTask = Task {
+            try await store.fetchOrJoin(url: url, isInit: false) {
+                started.open()
+                await gate.wait()
+                return (Data("pre-invalidation".utf8), "video/mp4")
+            }
+        }
+        await started.wait()
+        await store.invalidateAll()
+        gate.open()
+
+        let delivered = try await fetchTask.value
+        XCTAssertEqual(delivered.data, Data("pre-invalidation".utf8))
+        let metrics = await store.metrics(playlistCount: 0, failovers: 0)
+        XCTAssertEqual(metrics.cachedEntryCount, 0)
+        XCTAssertEqual(metrics.cachedBytes, 0)
+    }
+}
+
+private final class LivePrefetchTestGate: Sendable {
+    private let state = OSAllocatedUnfairLock(initialState: (open: false, waiters: [CheckedContinuation<Void, Never>]()))
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let now = state.withLock { s -> Bool in
+                if s.open { return true }
+                s.waiters.append(continuation)
+                return false
+            }
+            if now { continuation.resume() }
+        }
+    }
+    func open() {
+        let waiters = state.withLock { s -> [CheckedContinuation<Void, Never>] in
+            guard !s.open else { return [] }
+            s.open = true
+            let pending = s.waiters
+            s.waiters.removeAll(keepingCapacity: false)
+            return pending
+        }
+        waiters.forEach { $0.resume() }
+    }
 }
 
 private final class MockLiveHLSFetcher: LiveHLSUpstreamFetcher, @unchecked Sendable {

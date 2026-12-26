@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1232`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1233`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第六轮 11 直播预取代次隔离，Build 1233）
+- **分支与提交**　`main`，基于 `12c8a714` 的本地提交 `fix(live): ignore stale prefetch completions after invalidation`，未推送。
+- **已完成**　`LiveHLSSegmentPrefetchStore` 增加代次计数，`invalidateAll()` 递增代次后忽略上一代迟到的预取回调与在途 `fetchOrJoin` 回写，防止误扣新代次并发槽位或将失效分片重新写入缓存。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功（改动代码及新增测试 0 新增警告）；Mac 运行提取的预取存储自检 2/2 通过（旧预取完成不扣减新并发配额且不回写、在途 `fetchOrJoin` 失效后不回填缓存）。
+- **待办**　继续处理 `LocalHLSProxyServer` 活跃请求注册表泄漏与预注册取消竞争。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第六轮 10 HLS 共享构建归属，Build 1232）
 - **分支与提交**　`main`，基于 `293ffe54` 的本地提交 `fix(hls): guard pending build ownership against joiner cancellation and invalidation`，未推送。
