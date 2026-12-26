@@ -314,9 +314,7 @@ nonisolated enum PlaybackCDNProbeService {
                         probePathDescription: measured.probePathDescription, measuredBytes: measured.measuredBytes,
                         downloadKilobytesPerSecond: measured.downloadKilobytesPerSecond)
                 }, onProgress: onProgress)
-            var merged = Dictionary(uniqueKeysWithValues: rankedStage1.map { ($0.preference, $0) })
-            for updated in throughputResults { merged[updated.preference] = updated }
-            return sortedResults(Array(merged.values))
+            return mergedResults(rankedStage1, updates: throughputResults)
         case .fullThroughput:
             let chunkBytes = hasRealPlaybackURLs ? (PlaybackEnvironment.current.shouldPreferConservativePlayback
                     ? manualThroughputCellularByteLength : manualThroughputWiFiByteLength) : 1
@@ -347,6 +345,15 @@ nonisolated enum PlaybackCDNProbeService {
             playbackURLs: playbackURLs, scope: scope, depth: depth, onProgress: onProgress)
         return PlaybackCDNProbeSnapshot(probedAt: Date(), recommendedPreference: r.preference, results: r.results)
     }
+    static func mergedResults(_ existing: [PlaybackCDNProbeResult], updates: some Sequence<PlaybackCDNProbeResult>)
+        -> [PlaybackCDNProbeResult]
+    {
+        var byPreference = [PlaybackCDNPreference: PlaybackCDNProbeResult]()
+        for result in existing { byPreference[result.preference] = result }
+        for result in updates { byPreference[result.preference] = result }
+        return sortedResults(Array(byPreference.values))
+    }
+
     static func sortedResults(_ results: [PlaybackCDNProbeResult]) -> [PlaybackCDNProbeResult] {
         func score(_ r: PlaybackCDNProbeResult) -> Double? {
             guard let elapsed = r.elapsedMilliseconds else { return nil }

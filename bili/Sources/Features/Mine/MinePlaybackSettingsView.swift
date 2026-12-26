@@ -705,21 +705,16 @@ struct MinePlaybackSettingsView: View {
             ?? libraryStore.playbackCDNProbeSnapshotForCurrentContext?.result(for: preference)
     }
     func fastestActionableResult(libraryStore: LibraryStore) -> PlaybackCDNProbeResult? {
-        var combined = [PlaybackCDNPreference: PlaybackCDNProbeResult]()
-        if let snapshot = libraryStore.playbackCDNProbeSnapshotForCurrentContext {
-            for item in snapshot.results { combined[item.preference] = item }
-        }
-        for (key, value) in liveResultsByPreference { combined[key] = value }
-        return PlaybackCDNProbeService.sortedResults(Array(combined.values)).first(
-            where: \.isActionableForPlaybackRecommendation)
+        PlaybackCDNProbeService.mergedResults(
+            libraryStore.playbackCDNProbeSnapshotForCurrentContext?.results ?? [],
+            updates: liveResultsByPreference.values
+        ).first(where: \.isActionableForPlaybackRecommendation)
     }
     private func mergedSnapshot(from fresh: PlaybackCDNProbeSnapshot, existing: PlaybackCDNProbeSnapshot?)
         -> PlaybackCDNProbeSnapshot
     {
         guard let existing else { return fresh }
-        var byPreference = Dictionary(uniqueKeysWithValues: existing.results.map { ($0.preference, $0) })
-        for result in fresh.results { byPreference[result.preference] = result }
-        let sorted = PlaybackCDNProbeService.sortedResults(Array(byPreference.values))
+        let sorted = PlaybackCDNProbeService.mergedResults(existing.results, updates: fresh.results)
         return PlaybackCDNProbeSnapshot(
             probedAt: fresh.probedAt,
             recommendedPreference: sorted.first(where: \.isActionableForPlaybackRecommendation)?.preference,

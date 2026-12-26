@@ -118,6 +118,17 @@ final class PlaybackCDNRoutingAndThroughputTests: XCTestCase {
             PlaybackCDNProbeService.sortedResults(Array(tied.reversed())))
     }
 
+    func testPartialProbeKeepsUntestedRoutesAndReplacesDuplicateSamples() {
+        func result(_ preference: PlaybackCDNPreference, _ elapsed: Int) -> PlaybackCDNProbeResult {
+            PlaybackCDNProbeResult(preference: preference, elapsedMilliseconds: elapsed, didSucceed: true,
+                errorDescription: nil, probeMode: .realPlaybackURL)
+        }
+        let cached = [result(.ali, 1), result(.cos, 32), result(.cos, 40)]
+        let updates = [result(.ali, 10), result(.hw, 30), result(.ali, 50)]
+        XCTAssertEqual(PlaybackCDNProbeService.mergedResults(cached, updates: updates),
+            [result(.hw, 30), result(.cos, 40), result(.ali, 50)])
+    }
+
     func testGroupsCoverEveryPreferenceWithoutDuplicates() {
         let grouped = PlaybackCDNGroup.allCases.flatMap { PlaybackCDNPreference.preferences(in: $0) }
         XCTAssertEqual(Set(grouped), Set(PlaybackCDNPreference.allCases))
