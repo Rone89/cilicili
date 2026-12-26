@@ -1039,9 +1039,7 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
 
     private func triggerPaginationIfNeeded(for cellModel: HomeVideoCellModel) {
         let total = lastAppliedVideoIDs.count
-        guard total > 0 else { return }
-        let threshold = max(0, total - HomeViewModel.paginationPrefetchWindow)
-        guard cellModel.index >= threshold else { return }
+        guard HomeViewModel.paginationPrefetchWindow.contains(index: cellModel.index, count: total) else { return }
         let cursorKey = "\(props.viewModel.mode.rawValue):\(total):\(lastAppliedVideoIDs.last ?? "")"
         guard lastLoadMoreCursorKey != cursorKey else { return }
         lastLoadMoreCursorKey = cursorKey

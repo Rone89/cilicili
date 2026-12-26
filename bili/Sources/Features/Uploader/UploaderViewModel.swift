@@ -65,7 +65,7 @@ struct UploaderOpusCategoryBucket: Equatable {
     @Published private(set) var isLoadingSubmissionCategories = false
     @Published private(set) var categoryVideoBuckets: [UploaderSubmissionCategory: UploaderVideoCategoryBucket] = [:]
     @Published private(set) var opusBucket = UploaderOpusCategoryBucket()
-    private static let paginationPrefetchWindow = 6
+    private nonisolated static let paginationPrefetchWindow = FeedPaginationWindow(6)
     private let api: BiliAPIClient
     private let viewerSnapshot: BiliAPIClient.RequestSnapshot
     private let uploaderVideosTimeoutNanoseconds: UInt64 = 8_000_000_000
@@ -443,8 +443,7 @@ struct UploaderOpusCategoryBucket: Equatable {
             let currentOpus,
             opusBucket.hasMore,
             !opusBucket.state.isLoading,
-            let index = opusBucket.items.lastIndex(where: { $0.id == currentOpus.id }),
-            index >= max(0, opusBucket.items.count - 4)
+            FeedPaginationWindow(4).contains(currentOpus, in: opusBucket.items)
         else { return }
         await loadMoreOpus()
     }
@@ -558,8 +557,7 @@ struct UploaderOpusCategoryBucket: Equatable {
             var bucket = categoryVideoBuckets[category],
             bucket.hasMore,
             !bucket.state.isLoading,
-            let index = bucket.videos.lastIndex(where: { $0.id == current.id }),
-            index >= max(0, bucket.videos.count - Self.paginationPrefetchWindow)
+            Self.paginationPrefetchWindow.contains(current, in: bucket.videos)
         else { return }
 
         let token = UUID()
@@ -666,8 +664,7 @@ struct UploaderOpusCategoryBucket: Equatable {
     }
     func loadMoreIfNeeded(current video: VideoItem?) async {
         guard isCurrentViewerContext, let video, hasMoreVideos, !state.isLoading,
-            let index = videos.lastIndex(where: { $0.id == video.id }),
-            index >= max(0, videos.count - Self.paginationPrefetchWindow)
+            Self.paginationPrefetchWindow.contains(video, in: videos)
         else { return }
         state = .loading
         var didApplyResponse = false
@@ -859,7 +856,7 @@ struct UploaderOpusCategoryBucket: Equatable {
     @Published private(set) var state: LoadingState = .idle
     @Published private(set) var loadMoreState: LoadingState = .idle
     @Published private(set) var hasMore = false
-    private static let paginationPrefetchWindow = 4
+    private nonisolated static let paginationPrefetchWindow = FeedPaginationWindow(4)
     private let api: BiliAPIClient
     private let folderID: Int
     private let snapshot: BiliAPIClient.RequestSnapshot
@@ -889,8 +886,7 @@ struct UploaderOpusCategoryBucket: Equatable {
         } catch { if mayApply { state = .failed(error.localizedDescription) } }
     }
     func loadMoreIfNeeded(current: AccountVideoEntry) async {
-        guard loadMoreState == .idle, let index = entries.lastIndex(where: { $0.id == current.id }),
-            index >= max(0, entries.count - Self.paginationPrefetchWindow)
+        guard loadMoreState == .idle, Self.paginationPrefetchWindow.contains(current, in: entries)
         else { return }
         await loadMore()
     }

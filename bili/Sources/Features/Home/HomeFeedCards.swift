@@ -234,17 +234,6 @@ struct PressPreloadButtonStyle: ButtonStyle {
     }
 }
 
-enum HomeFeedPaginationSentinel {
-    static func triggerIDs(in cells: [HomeVideoCellModel], window: Int = HomeViewModel.paginationPrefetchWindow)
-        -> Set<String>
-    {
-        guard let last = cells.last else { return [] }
-        let safeWindow = max(1, window)
-        let sentinel = cells[max(0, cells.count - safeWindow)]
-        return sentinel.id == last.id ? [last.id] : [sentinel.id, last.id]
-    }
-}
-
 struct HomeFeedVideoCardButton: View, Equatable {
     let metrics: HomeFeedLayoutMetrics
     let video: VideoItem

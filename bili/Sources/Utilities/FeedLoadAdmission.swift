@@ -1,5 +1,20 @@
 import Foundation
 
+nonisolated struct FeedPaginationWindow: Sendable {
+    let size: Int
+
+    init(_ size: Int) { self.size = max(1, size) }
+
+    func contains(index: Int, count: Int) -> Bool {
+        index >= max(0, count - size) && index < count
+    }
+
+    func contains<Item: Identifiable>(_ item: Item, in items: [Item]) -> Bool {
+        let id = item.id
+        return items.suffix(size).contains { $0.id == id }
+    }
+}
+
 nonisolated enum FeedLoadKind: Hashable, Sendable {
     case initial
     case refresh

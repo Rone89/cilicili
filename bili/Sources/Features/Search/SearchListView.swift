@@ -401,7 +401,7 @@ struct SearchListView: View {
     }
     @ViewBuilder private var resultsContent: some View {
         let triggerIDs = SearchPaginationSentinel.triggerIDs(
-            in: viewModel.results, window: SearchViewModel.paginationPrefetchWindow)
+            in: viewModel.results, window: SearchViewModel.paginationPrefetchWindow.size)
         if resultColumnCount > 1 {
             LazyVGrid(columns: resultColumns, alignment: .leading, spacing: 12) {
                 ForEach(viewModel.results) { result in
@@ -465,7 +465,7 @@ struct SearchListView: View {
 }
 
 enum SearchPaginationSentinel {
-    static func triggerIDs(in results: [SearchResultItem], window: Int = SearchViewModel.paginationPrefetchWindow)
+    static func triggerIDs(in results: [SearchResultItem], window: Int = SearchViewModel.paginationPrefetchWindow.size)
         -> Set<String>
     {
         guard let last = results.last else { return [] }

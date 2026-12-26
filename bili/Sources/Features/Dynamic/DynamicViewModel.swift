@@ -961,7 +961,7 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
         await task.value
     }
     func loadMoreIfNeeded(current item: DynamicFeedItem?) async {
-        guard let item, let index = items.lastIndex(where: { $0.id == item.id }), index >= max(0, items.count - 4)
+        guard let item, FeedPaginationWindow(4).contains(item, in: items)
         else { return }
         await loadMore()
     }

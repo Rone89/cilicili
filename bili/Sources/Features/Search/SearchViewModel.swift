@@ -119,7 +119,7 @@ extension BiliAPIClient: SearchAPIProviding {}
     static let maxDisplayedSuggestions = 8
     static let maxMatchedHistorySuggestions = 2
     private static let searchHistoryStorageKey = "bili.search.recentHistory"
-    static let paginationPrefetchWindow = 4
+    nonisolated static let paginationPrefetchWindow = FeedPaginationWindow(4)
     private let api: any SearchAPIProviding
     private let historyDefaults: UserDefaults
     private let debouncer = TaskDebouncer()
@@ -249,8 +249,7 @@ extension BiliAPIClient: SearchAPIProviding {}
     }
     func loadMoreIfNeeded(current item: SearchResultItem?) async {
         guard let item, !state.isLoading, !lastKeyword.isEmpty, hasMore,
-            let index = results.lastIndex(where: { $0.id == item.id }),
-            index >= max(0, results.count - Self.paginationPrefetchWindow)
+            Self.paginationPrefetchWindow.contains(item, in: results)
         else { return }
         let keyword = lastKeyword
         let nextPage = page + 1

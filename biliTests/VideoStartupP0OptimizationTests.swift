@@ -340,16 +340,16 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertFalse(PlayableFallbackDeadlineExperiment.stored(in: defaults))
     }
 
-    func testHomeFeedPaginationSentinelTriggersWindowAndLastCell() throws {
-        let cells = try (1...20).map { index -> HomeVideoCellModel in
-            let video = try JSONDecoder.bili.decode(
-                VideoItem.self, from: Data(#"{"aid":\#(index),"bvid":"BV1Home\#(index)","cid":\#(index),"title":"V\#(index)"}"#.utf8))
-            return HomeVideoCellModel(video: video, index: index - 1)
-        }
-        let ids = HomeFeedPaginationSentinel.triggerIDs(in: cells, window: 6)
-        XCTAssertEqual(ids, Set(["BV1Home15", "BV1Home20"]))
-        XCTAssertEqual(HomeFeedPaginationSentinel.triggerIDs(in: Array(cells.prefix(1)), window: 6), Set(["BV1Home1"]))
-        XCTAssertTrue(HomeFeedPaginationSentinel.triggerIDs(in: [], window: 6).isEmpty)
+    func testHomePaginationChecksEveryItemInTheActualPrefetchWindow() {
+        struct Row: Identifiable { let id: Int }
+        let rows = (1...20).map { Row(id: $0) }
+        let window = HomeViewModel.paginationPrefetchWindow
+        XCTAssertEqual(rows.indices.filter { window.contains(index: $0, count: rows.count) }, Array(14..<20))
+        XCTAssertEqual(rows.filter { window.contains($0, in: rows) }.map(\.id), Array(15...20))
+        XCTAssertFalse(window.contains(index: 20, count: rows.count))
+        XCTAssertFalse(window.contains(rows[0], in: []))
+        XCTAssertTrue(window.contains(rows[0], in: [rows[0]]))
+        XCTAssertTrue(window.contains(rows[0], in: rows + [rows[0]]))
     }
 
     func testFavoriteFolderPaginationPolicyPrefetchWindow() {
@@ -522,7 +522,7 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
                 isBuffering: false, bufferAheadSeconds: .nan))
     }
 
-    func testSearchPaginationSentinelTriggersWindowAndLastResult() throws {
+    @MainActor func testSearchPaginationSentinelTriggersWindowAndLastResult() throws {
         let items = try (1...10).map { index -> SearchResultItem in
             let video = try JSONDecoder.bili.decode(
                 VideoItem.self, from: Data(#"{"aid":\#(index),"bvid":"BV1Search\#(index)","cid":\#(index),"title":"S\#(index)"}"#.utf8))

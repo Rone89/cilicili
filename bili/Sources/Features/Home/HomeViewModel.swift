@@ -29,7 +29,7 @@ private enum RecommendationUndoRecord {
     @Published private(set) var canUndoRecommendationFeedback = false
     @Published private(set) var isSubmittingRecommendationFeedback = false
     static let userRefreshRecommendationCount = 10
-    static let paginationPrefetchWindow = 6
+    nonisolated static let paginationPrefetchWindow = FeedPaginationWindow(6)
     private static let metadataHydrationLookaheadBehind = 2
     private static let metadataHydrationLookaheadAhead = 12
     private static let maxMetadataHydrationAttemptsPerVideo = 2
@@ -296,8 +296,7 @@ private enum RecommendationUndoRecord {
         await refresh(resetCursor: true)
     }
     func loadMoreIfNeeded(current video: VideoItem?) async {
-        guard let video, !state.isLoading, !isRefreshing, let index = videos.lastIndex(where: { $0.id == video.id }),
-            index >= max(0, videos.count - Self.paginationPrefetchWindow)
+        guard let video, !state.isLoading, !isRefreshing, Self.paginationPrefetchWindow.contains(video, in: videos)
         else { return }
         await performLoadMore()
     }
