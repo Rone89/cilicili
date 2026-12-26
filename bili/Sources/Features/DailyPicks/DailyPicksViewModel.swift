@@ -861,6 +861,7 @@ nonisolated enum DailyPicksProfilePersona {
         if let stored = diskStore.loadSnapshot(forDayKey: dayKey, accountMID: accountMID, isSignedIn: isSignedIn),
             !stored.isEmpty
         {
+            invalidateActiveFetch()
             cachedPool = diskStore.loadPoolCache(forDayKey: dayKey, accountMID: accountMID, isSignedIn: isSignedIn)
             snapshot = applyCurrentFilters(to: stored)
             errorMessage = nil
@@ -1144,9 +1145,7 @@ nonisolated enum DailyPicksProfilePersona {
     }
 
     func clearLocalCache() {
-        activeFetchTask?.cancel()
-        activeFetchTask = nil
-        activeRequestToken = UUID()
+        invalidateActiveFetch()
         diskStore.clearDailyCachesPreservingFeedback()
         cachedPool = nil
         snapshot = nil
@@ -1422,9 +1421,7 @@ nonisolated enum DailyPicksProfilePersona {
     }
 
     func clearAllLocalData() {
-        activeFetchTask?.cancel()
-        activeFetchTask = nil
-        activeRequestToken = UUID()
+        invalidateActiveFetch()
         diskStore.clearAll()
         cachedPool = nil
         openedScoredVideosByBVID = [:]
@@ -1542,6 +1539,13 @@ nonisolated enum DailyPicksProfilePersona {
                 now: now)
         }
         activeFetchTask = fetchTask
+        defer {
+            if activeRequestToken == requestToken {
+                activeFetchTask = nil
+                isLoading = false
+                isRefreshing = false
+            }
+        }
 
         do {
             let result = try await withTaskCancellationHandler {
@@ -1549,31 +1553,44 @@ nonisolated enum DailyPicksProfilePersona {
             } onCancel: {
                 fetchTask.cancel()
             }
-            guard activeRequestToken == requestToken else { return }
+            guard activeRequestToken == requestToken,
+                sessionStore.isLoggedIn == isSignedIn, currentAccountMID == accountMID
+            else { return }
             let updatedSnapshots = diskStore.recordStatSnapshots(from: result.poolCache.candidates, now: now)
             let updatedTagCache = diskStore.mergeVideoTags(result.newlyFetchedTags)
+            // Settings and local feedback can change while the network request is suspended.
+            // Score its fresh pool using the latest inputs before publishing or persisting it.
+            let currentWatched = libraryStore.watchedVideoBVIDs().union(locallyWatchedBVIDs)
+            let needsRescore =
+                feedback != negativeFeedback || preferences != userPreferences
+                || blocked != libraryStore.blockedHomeRecommendationUPMIDs || watched != currentWatched
+                || configuration != currentConfiguration
+            let resolvedSnapshot =
+                needsRescore
+                ? rescore(
+                    from: result.poolCache, excludedBVIDs: excluded,
+                    previousBatchIndex: previousBatchIndex, now: now)
+                : result.snapshot
             if isSignedIn {
                 reconcileWeeklyReports(from: result.poolCache.signals, accountMID: accountMID, now: now)
             } else {
                 refreshWeeklyReportState(accountMID: accountMID)
             }
-            if result.snapshot.isEmpty, !excluded.isEmpty {
+            if resolvedSnapshot.isEmpty, !excluded.isEmpty {
                 presentNotice(.info, "今日新鲜候选已看完，可在右上角菜单重置今日批次")
             } else {
                 cachedPool = result.poolCache
-                snapshot = result.snapshot
+                snapshot = resolvedSnapshot
                 diskStore.save(
-                    snapshot: result.snapshot,
+                    snapshot: resolvedSnapshot,
                     poolCache: result.poolCache,
                     signalCache: result.signalCache,
-                    negativeFeedback: feedback,
-                    userPreferences: preferences,
                     statSnapshots: updatedSnapshots,
                     videoTagCache: updatedTagCache)
                 refreshDailyArchiveList(accountMID: accountMID, isSignedIn: isSignedIn)
                 if rotateExcluded != nil {
                     Haptics.light()
-                    presentNotice(.info, "已刷新并换至第 \(result.snapshot.batchIndex) 批")
+                    presentNotice(.info, "已刷新并换至第 \(resolvedSnapshot.batchIndex) 批")
                 }
             }
             errorMessage = nil
@@ -1587,12 +1604,14 @@ nonisolated enum DailyPicksProfilePersona {
                 presentNotice(.failure, "刷新失败，已保留当前清单")
             }
         }
+    }
 
-        if activeRequestToken == requestToken {
-            activeFetchTask = nil
-            isLoading = false
-            isRefreshing = false
-        }
+    private func invalidateActiveFetch() {
+        activeRequestToken = UUID()
+        activeFetchTask?.cancel()
+        activeFetchTask = nil
+        isLoading = false
+        isRefreshing = false
     }
 
     private func resolvedPoolCache(dayKey: String, accountMID: Int?, isSignedIn: Bool) -> DailyPicksDailyPoolCache? {
@@ -1772,8 +1791,10 @@ nonisolated enum DailyPicksProfilePersona {
         return false
     }
 
-    private func applyCurrentFilters(to snapshot: DailyPicksSnapshot, excludeWatched: Bool = false) -> DailyPicksSnapshot {
-        let blocked = libraryStore.blockedHomeRecommendationUPMIDs
+    private func applyCurrentFilters(
+        to snapshot: DailyPicksSnapshot, excludeWatched: Bool = false, blockedMIDs: Set<Int64>? = nil
+    ) -> DailyPicksSnapshot {
+        let blocked = blockedMIDs ?? libraryStore.blockedHomeRecommendationUPMIDs
         let disliked = negativeFeedback.dislikedBVIDSet
         let watched = excludeWatched ? locallyWatchedBVIDs : []
         guard !blocked.isEmpty || !disliked.isEmpty || !watched.isEmpty else { return snapshot }
@@ -1803,9 +1824,9 @@ nonisolated enum DailyPicksProfilePersona {
     }
 
     private func observeStoreChanges() {
-        libraryStore.$blockedHomeRecommendationUPMIDs.dropFirst().sink { [weak self] _ in
+        libraryStore.$blockedHomeRecommendationUPMIDs.dropFirst().sink { [weak self] blocked in
             guard let self, let current = self.snapshot else { return }
-            self.snapshot = self.applyCurrentFilters(to: current)
+            self.snapshot = self.applyCurrentFilters(to: current, blockedMIDs: blocked)
         }.store(in: &cancellables)
 
         libraryStore.$dailyPicksRecommendationStyle.dropFirst()
@@ -1826,20 +1847,25 @@ nonisolated enum DailyPicksProfilePersona {
                 self.recomputeCurrentBatchInPlace()
             }.store(in: &cancellables)
 
-        sessionStore.$user.dropFirst().sink { [weak self] _ in
+        sessionStore.$user.dropFirst().sink { [weak self] nextUser in
             guard let self else { return }
-            let nextKey = Self.accountKey(sessionStore: self.sessionStore)
+            // @Published sends in willSet. The emitted user is already the next identity.
+            let isSignedIn = self.sessionStore.isLoggedIn
+            let nextMID = isSignedIn ? (nextUser?.mid ?? self.sessionStore.mainAccountMID) : nil
+            let nextKey = "\(isSignedIn)|\(nextMID ?? 0)"
             guard nextKey != self.lastObservedAccountKey else { return }
             self.lastObservedAccountKey = nextKey
+            self.invalidateActiveFetch()
             self.cachedPool = nil
+            self.openedScoredVideosByBVID.removeAll()
             self.snapshot = nil
             self.viewingArchiveDayKey = nil
             self.cachedProfileSnapshots.removeAll()
             self.cachedWeeklyDisplayKey = nil
             self.cachedWeeklyDisplayReports.removeAll()
-            self.refreshWeeklyReportState(accountMID: self.currentAccountMID)
+            self.refreshWeeklyReportState(accountMID: nextMID)
             self.refreshDailyArchiveList(
-                accountMID: self.currentAccountMID, isSignedIn: self.sessionStore.isLoggedIn)
+                accountMID: nextMID, isSignedIn: isSignedIn)
         }.store(in: &cancellables)
     }
 

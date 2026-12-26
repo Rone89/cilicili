@@ -1714,6 +1714,119 @@ final class DailyPicksTests: XCTestCase {
         XCTAssertEqual(vm.snapshot?.regionSections.first?.isPinned, true)
     }
 
+    @MainActor func testAccountSwitchRestoresDiskWithoutPublishingSuspendedPreviousRequest() async throws {
+        let suiteName = "cc.bili.tests.dp.accountRace.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DPAccountRace-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let session = SessionStore(keychain: KeychainStore.inMemory(service: suiteName))
+        try session.saveLoginCookies(["DedeUserID": "88", "SESSDATA": "session-b"])
+        try session.saveLoginCookies(["DedeUserID": "77", "SESSDATA": "session-a"])
+        try session.selectMainAccount(mid: 88)
+        let library = LibraryStore(userDefaults: defaults)
+        let disk = DailyPicksDiskStore(directoryURL: tempDir, writesSynchronously: true)
+        let seed = DailyPicksViewModel(
+            api: MockDailyPicksAPIClient(failWeekly: false, includeSignedInSignals: true),
+            libraryStore: library, sessionStore: session, diskStore: disk, nowProvider: { Self.fixedNow })
+        await seed.loadIfNeeded()
+        let saved = try XCTUnwrap(seed.snapshot)
+        XCTAssertEqual(saved.accountMID, 88)
+        try session.selectMainAccount(mid: 77)
+
+        let gate = DailyPicksTestGate()
+        let api = MockDailyPicksAPIClient(failWeekly: false, includeSignedInSignals: true, popularGate: gate)
+        let vm = DailyPicksViewModel(
+            api: api, libraryStore: library, sessionStore: session, diskStore: disk,
+            timeouts: DailyPicksPipelineTimeouts(
+                signalSourceSeconds: 0, candidateSourceSeconds: 0, tagSampleSeconds: 0),
+            nowProvider: { Self.fixedNow })
+        let refresh = Task { await vm.forceRefresh() }
+        let entered = await gate.waitUntilEntered()
+        XCTAssertTrue(entered)
+        guard entered else {
+            refresh.cancel()
+            await gate.release()
+            return
+        }
+        XCTAssertTrue(vm.isLoading)
+
+        try session.selectMainAccount(mid: 88)
+        XCTAssertFalse(vm.isLoading)
+        XCTAssertFalse(vm.isRefreshing)
+        await vm.loadIfNeeded()
+        XCTAssertEqual(vm.snapshot, saved)
+
+        await gate.release()
+        await refresh.value
+        XCTAssertEqual(vm.snapshot, saved)
+        XCTAssertEqual(disk.loadSnapshot(forDayKey: saved.dayKey, accountMID: 88, isSignedIn: true), saved)
+        let calls = await api.popularFetchCount
+        XCTAssertEqual(calls, 1)
+    }
+
+    @MainActor func testRefreshUsesFeedbackPreferencesAndSettingsChangedWhileFetching() async throws {
+        let suiteName = "cc.bili.tests.dp.feedbackRace.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DPFeedbackRace-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let gate = DailyPicksTestGate()
+        let api = MockDailyPicksAPIClient(failWeekly: false, popularGate: gate, gatedPopularFetch: 2)
+        let library = LibraryStore(userDefaults: defaults)
+        let disk = DailyPicksDiskStore(directoryURL: tempDir, writesSynchronously: true)
+        let vm = DailyPicksViewModel(
+            api: api, libraryStore: library,
+            sessionStore: SessionStore(keychain: KeychainStore.inMemory(service: suiteName)),
+            diskStore: disk,
+            timeouts: DailyPicksPipelineTimeouts(
+                signalSourceSeconds: 0, candidateSourceSeconds: 0, tagSampleSeconds: 0),
+            nowProvider: { Self.fixedNow })
+        await vm.loadIfNeeded()
+        let initial = try XCTUnwrap(vm.snapshot)
+        let disliked = try XCTUnwrap(initial.todayPicks.first)
+        let blocked = try XCTUnwrap(initial.todayPicks.dropFirst().first?.videoItem.owner)
+
+        let refresh = Task { await vm.forceRefresh() }
+        let entered = await gate.waitUntilEntered()
+        XCTAssertTrue(entered)
+        guard entered else {
+            refresh.cancel()
+            await gate.release()
+            return
+        }
+        XCTAssertTrue(vm.isRefreshing)
+        vm.dislikeVideo(disliked.videoItem)
+        vm.blockOwnerLocally(blocked)
+        vm.isProfileSheetPresented = true
+        vm.togglePinRegion(regionID: 188, title: "科技")
+        library.setDailyPicksPerRegionCount(4)
+        library.setDailyPicksRecommendationStyle(.focused)
+
+        await gate.release()
+        await refresh.value
+        let updated = try XCTUnwrap(vm.snapshot)
+        XCTAssertFalse(updated.allDisplayedVideos.contains { $0.video.bvid == disliked.video.bvid })
+        XCTAssertFalse(updated.allDisplayedVideos.contains { $0.video.ownerMID == blocked.mid })
+        XCTAssertEqual(updated.regionSections.first?.regionID, 188)
+        XCTAssertEqual(updated.regionSections.first?.isPinned, true)
+        XCTAssertEqual(updated.regionSections.first?.items.count, 4)
+        XCTAssertEqual(updated.todayPicks.first?.scoreBreakdown?.interestMax, 46.0)
+        XCTAssertTrue(disk.loadNegativeFeedback().dislikedBVIDSet.contains(disliked.video.bvid))
+        XCTAssertTrue(disk.loadUserPreferences().isRegionPinned(188))
+        XCTAssertEqual(disk.loadSnapshot(forDayKey: updated.dayKey, accountMID: nil, isSignedIn: false), updated)
+        vm.isProfileSheetPresented = false
+        vm.flushPendingSheetFeedbackRecompute()
+    }
+
     func testProfilePersonaDescribesTopRegionsAndPeakHour() {
         let empty = DailyPicksProfileSummary(
             historySampleCount: 0, favoriteCount: 0, watchLaterCount: 0, followingCount: 0,
@@ -1762,6 +1875,40 @@ final class DailyPicksTests: XCTestCase {
     }
 }
 
+/// Suspends a fetch until the test explicitly releases it, even if its task is cancelled.
+private actor DailyPicksTestGate {
+    private var entered = false
+    private var released = false
+    private var waiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
+    private var suspended: CheckedContinuation<Void, Never>?
+
+    func suspend() async {
+        entered = true
+        for waiter in waiters.values { waiter.resume(returning: true) }
+        waiters.removeAll()
+        guard !released else { return }
+        await withCheckedContinuation { suspended = $0 }
+    }
+
+    func waitUntilEntered() async -> Bool {
+        guard !entered else { return true }
+        let id = UUID()
+        return await withCheckedContinuation { continuation in
+            waiters[id] = continuation
+            Task {
+                try? await Task.sleep(for: .seconds(10))
+                self.waiters.removeValue(forKey: id)?.resume(returning: false)
+            }
+        }
+    }
+
+    func release() {
+        released = true
+        suspended?.resume()
+        suspended = nil
+    }
+}
+
 private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
     private(set) var popularFetchCount = 0
     private(set) var historyFetchCount = 0
@@ -1776,6 +1923,8 @@ private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
     let videoTagsByBVID: [String: [String]]
     let extraHistorySignals: [DailyPicksSignalEntry]
     let followingVideoCandidates: [DailyPicksCandidate]
+    let popularGate: DailyPicksTestGate?
+    let gatedPopularFetch: Int
 
     init(
         failWeekly: Bool,
@@ -1784,7 +1933,9 @@ private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
         weeklyDelayNanoseconds: UInt64 = 0,
         videoTagsByBVID: [String: [String]] = [:],
         extraHistorySignals: [DailyPicksSignalEntry] = [],
-        followingVideoCandidates: [DailyPicksCandidate] = []
+        followingVideoCandidates: [DailyPicksCandidate] = [],
+        popularGate: DailyPicksTestGate? = nil,
+        gatedPopularFetch: Int = 1
     ) {
         self.failWeekly = failWeekly
         self.failFavorites = failFavorites
@@ -1793,6 +1944,8 @@ private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
         self.videoTagsByBVID = videoTagsByBVID
         self.extraHistorySignals = extraHistorySignals
         self.followingVideoCandidates = followingVideoCandidates
+        self.popularGate = popularGate
+        self.gatedPopularFetch = gatedPopularFetch
     }
 
     func fetchDailyPicksHistorySignals(maxPages: Int, pageSize: Int) async throws -> [DailyPicksSignalEntry] {
@@ -1822,6 +1975,9 @@ private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
 
     func fetchDailyPicksPopularCandidates(pages: Int) async throws -> [DailyPicksCandidate] {
         popularFetchCount += 1
+        if popularFetchCount == gatedPopularFetch, let popularGate {
+            await popularGate.suspend()
+        }
         let regions = [188, 36, 4, 160, 181]
         var list: [DailyPicksCandidate] = []
         for idx in 1...40 {
