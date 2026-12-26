@@ -1004,6 +1004,17 @@ fileprivate nonisolated func trimBudgetedEntries<K: Hashable, V>(
     bytes = max(0, bytes)
 }
 
+nonisolated enum BiliAPIResponseCacheEpoch {
+    private static let lock = OSAllocatedUnfairLock(initialState: UInt64(0))
+    static var current: UInt64 { lock.withLock { $0 } }
+    @discardableResult static func advance() -> UInt64 {
+        lock.withLock { epoch in
+            epoch &+= 1
+            return epoch
+        }
+    }
+}
+
 nonisolated final class BiliAPIDecodedObjectCache: Sendable {
     static let shared = BiliAPIDecodedObjectCache()
     private struct Entry: Sendable {
@@ -1027,8 +1038,12 @@ nonisolated final class BiliAPIDecodedObjectCache: Sendable {
     func staleValue<T: Sendable>(for key: String, as type: T.Type = T.self, now: Date = Date()) -> T? {
         lookup(for: key, as: type, allowingStale: true, now: now)
     }
-    func store<T: Sendable>(_ value: T, for key: String, policy: BiliAPIResponseCachePolicy, now: Date = Date()) {
+    func store<T: Sendable>(
+        _ value: T, for key: String, policy: BiliAPIResponseCachePolicy, now: Date = Date(),
+        expectedEpoch: UInt64? = nil
+    ) {
         guard policy.freshTTL > 0 else { return }
+        if let expectedEpoch, self === Self.shared, expectedEpoch != BiliAPIResponseCacheEpoch.current { return }
         let compoundKey = Self.compoundKey(baseKey: key, type: T.self)
         state.withLock { s in
             s.entries[compoundKey] = Entry(
@@ -1173,8 +1188,12 @@ nonisolated final class BiliAPIResponseDiskCache: Sendable {
         return BiliAPIResponseCacheHit(data: raw.subdata(in: Self.headerSize..<raw.count),
             freshUntil: freshUntil, staleUntil: staleUntil, isFresh: isFresh)
     }
-    func store(_ data: Data, for key: String, policy: BiliAPIResponseCachePolicy, now: Date = Date()) {
+    func store(
+        _ data: Data, for key: String, policy: BiliAPIResponseCachePolicy, now: Date = Date(),
+        expectedEpoch: UInt64? = nil
+    ) {
         guard Self.shouldPersist(policy: policy), !data.isEmpty, data.count <= 2 * 1024 * 1024 else { return }
+        if let expectedEpoch, self === Self.shared, expectedEpoch != BiliAPIResponseCacheEpoch.current { return }
         let fileKey = Self.fileKey(for: key)
         var payload = Data(capacity: Self.headerSize + data.count)
         Self.appendDouble(now.addingTimeInterval(policy.freshTTL).timeIntervalSinceReferenceDate, to: &payload)
@@ -1183,6 +1202,7 @@ nonisolated final class BiliAPIResponseDiskCache: Sendable {
         let byteCount = payload.count
         ioQueue.async { [weak self, payload] in
             guard let self else { return }
+            if let expectedEpoch, self === Self.shared, expectedEpoch != BiliAPIResponseCacheEpoch.current { return }
             do {
                 try self.directory.write(payload, to: self.directoryURL.appending(path: fileKey)) {
                     self.state.withLock { $0.clear() }
@@ -1267,8 +1287,12 @@ actor BiliAPIResponseMemoryCache {
     }
     func freshData(for key: String, now: Date = Date()) -> Data? { freshEntry(for: key, now: now)?.data }
     func staleData(for key: String, now: Date = Date()) -> Data? { lookup(for: key, allowingStale: true, now: now)?.data }
-    func store(_ data: Data, for key: String, policy: BiliAPIResponseCachePolicy, now: Date = Date()) {
+    func store(
+        _ data: Data, for key: String, policy: BiliAPIResponseCachePolicy, now: Date = Date(),
+        expectedEpoch: UInt64? = nil
+    ) {
         guard policy.freshTTL > 0, !data.isEmpty, data.count <= maxBytes / 2 else { return }
+        if let expectedEpoch, self === Self.shared, expectedEpoch != BiliAPIResponseCacheEpoch.current { return }
         if self === Self.shared { BiliAPIDecodedObjectCache.shared.invalidate(baseKey: key) }
         if let existing = entries[key] { estimatedBytes -= existing.data.count }
         stores += 1
@@ -1278,7 +1302,17 @@ actor BiliAPIResponseMemoryCache {
         trimIfNeeded(now: now)
         ResourceCacheAutoTrim.schedule()
     }
+    func clearMemoryOnly() {
+        evictions += entries.count
+        entries.removeAll()
+        estimatedBytes = 0
+        if self === Self.shared {
+            BiliAPIDecodedObjectCache.shared.clear()
+            BiliCommentFirstPageCache.shared.clear()
+        }
+    }
     func clear() {
+        if self === Self.shared { BiliAPIResponseCacheEpoch.advance() }
         entries.removeAll()
         estimatedBytes = 0
         hits = 0
@@ -1608,9 +1642,14 @@ nonisolated final class BiliCommentFirstPageCache: Sendable {
         lock.withLock { entries in
             entries[cacheKey] = Entry(page: page, storedAt: now, lastAccessedAt: now)
             if entries.count > maxEntries {
-                let overflow = entries.count - maxEntries
-                for victim in entries.sorted(by: { $0.value.lastAccessedAt < $1.value.lastAccessedAt }).prefix(overflow) {
-                    entries.removeValue(forKey: victim.key)
+                for (expiredKey, entry) in entries where now - entry.storedAt > ttl {
+                    entries.removeValue(forKey: expiredKey)
+                }
+                if entries.count > maxEntries {
+                    let overflow = entries.count - maxEntries
+                    for victim in entries.sorted(by: { $0.value.lastAccessedAt < $1.value.lastAccessedAt }).prefix(overflow) {
+                        entries.removeValue(forKey: victim.key)
+                    }
                 }
             }
         }

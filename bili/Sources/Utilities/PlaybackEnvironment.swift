@@ -538,8 +538,18 @@ final class AppMemoryPressureMonitor: @unchecked Sendable {
             await RemoteImageCache.shared.clearMemoryCache(cancelInFlight: false)
             await VideoRangeCache.shared.clearHotMemoryCache()
             await PlayURLCache.shared.clearMemoryCache()
+            await BiliAPIResponseMemoryCache.shared.clearMemoryOnly()
+            await ProgressiveMediaSegmentCache.shared.clear()
             _ = ZoomyTemporaryMediaMaintenance.cleanupTemporaryFiles()
-            if level == .critical { URLCache.shared.removeAllCachedResponses() }
+            if level == .critical {
+                URLCache.shared.removeAllCachedResponses()
+                await MainActor.run {
+                    BiliEmoteMemoryCache.clear()
+                    DynamicAttributedTextLabel.clearRenderCache()
+                    VideoDetailSelectionDataCache.clearMemoryCache()
+                    HomeFeedNativeLayoutCalculator.clearCaches()
+                }
+            }
         }
     }
 }

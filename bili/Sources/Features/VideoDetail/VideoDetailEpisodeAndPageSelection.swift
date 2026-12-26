@@ -1027,6 +1027,11 @@ private struct VideoDetailCompactEntryWithSheet: View {
     private(set) static var pageBuildCountForTesting = 0
     private(set) static var seasonBuildCountForTesting = 0
 
+    static func clearMemoryCache() {
+        pageCache.removeAll(keepingCapacity: false)
+        seasonCache.removeAll(keepingCapacity: false)
+    }
+
     static func resetForTesting() {
         pageCache.removeAll()
         seasonCache.removeAll()

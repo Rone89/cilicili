@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1270`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1272`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 25 静态缓存内存释放与响应清理代次隔离，Build 1272）
+- **分支与提交**　`main`，基于 `9903987e` 的本地提交 `fix(cache): guard response cache clear epochs and release memory caches on pressure`，未推送。
+- **已完成**　新增 `BiliAPIResponseCacheEpoch`，`BiliAPIResponseMemoryCache.clear()` 递增代次后，`BiliAPIClient` 在途网络请求、后台 SWR 刷新与解码回填若持有旧代次将自动放弃写回内存/解码/磁盘三层（磁盘格式与用户选项不变）；新增 `clearMemoryOnly()` 在内存警告（`AppOrientationLock`）与系统内存压力（`PlaybackEnvironment`）时安全释放 API 内存响应、解码对象、评论首屏、渐进式媒体分片、动态富文本渲染与首页/详情页静态内存缓存，同时完整保留磁盘 SWR 缓存；`BiliCommentFirstPageCache.store` 超限时改为先清过期条目再按 LRU 淘汰；同步 `BiliEmoteCacheBudgetTests` 断言以匹配 Build 1162 调整后的 480 条上限（总字节上限仍锁 24 MiB）。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，响应缓存、表情预算、磁盘淘汰、资源加载与加速 6 套共 86/86 全部通过（含 3 项新增代次隔离/仅清内存/过期优先淘汰测试），修改文件 0 新增告警。
+- **待办**　执行第七轮收口合并回归与通用模拟器 arm64 Release 构建校验，随后更新优化计划汇总。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 24 弹幕缓存、UITestFixture 并发隔离与测试持稳，Build 1270）
 - **分支与提交**　`main`，基于 `89b1c0d6` 的本地提交 `fix(danmaku): isolate glyph cache, layer inits and stabilize test player lifetime`，未推送。

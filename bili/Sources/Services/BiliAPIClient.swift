@@ -828,6 +828,7 @@ nonisolated extension BiliAPIClient {
         if let timeoutInterval { request.timeoutInterval = timeoutInterval }
         let bypassesLocalCache = cachePolicy == .reloadIgnoringLocalCacheData
         let responseCacheKey = responseCachePolicy.flatMap { _ in Self.responseCacheKey(for: request) }
+        let cacheEpoch = BiliAPIResponseCacheEpoch.current
         if let responseCachePolicy, !bypassesLocalCache, let responseCacheKey {
             if let freshObject = BiliAPIDecodedObjectCache.shared.freshValue(for: responseCacheKey, as: T.self) {
                 return freshObject
@@ -837,7 +838,8 @@ nonisolated extension BiliAPIClient {
                 let decoded: T = try await Self.decode(hit.data, priority: priority)
                 let now = Date()
                 let remaining = hit.remainingPolicy(cappedBy: responseCachePolicy, at: now)
-                BiliAPIDecodedObjectCache.shared.store(decoded, for: responseCacheKey, policy: remaining, now: now)
+                BiliAPIDecodedObjectCache.shared.store(
+                    decoded, for: responseCacheKey, policy: remaining, now: now, expectedEpoch: cacheEpoch)
                 return decoded
             }
         }
@@ -861,8 +863,9 @@ nonisolated extension BiliAPIClient {
                 let remaining = diskEntry.remainingPolicy(cappedBy: responseCachePolicy, at: now)
                 if remaining.freshTTL > 0 {
                     await BiliAPIResponseMemoryCache.shared.store(
-                        diskEntry.data, for: responseCacheKey, policy: remaining, now: now)
-                    BiliAPIDecodedObjectCache.shared.store(decoded, for: responseCacheKey, policy: remaining, now: now)
+                        diskEntry.data, for: responseCacheKey, policy: remaining, now: now, expectedEpoch: cacheEpoch)
+                    BiliAPIDecodedObjectCache.shared.store(
+                        decoded, for: responseCacheKey, policy: remaining, now: now, expectedEpoch: cacheEpoch)
                 } else {
                     refreshResponseCacheInBackground(request, responseType: T.self, cacheKey: responseCacheKey,
                         policy: responseCachePolicy, priority: priority, responseDataObserver: responseDataObserver)
@@ -876,10 +879,13 @@ nonisolated extension BiliAPIClient {
             let decoded: T = try await Self.decode(data, priority: priority)
             let shouldCache = (decoded as? any BiliCacheableAPIResponse)?.shouldCacheResponseData ?? true
             if shouldCache, let responseCachePolicy, let responseCacheKey {
-                await BiliAPIResponseMemoryCache.shared.store(data, for: responseCacheKey, policy: responseCachePolicy)
-                BiliAPIDecodedObjectCache.shared.store(decoded, for: responseCacheKey, policy: responseCachePolicy)
+                await BiliAPIResponseMemoryCache.shared.store(
+                    data, for: responseCacheKey, policy: responseCachePolicy, expectedEpoch: cacheEpoch)
+                BiliAPIDecodedObjectCache.shared.store(
+                    decoded, for: responseCacheKey, policy: responseCachePolicy, expectedEpoch: cacheEpoch)
                 if usesPersistentDiskCache, BiliAPIResponseDiskCache.shouldPersist(policy: responseCachePolicy) {
-                    BiliAPIResponseDiskCache.shared.store(data, for: responseCacheKey, policy: responseCachePolicy)
+                    BiliAPIResponseDiskCache.shared.store(
+                        data, for: responseCacheKey, policy: responseCachePolicy, expectedEpoch: cacheEpoch)
                 }
             }
             responseDataObserver?(data)
@@ -1139,15 +1145,20 @@ nonisolated extension BiliAPIClient {
     private func refreshResponseCacheInBackground<T: Decodable & Sendable>(
         _ request: URLRequest, responseType _: T.Type, cacheKey: String, policy: BiliAPIResponseCachePolicy,
         priority: Float, responseDataObserver: (@Sendable (Data) -> Void)?) {
+        let cacheEpoch = BiliAPIResponseCacheEpoch.current
         Task(priority: priority >= URLSessionTask.highPriority ? .userInitiated : .utility) { [self] in
             guard let data = try? await readData(for: request, priority: priority), !data.isEmpty,
                 let decoded: T = try? await Self.decode(data, priority: priority),
-                (decoded as? any BiliCacheableAPIResponse)?.shouldCacheResponseData ?? true
+                (decoded as? any BiliCacheableAPIResponse)?.shouldCacheResponseData ?? true,
+                BiliAPIResponseCacheEpoch.current == cacheEpoch
             else { return }
-            await BiliAPIResponseMemoryCache.shared.store(data, for: cacheKey, policy: policy)
-            BiliAPIDecodedObjectCache.shared.store(decoded, for: cacheKey, policy: policy)
+            await BiliAPIResponseMemoryCache.shared.store(
+                data, for: cacheKey, policy: policy, expectedEpoch: cacheEpoch)
+            BiliAPIDecodedObjectCache.shared.store(
+                decoded, for: cacheKey, policy: policy, expectedEpoch: cacheEpoch)
             if usesPersistentDiskCache, BiliAPIResponseDiskCache.shouldPersist(policy: policy) {
-                BiliAPIResponseDiskCache.shared.store(data, for: cacheKey, policy: policy)
+                BiliAPIResponseDiskCache.shared.store(
+                    data, for: cacheKey, policy: policy, expectedEpoch: cacheEpoch)
             }
             responseDataObserver?(data)
         }

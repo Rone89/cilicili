@@ -272,11 +272,16 @@ extension UIWindow {
     func applicationDidReceiveMemoryWarning(_ application: UIApplication) {
         RemoteImageDisplayMemoryCache.shared.clear()
         BiliEmoteMemoryCache.clear()
+        DynamicAttributedTextLabel.clearRenderCache()
+        VideoDetailSelectionDataCache.clearMemoryCache()
+        HomeFeedNativeLayoutCalculator.clearCaches()
         Task {
             await RemoteImageCache.shared.clearMemoryCache(cancelInFlight: true)
             await VideoRangeCache.shared.clearHotMemoryCache()
             await PlayURLCache.shared.clearMemoryCache()
             await DanmakuResourceCache.shared.clear()
+            await BiliAPIResponseMemoryCache.shared.clearMemoryOnly()
+            await ProgressiveMediaSegmentCache.shared.clear()
         }
     }
 }
