@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1243`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1244`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 07 HLS 值类型并发隔离，Build 1244）
+- **分支与提交**　`main`，基于 `a7e8a63d` 的本地提交 `fix(hls): remove main actor inference from transport value types`，未推送。
+- **已完成**　将分片结果、并行结果、代理请求和路由计划四个 Sendable 值类型标为 nonisolated，保持原有执行队列。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，HLS 调度、路由、缓存取消与响应验证 37/37 通过，调度测试文件重新编译后原 45 条隔离警告归零。
+- **待办**　处理代理发送和监听回调，复查弹幕字形缓存释放。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 06 番剧摘要与完整契约回归，Build 1243）
 - **分支与提交**　`main`，基于 `beb0176c` 的本地提交 `test(pgc): verify the mounted episode and skeleton transition`，未推送。

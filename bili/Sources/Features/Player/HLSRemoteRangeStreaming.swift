@@ -4,7 +4,7 @@ import QuartzCore
 import os
 
 enum HLSRemoteRangeStreamer {
-    struct StreamResult: Sendable {
+    nonisolated struct StreamResult: Sendable {
         let cachePayload: VideoRangeStreamCachePayload?
         let keptConnectionAlive: Bool
         let bytesReceived: Int
@@ -13,7 +13,7 @@ enum HLSRemoteRangeStreamer {
         let stalledURLs: [URL]
         let finalLegBytes: Int64
     }
-    struct HedgedStreamResult: Sendable {
+    nonisolated struct HedgedStreamResult: Sendable {
         let sourceURL: URL
         let sourceIndex: Int
         let cachePayload: VideoRangeStreamCachePayload?

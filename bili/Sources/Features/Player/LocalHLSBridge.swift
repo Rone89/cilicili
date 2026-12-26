@@ -1678,7 +1678,7 @@ nonisolated struct HLSRendition: Codable, Sendable {
     }
 }
 
-struct HLSBridgeRoutePlan: Sendable {
+nonisolated struct HLSBridgeRoutePlan: Sendable {
     let videoRenditions: [HLSRendition]
     let audioRendition: HLSRendition
     let masterPlaylistVersion: Int

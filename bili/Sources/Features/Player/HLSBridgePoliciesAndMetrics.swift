@@ -477,7 +477,7 @@ extension Array where Element == URL {
 
 extension Array { nonisolated subscript(safe index: Index) -> Element? { indices.contains(index) ? self[index] : nil } }
 
-struct HLSProxyRequest: Sendable {
+nonisolated struct HLSProxyRequest: Sendable {
     let method, path: String
     let range: HTTPByteRange?
     let shouldCloseConnection: Bool
