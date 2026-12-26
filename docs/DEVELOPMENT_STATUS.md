@@ -17,6 +17,12 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
 
+### 本轮更新（2026-12-26：第二轮代码合并与编译验证，Build 1192）
+- **分支与提交**　`main`，基于 `857f89ea` 的本地提交 `docs: record second-round refactoring and Build 1192 verification`，未推送。
+- **已完成**　五项本地提交 b6732560、7f1932aa、b9fda01f、397a5760、857f89ea。生产源码净减 377 行，新增测试 91 行。详见[代码优化计划](CODE_OPTIMIZATION_PLAN.md)。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Release 构建通过。Mac Swift 几何对照 924 组一致，另核对续播、选流与菜单代码。
+- **待办**　默认模拟器缺失，第一轮 Duo 授权限当轮，第二轮运行验证待授权。未运行模拟器用例，尚未真机验收。
+
 ### 本轮更新（2026-12-26：第二轮 05 每日精选排名，Build 1192）
 - **分支与提交**　`main`，基于 `397a5760` 的本地提交 `refactor(daily-picks): share ranked owner card across profile and report`，未推送。
 - **已完成**　偏好页和周报复用排名卡片，分别保留关闭容器与打开 UP 主空间的回调。
