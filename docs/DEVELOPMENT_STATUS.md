@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1192`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1193`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第三轮 01 HLS 续传缓冲区，Build 1193）
+- **分支与提交**　`main`，基于 `d4edcd86` 的本地提交 `refactor(hls): share byte accounting and flushing across resumed streams`，未推送。
+- **已完成**　两种竞速续传路径共享裁剪、写入、计数和缓存清理。已投递字节不因缓存追加失败而再次发送。保留各自超时与 CDN 选择。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，在临时 Swift 包中提取实际缓冲、缓存、剩余范围及测试代码，Mac XCTest 2/2 通过，覆盖截断续传、尾块、超量、取消和本地写入失败。未模拟磁盘写满。
+- **待办**　继续分离弹幕和赞助片段职责。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第二轮代码合并与编译验证，Build 1192）
 - **分支与提交**　`main`，基于 `857f89ea` 的本地提交 `docs: record second-round refactoring and Build 1192 verification`，未推送。
