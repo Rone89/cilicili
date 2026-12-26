@@ -113,6 +113,53 @@ final class VideoRangeCacheCancellationTests: XCTestCase {
                 ?? [])
         XCTAssertEqual(afterFiles.subtracting(beforeFiles), [], "Temp files leaked from VideoRangeStreamCacheCollector")
     }
+    func testHLSActiveRequestRegistryPreventsPreAttachMissedCancelAndPostCancelLeaks() async {
+        final class Token: @unchecked Sendable {}
+        let conn = ObjectIdentifier(Token())
+        var registry = HLSActiveRequestRegistry()
+
+        // 1. Cancel arriving between reserve and attach must cause attach to reject and cancel the task.
+        let req1 = UUID()
+        let r1 = registry.reserve(connectionID: conn, requestID: req1)
+        XCTAssertTrue(r1.shouldLaunch)
+        XCTAssertNil(r1.previousTask)
+        XCTAssertNil(registry.cancel(connectionID: conn))
+        let task1 = Task<Void, Never> { _ = try? await Task.sleep(for: .seconds(5)) }
+        XCTAssertFalse(registry.attach(task1, connectionID: conn, requestID: req1))
+        task1.cancel()
+        registry.finish(connectionID: conn, requestID: req1)
+        XCTAssertEqual(registry.activeCount, 0)
+
+        // 2. Fast finish before attach leaves no stale entry.
+        let req2 = UUID()
+        XCTAssertTrue(registry.reserve(connectionID: conn, requestID: req2).shouldLaunch)
+        registry.finish(connectionID: conn, requestID: req2)
+        let task2 = Task {}
+        XCTAssertFalse(registry.attach(task2, connectionID: conn, requestID: req2))
+        XCTAssertEqual(registry.activeCount, 0)
+
+        // 3. Replacement returns previous task and stale finish does not evict replacement.
+        let req3 = UUID()
+        let req4 = UUID()
+        XCTAssertTrue(registry.reserve(connectionID: conn, requestID: req3).shouldLaunch)
+        let task3 = Task<Void, Never> { _ = try? await Task.sleep(for: .seconds(5)) }
+        XCTAssertTrue(registry.attach(task3, connectionID: conn, requestID: req3))
+        let r4 = registry.reserve(connectionID: conn, requestID: req4)
+        XCTAssertTrue(r4.shouldLaunch)
+        XCTAssertEqual(r4.previousTask, task3)
+        r4.previousTask?.cancel()
+        let task4 = Task<Void, Never> { _ = try? await Task.sleep(for: .seconds(5)) }
+        XCTAssertTrue(registry.attach(task4, connectionID: conn, requestID: req4))
+        registry.finish(connectionID: conn, requestID: req3)
+        XCTAssertEqual(registry.activeCount, 1)
+
+        // 4. Close cancels active tasks and rejects further reservations.
+        let closedTasks = registry.close()
+        XCTAssertEqual(closedTasks, [task4])
+        closedTasks.forEach { $0.cancel() }
+        XCTAssertEqual(registry.activeCount, 0)
+        XCTAssertFalse(registry.reserve(connectionID: conn, requestID: UUID()).shouldLaunch)
+    }
     private func makeCache() -> VideoRangeCache {
         VideoRangeCache(
             rootURL: FileManager.default.temporaryDirectory.appendingPathComponent(

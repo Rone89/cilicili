@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1233`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1235`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第六轮 12 代理活跃请求注册表，Build 1235）
+- **分支与提交**　`main`，基于 `6cbd78e6` 的本地提交 `fix(hls): reserve active proxy requests before launch to avoid registry leaks and missed cancels`，未推送。
+- **已完成**　`LocalHLSProxyServer` 活跃请求跟踪改为先预留后挂载的 `HLSActiveRequestRegistry`，移除会永久累积已取消请求 ID 的 `finishedBeforeRegister`，并拦截启动到注册窗口内的漏取消与快速完成残留。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功（改动代码及新增测试 0 新增警告）；Mac 运行独立注册表校验 4/4 及 1000 轮注册-取消-完成循环零泄漏通过。
+- **待办**　继续处理 `HLSRemoteRangeStreaming` 取消识别与已发送字节记账，随后执行 Release 构建并汇总第六轮。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第六轮 11 直播预取代次隔离，Build 1233）
 - **分支与提交**　`main`，基于 `12c8a714` 的本地提交 `fix(live): ignore stale prefetch completions after invalidation`，未推送。

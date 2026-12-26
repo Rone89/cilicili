@@ -356,6 +356,48 @@ nonisolated final class LocalHLSSharedListenerHub: @unchecked Sendable {
     }
 }
 
+nonisolated struct HLSActiveRequestRegistry: Sendable {
+    private struct Entry: Sendable {
+        let id: UUID
+        var task: Task<Void, Never>?
+    }
+    private(set) var isClosed = false
+    private var entries: [ObjectIdentifier: Entry] = [:]
+
+    var activeCount: Int { entries.count }
+
+    mutating func reserve(connectionID: ObjectIdentifier, requestID: UUID)
+        -> (shouldLaunch: Bool, previousTask: Task<Void, Never>?)
+    {
+        guard !isClosed else { return (false, nil) }
+        let previous = entries.updateValue(Entry(id: requestID, task: nil), forKey: connectionID)?.task
+        return (true, previous)
+    }
+
+    mutating func attach(_ task: Task<Void, Never>, connectionID: ObjectIdentifier, requestID: UUID) -> Bool {
+        guard !isClosed, entries[connectionID]?.id == requestID else { return false }
+        entries[connectionID]?.task = task
+        return true
+    }
+
+    mutating func finish(connectionID: ObjectIdentifier, requestID: UUID) {
+        if entries[connectionID]?.id == requestID {
+            entries.removeValue(forKey: connectionID)
+        }
+    }
+
+    mutating func cancel(connectionID: ObjectIdentifier) -> Task<Void, Never>? {
+        entries.removeValue(forKey: connectionID)?.task
+    }
+
+    mutating func close() -> [Task<Void, Never>] {
+        isClosed = true
+        let tasks = entries.values.compactMap(\.task)
+        entries.removeAll(keepingCapacity: false)
+        return tasks
+    }
+}
+
 nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
     nonisolated final class RemoteDownloadStats: @unchecked Sendable {
         struct Snapshot {
@@ -403,12 +445,7 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
     nonisolated(unsafe) private var manifestRequestCount = 0
     // 启动期（首帧前）让任意媒体段（含恢复位置 segment-N）都享受 CDN 对冲；
     // 首帧后切换为实时 Deadline 感知模式，仅在 Seek 或低缓冲/高倍速即将追上缓冲边界时精准救场。
-    private struct ActiveRequestRegistry {
-        var isClosed = false
-        var tasks: [ObjectIdentifier: (id: UUID, task: Task<Void, Never>)] = [:]
-        var finishedBeforeRegister = Set<UUID>()
-    }
-    nonisolated private let activeRequests = OSAllocatedUnfairLock(initialState: ActiveRequestRegistry())
+    nonisolated private let activeRequests = OSAllocatedUnfairLock(initialState: HLSActiveRequestRegistry())
     nonisolated private let startupMediaHedgeState = OSAllocatedUnfairLock(initialState: true)
     nonisolated private let startupStreamingPrefetchSlot = HLSStartupPrefetchedStreamSlot()
     nonisolated private let playbackTransferState = OSAllocatedUnfairLock(
@@ -454,47 +491,23 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
         self.remoteFailureHandler = onRemoteFailure
         self.queue = hub.queue
     }
-    nonisolated private func registerActiveRequestTask(
+    nonisolated private func attachActiveRequestTask(
         _ task: Task<Void, Never>, connectionID: ObjectIdentifier, requestID: UUID
     ) {
-        let action = activeRequests.withLock { state -> (cancelNew: Bool, previousTask: Task<Void, Never>?) in
-            if state.finishedBeforeRegister.remove(requestID) != nil {
-                return (false, nil)
-            }
-            if state.isClosed {
-                return (true, nil)
-            }
-            let previous = state.tasks.updateValue((id: requestID, task: task), forKey: connectionID)?.task
-            return (false, previous)
+        let attached = activeRequests.withLock {
+            $0.attach(task, connectionID: connectionID, requestID: requestID)
         }
-        action.previousTask?.cancel()
-        if action.cancelNew { task.cancel() }
+        if !attached { task.cancel() }
     }
     nonisolated private func finishActiveRequestTask(connectionID: ObjectIdentifier, requestID: UUID) {
-        activeRequests.withLock { state in
-            if let existing = state.tasks[connectionID] {
-                if existing.id == requestID {
-                    state.tasks.removeValue(forKey: connectionID)
-                }
-            } else if !state.isClosed {
-                state.finishedBeforeRegister.insert(requestID)
-            }
-        }
+        activeRequests.withLock { $0.finish(connectionID: connectionID, requestID: requestID) }
     }
     nonisolated func cancelActiveRequest(for connectionID: ObjectIdentifier) {
-        let task = activeRequests.withLock { state -> Task<Void, Never>? in
-            state.tasks.removeValue(forKey: connectionID)?.task
-        }
+        let task = activeRequests.withLock { $0.cancel(connectionID: connectionID) }
         task?.cancel()
     }
     nonisolated private func cancelAllActiveRequests() {
-        let tasks = activeRequests.withLock { state -> [Task<Void, Never>] in
-            state.isClosed = true
-            let all = state.tasks.values.map(\.task)
-            state.tasks.removeAll(keepingCapacity: false)
-            state.finishedBeforeRegister.removeAll(keepingCapacity: false)
-            return all
-        }
+        let tasks = activeRequests.withLock { $0.close() }
         tasks.forEach { $0.cancel() }
     }
     deinit {
@@ -600,6 +613,14 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
         case .remoteByteRange(let url, let fallbackURLs, let sourceRange, let contentType, let transform,
             let bandwidth):
             let requestID = UUID()
+            let reservation = activeRequests.withLock {
+                $0.reserve(connectionID: connectionID, requestID: requestID)
+            }
+            reservation.previousTask?.cancel()
+            guard reservation.shouldLaunch else {
+                connection.cancel()
+                return
+            }
             let task = Task.detached(priority: .userInitiated) { [headers] in
                 defer { self.finishActiveRequestTask(connectionID: connectionID, requestID: requestID) }
                 await self.serveRemoteByteRange(
@@ -607,7 +628,7 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
                     transform: transform, trackBitrateBps: bandwidth, request: request, headers: headers,
                     connectionID: connectionID, to: connection, trailingData: trailingData)
             }
-            registerActiveRequestTask(task, connectionID: connectionID, requestID: requestID)
+            attachActiveRequestTask(task, connectionID: connectionID, requestID: requestID)
         }
     }
     nonisolated private func enqueueSendData(
