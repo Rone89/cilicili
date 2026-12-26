@@ -103,6 +103,32 @@ final class StartupAndAPILoadingOptimizationTests: XCTestCase {
         XCTAssertNil(cache.freshValue(for: key, as: SamplePayload.self, now: start))
     }
 
+    @MainActor func testClearAPIRemovesPersistedURLResponse() async throws {
+        let url = try XCTUnwrap(URL(string: "https://fixture.invalid/\(UUID().uuidString)"))
+        let cache = try XCTUnwrap(BiliURLSessionFactory.makeAPIConfiguration().urlCache)
+        let request = URLRequest(url: url)
+        let response = try XCTUnwrap(HTTPURLResponse(
+            url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Cache-Control": "public, max-age=600"]))
+        let payload = Data(repeating: 19, count: 128 * 1024)
+        await ResourceCacheCenter.clearAPI()
+        let initialBytes = cache.currentDiskUsage
+        cache.storeCachedResponse(CachedURLResponse(response: response, data: payload), for: request)
+        // The first memory hit can precede URLCache's disk write.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while cache.currentDiskUsage < initialBytes + payload.count, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertGreaterThanOrEqual(cache.currentDiskUsage, initialBytes + payload.count)
+        XCTAssertEqual(cache.cachedResponse(for: request)?.data, payload)
+        await ResourceCacheCenter.clearAPI()
+        let removalDeadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while cache.currentDiskUsage >= initialBytes + payload.count, ContinuousClock.now < removalDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertLessThan(cache.currentDiskUsage, initialBytes + payload.count)
+        XCTAssertNil(cache.cachedResponse(for: request))
+    }
+
     @MainActor func testClearAPIResetsAllResponseTiersAndCommentPages() async throws {
         let key = UUID().uuidString
         let payload = Data([1, 2, 3])

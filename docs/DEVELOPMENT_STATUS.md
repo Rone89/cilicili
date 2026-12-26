@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1254`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1256`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 15 Foundation 磁盘缓存复核，Build 1256）
+- **分支与提交**　`main`，基于 `6a8e8bc1` 的本地提交 `test(cache): verify URLCache removal after disk usage settles`，未推送。
+- **已完成**　新增 128 KiB URLCache 磁盘写入和删除验证，按磁盘占用变化判断异步操作完成，保留两秒超时。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，立即读取 5 次均命中旧条目，等磁盘占用回落后 5/5 通过，整个启动套件重复三次 18/18 通过。未改变系统 URLCache 的异步删除语义。
+- **待办**　合并首页可见卡片预加载预算。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 14 CDN 地址顺序测试，Build 1254）
 - **分支与提交**　`main`，基于 `586ba21d` 的本地提交 `test(cdn): separate original URL order from adaptive host selection`，未推送。
