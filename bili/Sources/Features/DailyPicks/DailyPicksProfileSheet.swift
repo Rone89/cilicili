@@ -59,7 +59,10 @@ struct DailyPicksProfileSheet: View {
                                 softBadgeTextColor: softBadgeTextColor)
                         }
                         if !insights.topOwners.isEmpty {
-                            topOwnersSection(insights: insights)
+                            DailyPicksTopOwnersCard(title: "常看 UP 主", owners: insights.topOwners) { owner in
+                                dismiss()
+                                onOpenOwnerSpace(owner)
+                            }
                         }
 
                         preferencesControlSection(alwaysExpanded: false)
@@ -537,63 +540,6 @@ struct DailyPicksProfileSheet: View {
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    private func topOwnersSection(insights: DailyPicksProfileInsights) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("常看 UP 主", systemImage: "person.2")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-
-            VStack(spacing: 0) {
-                ForEach(Array(insights.topOwners.enumerated()), id: \.element.id) { index, owner in
-                    if index > 0 {
-                        Divider().padding(.leading, 32)
-                    }
-                    Button {
-                        dismiss()
-                        onOpenOwnerSpace(VideoOwner(mid: owner.mid, name: owner.name, face: nil))
-                    } label: {
-                        HStack(spacing: 10) {
-                            Text("\(index + 1)")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(index < 3 ? softBadgeTextColor : .secondary)
-                                .monospacedDigit()
-                                .frame(width: 22, height: 22)
-                                .background(
-                                    index < 3 ? appTintColor.opacity(0.14) : Color(.tertiarySystemFill),
-                                    in: Circle())
-                            Text(owner.name)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            if owner.isFollowed {
-                                Text("已关注")
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(softBadgeTextColor)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(appTintColor.opacity(0.11), in: Capsule())
-                            }
-                            Spacer(minLength: 4)
-                            Text("\(owner.sampleCount) 条")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                            Image(systemName: "chevron.right")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-    }
-
     private func preferencesControlSection(alwaysExpanded: Bool) -> some View {
         let isExpanded = alwaysExpanded || showsPreferencesEditor
         return VStack(alignment: .leading, spacing: 12) {
@@ -834,5 +780,69 @@ private struct DailyPicksBoostedKeywordEditor: View {
         if viewModel.addBoostedKeyword(newKeywordText) {
             newKeywordText = ""
         }
+    }
+}
+
+struct DailyPicksTopOwnersCard: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
+    let title: LocalizedStringKey
+    let owners: [DailyPicksOwnerStat]
+    let onOpenOwnerSpace: (VideoOwner) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(title, systemImage: "person.2")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+
+            VStack(spacing: 0) {
+                ForEach(Array(owners.enumerated()), id: \.element.id) { index, owner in
+                    if index > 0 {
+                        Divider().padding(.leading, 32)
+                    }
+                    Button {
+                        onOpenOwnerSpace(VideoOwner(mid: owner.mid, name: owner.name, face: nil))
+                    } label: {
+                        HStack(spacing: 10) {
+                            Text("\(index + 1)")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(index < 3 ? softBadgeTextColor : .secondary)
+                                .monospacedDigit()
+                                .frame(width: 22, height: 22)
+                                .background(
+                                    index < 3 ? appTintColor.opacity(0.14) : Color(.tertiarySystemFill),
+                                    in: Circle())
+                            Text(owner.name)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if owner.isFollowed {
+                                Text("已关注")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(softBadgeTextColor)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(appTintColor.opacity(0.11), in: Capsule())
+                            }
+                            Spacer(minLength: 4)
+                            Text("\(owner.sampleCount) 条")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }

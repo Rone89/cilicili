@@ -81,7 +81,10 @@ struct DailyPicksWeeklyReportContentView: View {
                             tagsShiftCard(report)
                         }
                         if !report.topOwners.isEmpty {
-                            ownersCard(report)
+                            DailyPicksTopOwnersCard(title: "本周常看 UP 主", owners: report.topOwners) { owner in
+                                dismissContainer()
+                                onOpenOwnerSpace(owner)
+                            }
                         }
                     }
                 }
@@ -474,63 +477,6 @@ struct DailyPicksWeeklyReportContentView: View {
                     .background(
                         tag.isRealTag ? appTintColor.opacity(0.12) : Color(.tertiarySystemFill),
                         in: Capsule())
-                }
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-    }
-
-    private func ownersCard(_ report: DailyPicksWeeklyReport) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("本周常看 UP 主", systemImage: "person.2")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-
-            VStack(spacing: 0) {
-                ForEach(Array(report.topOwners.enumerated()), id: \.element.id) { index, owner in
-                    if index > 0 {
-                        Divider().padding(.leading, 32)
-                    }
-                    Button {
-                        dismissContainer()
-                        onOpenOwnerSpace(VideoOwner(mid: owner.mid, name: owner.name, face: nil))
-                    } label: {
-                        HStack(spacing: 10) {
-                            Text("\(index + 1)")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(index < 3 ? softBadgeTextColor : .secondary)
-                                .monospacedDigit()
-                                .frame(width: 22, height: 22)
-                                .background(
-                                    index < 3 ? appTintColor.opacity(0.14) : Color(.tertiarySystemFill),
-                                    in: Circle())
-                            Text(owner.name)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            if owner.isFollowed {
-                                Text("已关注")
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(softBadgeTextColor)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(appTintColor.opacity(0.11), in: Capsule())
-                            }
-                            Spacer(minLength: 4)
-                            Text("\(owner.sampleCount) 条")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                            Image(systemName: "chevron.right")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
                 }
             }
         }

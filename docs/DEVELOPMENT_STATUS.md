@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1191`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1192`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第二轮 05 每日精选排名，Build 1192）
+- **分支与提交**　`main`，基于 `397a5760` 的本地提交 `refactor(daily-picks): share ranked owner card across profile and report`，未推送。
+- **已完成**　偏好页和周报复用排名卡片，分别保留关闭容器与打开 UP 主空间的回调。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，抽取前逐行比对，仅标题、数据来源及关闭容器调用不同。
+- **待办**　待核验长名称、关注标识及两页点击跳转。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第二轮 04 首页和精选菜单，Build 1191）
 - **分支与提交**　`main`，基于 `b9fda01f` 的本地提交 `refactor(home): share native video menu and activity presenter`，未推送。
