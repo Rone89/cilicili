@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1250`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1253`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 13 API 缓存清理去重，Build 1253）
+- **分支与提交**　`main`，基于 `f6a76ff0` 的本地提交 `refactor(cache): clear each API response tier once`，未推送。
+- **已完成**　网络会话工厂仅清理 URLCache，由共享响应缓存统一清理内存、解码、应用磁盘响应和评论首屏，避免重复同步删除。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，缓存及启动 19 项重复三次 57/57 通过。URLCache 使用内存条目，应用磁盘缓存使用真实文件。Foundation 磁盘条目刚存入即清理偶发残留，不能据此确认其异步写入行为。
+- **待办**　核对额外资源测试里的 CDN 顺序依赖。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 12 评论首屏身份隔离，Build 1250）
 - **分支与提交**　`main`，基于 `81bfe41e` 的本地提交 `fix(comments): scope first pages to viewer and credential versions`，未推送。

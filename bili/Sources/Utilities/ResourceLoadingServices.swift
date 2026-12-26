@@ -375,9 +375,8 @@ nonisolated enum BiliURLSessionFactory {
             diskUsage: apiURLCache.currentDiskUsage + BiliAPIResponseDiskCache.shared.currentDiskUsage,
             diskCapacity: apiURLCache.diskCapacity + BiliAPIResponseDiskCache.shared.capacityBytes)
     }
-    static func clearAPICache() {
+    static func clearAPIURLCache() {
         apiURLCache.removeAllCachedResponses()
-        BiliAPIResponseDiskCache.shared.clearSync()
     }
     static func apiHeaders(referer: String, userAgent: String?, cookieHeader: String) -> [String: String] {
         ["User-Agent": userAgent ?? mobileUserAgent, "Referer": referer, "Origin": "https://www.bilibili.com",
@@ -1811,8 +1810,8 @@ nonisolated enum ResourceCacheCenter {
         if includeDisk { await RemoteImageCache.shared.clearDiskCache() }
     }
     static func clearAPI() async {
-        BiliURLSessionFactory.clearAPICache()
-        BiliCommentFirstPageCache.shared.clear()
+        BiliURLSessionFactory.clearAPIURLCache()
+        // The shared response cache also clears decoded objects, disk responses and comment pages.
         await BiliAPIResponseMemoryCache.shared.clear()
     }
     static func clearDanmakuSegments() async { await DanmakuResourceCache.shared.clear() }
