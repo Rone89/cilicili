@@ -52,11 +52,27 @@
 
 **验证范围**　通用 iOS Simulator arm64 的 Release 构建和 Debug 应用与测试目标编译成功。Mac 临时 SwiftPM 包抽取生产方法，结合模拟输入和项目测试执行 15 项检查，全部通过。未在设备上运行本轮 iOS 测试。优先补跑 HLSPlaybackTransferSchedulerTests、BiliAPIClientPlaybackStartupRaceTests、VideoDefaultQualitySelectionTests、VideoDetailTripleFavoriteSyncTests、AccountMessageModelsTests、CommentPhaseTwoEnhancementTests 与 SponsorBlock 两套新增测试。首帧、内存、真实网络和真机交互仍待测。
 
-## 第四轮计划
+## 第四轮实施结果
 
-1. 检查楼中楼列表与树形模式是否对重复回复 ID 采用相同规则，覆盖折叠、定位父评论和分页。
-2. 检查推荐视频、摘要和收藏列表生成唯一键的入口。上游已保证唯一的路径保持不动。缺少保证时，连同列表顺序和分页游标一起验证。
-3. 复查播放和网络改动的异常出口，优先补充可重复的失败、取消及缓存验证。每项单独提交，记录证据和剩余风险。
+2026-12-26 · `main` · 2.2.4（1209）· 基线 `1ae310fd`
+
+| 提交 | 变化 | 验证 |
+| --- | --- | --- |
+| `d93a6cd0` | [回复树索引](../bili/Sources/Features/VideoDetail/VideoDetailCommentThreadNativeTableViewHost.swift)和列表均保留首次出现的回复。推荐入口已按 BVID 去重，未修改。 | 重叠页 101、102、101 对应两行。补充 UIKit 测试输入，运行待补。 |
+| `b4b58182` | [楼中楼遍历](../bili/Sources/Features/VideoDetail/CommentReplyTreeAndNavigation.swift)改为显式栈，折叠时复用访问集合。 | 1,000 组随机树新旧结果一致，万层深链、环和孤立分支通过。Mac 优化编译、简化评论对象，3,000 个折叠分支共 6,000 条回复的一次构造约 34.2 → 1.4 毫秒。 |
+| `25cb9867` | [测速调度](../bili/Sources/Services/PlaybackCDNProbeService.swift)取消后停止派发和回调。 | 模拟操作的预取消启动数 5 → 0，首次进度取消时回调数 5 → 1，未取消返回全部 15 个样本。 |
+| `750ddde2` | 延时与吞吐混合排名使用同一评分，未测吞吐时带宽加分为零，得分按毫秒取整并固定同分顺序。 | 三条线路六种输入顺序，修复前有三个不同首选，修复后均选择 hw。 |
+| `b275a9a9` | 复测、实时显示和局部测速共用合并方法，重复样本取最新结果。 | 保留未测线路，新旧样本同时有重复项时仍输出唯一列表。 |
+| `8421b479` | [两个设置页](../bili/Sources/Features/Mine/MinePlaybackSettingsView.swift)共享自定义 Host 表单，保留原文案。 | 独立 UserDefaults 测试规范化、非法输入和清除，使用简化存储。 |
+| `59ab5998` | 进行中的测速按网络、地址族与 Host 核对，旧结果不可覆盖新设置。持久化键格式不变。 | 模拟挂起后改变 Host、改变网络或取消，旧结果均未写回。重试写入一次。 |
+
+**验证范围**　通用 iOS 模拟器 arm64 Release 构建和 Debug 应用与测试目标编译通过。Mac 临时包内 12 项测速检查通过，含混合排序、合并、取消和既有推荐稳定性用例。上表的树构造与请求数字来自受控实验。设备上仍需观察 UI、网络切换和实际帧耗时。优先运行 CommentPhaseThreeEnhancementTests、PhaseNineCommentRenderingAndTableOptimizationTests、PlaybackCDNSettingsProbeTests、PlaybackCDNRoutingAndThroughputTests 与 PlaybackCDNStickyRecommendationTests。
+
+## 第五轮计划
+
+- 处理几何测量闭包跨线程传递 GeometryProxy 的编译警告。闭包只提取尺寸与安全区，涉及 UIKit 窗口的计算留在主线程。
+- 合并直播、搜索、每日精选、UP 主页面和图文详情的重复视口计算。分别对照网格高度、内容高度和滚动边距，保留现有折叠屏策略。
+- 核对警告消除数量及新增警告，按独立改动补测试。保留 Swift 并发检查和项目构建设置。
 
 以下保留原审查依据与验收设计，历史行号对应 1177。
 
