@@ -53,7 +53,8 @@ import UIKit
             allowsAutomaticPictureInPictureFromInline: allowsAutoInlinePiP,
             prefersNativePlaybackSurface: usesNativeSurface, showsNativePlaybackControls: false,
             showsNativePlaybackSpeeds: false, enablesNativeSurfaceGestures: false,
-            nativeAllowsPictureInPicturePlayback: nil, bindsSurfaceImmediately: !viewModel.didTransferToSystemMiniPlayer
+            nativeAllowsPictureInPicturePlayback: nil, bindsSurfaceImmediately: !viewModel.didTransferToSystemMiniPlayer,
+            defersPublishedStateUpdates: true
         )
         self.overlayHostingController = UIHostingController(rootView: LiveRoomSurfaceRoot(
                 state: state, playbackControlsVisibility: playbackControlsVisibility,

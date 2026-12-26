@@ -182,7 +182,25 @@ final class P0ViewUpdateAndEnvironmentActionTests: XCTestCase {
         XCTAssertFalse(player.isCurrentPlaybackSurfaceReadyForDisplay)
     }
 
-    @MainActor func testVideoSurfaceViewHostingDefersPiPStatePublish() async {
+    @MainActor private func makeHostedWindow<Content: View>(rootView: Content) throws -> (UIWindow, () -> Void) {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousWindow = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 320, height: 180)
+        window.rootViewController = UIHostingController(rootView: rootView)
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        return (
+            window,
+            {
+                window.isHidden = true
+                window.rootViewController = nil
+                previousWindow?.makeKey()
+            }
+        )
+    }
+
+    @MainActor func testVideoSurfaceViewHostingDefersPiPStatePublish() async throws {
         let player = PlayerStateViewModel(
             videoURL: nil, audioURL: nil, title: "VideoSurfaceView Test", referer: "https://www.bilibili.com")
         player.isCurrentPlaybackSurfaceReadyForDisplay = true
@@ -191,14 +209,22 @@ final class P0ViewUpdateAndEnvironmentActionTests: XCTestCase {
         let cancellable = player.objectWillChange.sink { _ in publishCount += 1 }
         defer { cancellable.cancel() }
 
-        let host = UIHostingController(
+        let (window, tearDown) = try makeHostedWindow(
             rootView: VideoSurfaceView(
                 viewModel: player,
                 prefersNativePlaybackControls: false,
                 isPictureInPictureEnabled: true))
-        host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 180)
-        host.view.layoutIfNeeded()
+        defer { tearDown() }
         XCTAssertEqual(publishCount, 0)
+
+        func findSurfaceContainer(in root: UIView) -> VideoSurfaceContainerView? {
+            if let match = root as? VideoSurfaceContainerView { return match }
+            for subview in root.subviews {
+                if let match = findSurfaceContainer(in: subview) { return match }
+            }
+            return nil
+        }
+        XCTAssertNotNil(findSurfaceContainer(in: window))
 
         await Task.yield()
         try? await Task.sleep(nanoseconds: 50_000_000)
@@ -207,7 +233,7 @@ final class P0ViewUpdateAndEnvironmentActionTests: XCTestCase {
         XCTAssertGreaterThan(publishCount, 0)
     }
 
-    @MainActor func testVideoSurfaceViewAudioOnlyKeepsPiPDisabledWithoutSyncPublish() async {
+    @MainActor func testVideoSurfaceViewAudioOnlyKeepsPiPDisabledWithoutSyncPublish() async throws {
         let player = PlayerStateViewModel(
             videoURL: nil, audioURL: nil, title: "AudioOnly PiP Test", referer: "https://www.bilibili.com",
             playbackContentMode: .audioOnly)
@@ -216,13 +242,12 @@ final class P0ViewUpdateAndEnvironmentActionTests: XCTestCase {
         let cancellable = player.objectWillChange.sink { _ in publishCount += 1 }
         defer { cancellable.cancel() }
 
-        let host = UIHostingController(
+        let (window, tearDown) = try makeHostedWindow(
             rootView: VideoSurfaceView(
                 viewModel: player,
                 prefersNativePlaybackControls: true,
                 isPictureInPictureEnabled: true))
-        host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 180)
-        host.view.layoutIfNeeded()
+        defer { tearDown() }
         XCTAssertEqual(publishCount, 0)
         XCTAssertFalse(player.isPictureInPictureEnabled)
 
@@ -234,7 +259,7 @@ final class P0ViewUpdateAndEnvironmentActionTests: XCTestCase {
             return nil
         }
 
-        let container = findSurfaceContainer(in: host.view)
+        let container = findSurfaceContainer(in: window)
         XCTAssertNotNil(container)
         XCTAssertFalse(container?.nativePlayerViewController.allowsPictureInPicturePlayback ?? true)
         XCTAssertFalse(

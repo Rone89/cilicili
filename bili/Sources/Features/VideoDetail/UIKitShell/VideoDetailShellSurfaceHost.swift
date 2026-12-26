@@ -145,7 +145,8 @@ import UIKit
             allowsAutomaticPictureInPictureFromInline: dependencies.libraryStore.pictureInPictureEnabled,
             prefersNativePlaybackSurface: usesNativeSurface, showsNativePlaybackControls: usesSystemControlsUI,
             showsNativePlaybackSpeeds: true, enablesNativeSurfaceGestures: usesNativeSurface && !usesCustomOverlay,
-            nativeAllowsPictureInPicturePlayback: nil, bindsSurfaceImmediately: bindsPlayerSurface)
+            nativeAllowsPictureInPicturePlayback: nil, bindsSurfaceImmediately: bindsPlayerSurface,
+            defersPublishedStateUpdates: true)
         let overlayRoot = SurfaceOnlyPlayerOverlayRoot(
             detailViewModel: detailViewModel, state: state, playbackControlsVisibility: playbackControlsVisibility,
             rotationCoordinator: rotationCoordinator,
@@ -1128,8 +1129,11 @@ import UIKit
     func setPageColorScheme(_ colorScheme: ColorScheme) {
         guard pageColorScheme != colorScheme else { return }
         pageColorScheme = colorScheme
-        state.pageColorScheme = colorScheme
         updatePlayerFadeCoverColor()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isTornDown, self.state.pageColorScheme != self.pageColorScheme else { return }
+            self.state.pageColorScheme = self.pageColorScheme
+        }
     }
     private func updatePlayerFadeCoverColor() {
         let style: UIUserInterfaceStyle =

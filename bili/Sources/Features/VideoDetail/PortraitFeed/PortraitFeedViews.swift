@@ -527,7 +527,10 @@ struct PortraitFeedTopToolbarModifier: ViewModifier {
         }.onChange(of: disablesDuoVerticalBar) { _, isDisabled in
             if isDisabled { detectedVerticalRightRail = false }
         }.onChange(of: effectiveVerticalRailTrailingInset, initial: true) { _, nextInset in
-            model.updateVerticalRailTrailingInset(nextInset)
+            let targetModel = model
+            DispatchQueue.main.async { [weak targetModel] in
+                targetModel?.updateVerticalRailTrailingInset(nextInset)
+            }
         }.toolbar {
             if model.isVisible {
                 if showsTopBarHomeSwitcherPill {

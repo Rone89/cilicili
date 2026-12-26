@@ -33,7 +33,7 @@ struct VideoSurfaceView: UIViewRepresentable {
         uiView.configureSurfaceHandoff(usesLiveSurfaceDuringLayoutTransition: usesLiveSurfaceDuringLayoutTransition,
             isLayoutTransitioning: isLayoutTransitioningForSurfaceHandoff ?? disablesImplicitLayoutAnimations)
         guard !viewModel.isTerminated else {
-            uiView.detachPlayerSurface()
+            uiView.detachPlayerSurface(defersPublishedStateUpdates: true)
             return }
         if uiView.isPreparingForSurfaceDetach {
             guard uiView.cancelPendingSurfaceDetachIfPossible(for: viewModel) else { return }
@@ -275,7 +275,9 @@ final class VideoSurfaceContainerView: UIView {
             }
         }
     }
-    func detachPlayerSurface(preservingReadinessDuringSurfaceHandoff: Bool = false) {
+    func detachPlayerSurface(
+        preservingReadinessDuringSurfaceHandoff: Bool = false, defersPublishedStateUpdates: Bool = false
+    ) {
         cancelDeferredSurfaceDetach()
         cancelCoordinatedSurfaceLayoutRefresh()
         cancelDeferredBoundSurfaceLayoutRefresh()
@@ -283,7 +285,8 @@ final class VideoSurfaceContainerView: UIView {
         isPendingSurfaceDetach = true
         onBoundsChange = nil
         playerViewModel?.detachSurface(
-            self, preservesReadinessDuringSurfaceHandoff: preservingReadinessDuringSurfaceHandoff)
+            self, preservesReadinessDuringSurfaceHandoff: preservingReadinessDuringSurfaceHandoff,
+            defersPublishedStateUpdates: defersPublishedStateUpdates)
         setNativePlaybackControllerEnabled(false)
         playerViewModel = nil
     }

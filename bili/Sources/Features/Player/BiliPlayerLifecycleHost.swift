@@ -672,12 +672,20 @@ struct BiliPlayerViewRuntimeContextBuilder {
     }
     private func handleAppear() {
         guard !viewModel.isTerminated, allowsPlaybackActivation else { return }
-        surfaceState.bind(viewModel: viewModel)
+        let targetViewModel = viewModel
+        let targetSurfaceState = surfaceState
+        let desiredPiP = isPictureInPictureEnabled
+        let desiredGravity = videoGravity
+        let desiredRate = BiliPlaybackRate(rawValue: libraryStore.defaultPlaybackRate) ?? .x10
         visibilityActions.syncSecondaryControlsPresentation(configuration.isSecondaryControlsPresented)
-        viewModel.setPictureInPictureEnabled(isPictureInPictureEnabled)
-        viewModel.setVideoGravity(videoGravity)
-        viewModel.setPlaybackRate(BiliPlaybackRate(rawValue: libraryStore.defaultPlaybackRate) ?? .x10)
-        if viewModel.wantsAutoplay { viewModel.play() }
+        DispatchQueue.main.async { [weak targetViewModel, weak targetSurfaceState] in
+            guard let targetViewModel, !targetViewModel.isTerminated else { return }
+            targetSurfaceState?.bind(viewModel: targetViewModel)
+            targetViewModel.setPictureInPictureEnabled(desiredPiP)
+            targetViewModel.setVideoGravity(desiredGravity)
+            targetViewModel.setPlaybackRate(desiredRate)
+            if targetViewModel.wantsAutoplay { targetViewModel.play() }
+        }
         startProgressReporter()
         if configuration.isLayoutTransitioning {
             handleLayoutTransitionChange(true)

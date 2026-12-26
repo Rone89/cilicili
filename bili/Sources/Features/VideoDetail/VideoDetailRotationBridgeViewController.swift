@@ -753,7 +753,6 @@ import UIKit
         NativeFullscreenOrientationLease.shared.cancel()
         let viewModel = contentController.viewModel
         viewModel.portraitFeedDetailActions = nil
-        viewModel.portraitFeedTopToolbarModel.reset()
         viewModel.isRouteRemovedFromNavigationStack = nil
         viewModel.playerWindowFrameProvider = nil
         let shouldStopPlayback = !viewModel.isAwaitingRelatedVideoReturnPlayback
@@ -776,6 +775,7 @@ import UIKit
         // Defer @Published-mutating cleanup to the next main runloop tick so dismantling inside
         // SwiftUI's view-graph teardown never emits "Publishing changes from within view updates".
         DispatchQueue.main.async { [weak self] in
+            viewModel.portraitFeedTopToolbarModel.reset()
             if shouldStopPlayback {
                 let handedOff = viewModel.handoffToSystemMiniPlayerIfEligible(
                     preferredFrameInWindow: preferredFrameInWindow, preferredWindow: preferredWindow)

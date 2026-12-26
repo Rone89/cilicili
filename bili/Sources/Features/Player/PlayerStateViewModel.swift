@@ -975,7 +975,10 @@ import UIKit
         guard !isTerminated else { return }
         engine.setQualityControls(controls)
     }
-    func detachSurface(_ view: VideoSurfaceContainerView, preservesReadinessDuringSurfaceHandoff: Bool = false) {
+    func detachSurface(
+        _ view: VideoSurfaceContainerView, preservesReadinessDuringSurfaceHandoff: Bool = false,
+        defersPublishedStateUpdates: Bool = false
+    ) {
         guard surfaceView === view else { return }
         PlayerMetricsLog.diagnostic(
             "surface detach view=\(ObjectIdentifier(view).hashValue) preserve=\(preservesReadinessDuringSurfaceHandoff) hasPresented=\(hasPresentedPlayback) ready=\(isPlaybackSurfaceReady) currentReady=\(isCurrentPlaybackSurfaceReadyForDisplay) engineHasMedia=\(engine.hasMedia)"
@@ -987,15 +990,29 @@ import UIKit
         #endif
         cancelUserSeekRevealDeadline(reason: "surfaceDetached")
         surfaceAttachmentGeneration &+= 1
+        let generation = surfaceAttachmentGeneration
         surfaceReadinessConfirmationTask?.cancel()
         surfaceReadinessConfirmationTask = nil
         surfaceLayoutStabilizationTask?.cancel()
         surfaceLayoutStabilizationTask = nil
         let preservesReadiness = shouldPreservePlaybackReadinessDuringSurfaceHandoff(
             preservesReadinessDuringSurfaceHandoff)
-        isCurrentPlaybackSurfaceReadyForDisplay = preservesReadiness
-        scheduleSurfaceReadinessResetIfNeeded(generation: surfaceAttachmentGeneration,
-            delayNanoseconds: preservesReadiness ? Self.surfaceHandoffReadinessResetDelayNanoseconds : 180_000_000)
+        if isCurrentPlaybackSurfaceReadyForDisplay != preservesReadiness {
+            if defersPublishedStateUpdates {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.surfaceAttachmentGeneration == generation,
+                        self.isCurrentPlaybackSurfaceReadyForDisplay != preservesReadiness
+                    else { return }
+                    self.isCurrentPlaybackSurfaceReadyForDisplay = preservesReadiness
+                }
+            } else {
+                isCurrentPlaybackSurfaceReadyForDisplay = preservesReadiness
+            }
+        }
+        scheduleSurfaceReadinessResetIfNeeded(
+            generation: generation,
+            delayNanoseconds: preservesReadiness ? Self.surfaceHandoffReadinessResetDelayNanoseconds : 180_000_000,
+            defersPublishedStateUpdates: defersPublishedStateUpdates)
         playbackRecoveryWatchdogTask?.cancel()
         playbackRecoveryWatchdogTask = nil
         if !isTerminated {
@@ -1033,12 +1050,28 @@ import UIKit
         requested && hasPresentedPlayback && isPlaybackSurfaceReady && engine.hasMedia && errorMessage == nil
             && !isTerminated
     }
-    private func scheduleSurfaceReadinessResetIfNeeded(generation: Int, delayNanoseconds: UInt64 = 180_000_000) {
+    private func scheduleSurfaceReadinessResetIfNeeded(
+        generation: Int, delayNanoseconds: UInt64 = 180_000_000, defersPublishedStateUpdates: Bool = false
+    ) {
         surfaceReadinessResetTask?.cancel()
         guard hasPresentedPlayback, isPlaybackSurfaceReady else {
-            isPlaybackSurfaceReady = false
-            isCurrentPlaybackSurfaceReadyForDisplay = false
-            surfaceReadinessResetTask = nil
+            if defersPublishedStateUpdates {
+                surfaceReadinessResetTask = nil
+                guard isPlaybackSurfaceReady || isCurrentPlaybackSurfaceReadyForDisplay else { return }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.surfaceAttachmentGeneration == generation, self.surfaceView == nil else {
+                        return
+                    }
+                    if self.isPlaybackSurfaceReady { self.isPlaybackSurfaceReady = false }
+                    if self.isCurrentPlaybackSurfaceReadyForDisplay {
+                        self.isCurrentPlaybackSurfaceReadyForDisplay = false
+                    }
+                }
+            } else {
+                if isPlaybackSurfaceReady { isPlaybackSurfaceReady = false }
+                if isCurrentPlaybackSurfaceReadyForDisplay { isCurrentPlaybackSurfaceReadyForDisplay = false }
+                surfaceReadinessResetTask = nil
+            }
             return }
         surfaceReadinessResetTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: delayNanoseconds)

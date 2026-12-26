@@ -24,6 +24,7 @@ extension UIView {
     private var isPictureInPictureEnabled, allowsAutomaticPictureInPictureFromInline, prefersNativePlaybackSurface: Bool
     private var showsNativePlaybackControls, showsNativePlaybackSpeeds, enablesNativeSurfaceGestures: Bool
     private var nativeAllowsPictureInPicturePlayback: Bool?
+    private let defersPublishedStateUpdates: Bool
     private let surfaceView = VideoSurfaceContainerView()
     private var isTornDown = false
     var nativePlayerViewController: NativeFullScreenPlayerViewController { surfaceView.nativePlayerViewController }
@@ -34,7 +35,8 @@ extension UIView {
         showsNativePlaybackControls: Bool = NativePlaybackControlsExperiment.usesSystemPlaybackControlsUI(),
         showsNativePlaybackSpeeds: Bool = NativePlaybackControlsExperiment.storedSpeedsEnabled(),
         enablesNativeSurfaceGestures: Bool = NativePlaybackControlsExperiment.usesNativeSurfaceGestureController(),
-        nativeAllowsPictureInPicturePlayback: Bool? = nil, bindsSurfaceImmediately: Bool = true
+        nativeAllowsPictureInPicturePlayback: Bool? = nil, bindsSurfaceImmediately: Bool = true,
+        defersPublishedStateUpdates: Bool = false
     ) {
         self.viewModel = viewModel
         self.isPictureInPictureEnabled = isPictureInPictureEnabled
@@ -44,6 +46,7 @@ extension UIView {
         self.showsNativePlaybackSpeeds = showsNativePlaybackSpeeds
         self.enablesNativeSurfaceGestures = enablesNativeSurfaceGestures
         self.nativeAllowsPictureInPicturePlayback = nativeAllowsPictureInPicturePlayback
+        self.defersPublishedStateUpdates = defersPublishedStateUpdates
         super.init(frame: .zero)
         overrideUserInterfaceStyle = .dark
         backgroundColor = .black
@@ -57,9 +60,23 @@ extension UIView {
         if bindsSurfaceImmediately { bindSurface(to: viewModel, startsPlayback: false) }
     }
     @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    private func syncPictureInPictureEnabledOnViewModel(_ targetViewModel: PlayerStateViewModel, isEnabled: Bool) {
+        let effective = isEnabled && targetViewModel.playbackContentMode == .video
+        guard targetViewModel.isPictureInPictureEnabled != effective else { return }
+        if defersPublishedStateUpdates {
+            DispatchQueue.main.async { [weak targetViewModel] in
+                guard let targetViewModel, !targetViewModel.isTerminated else { return }
+                targetViewModel.setPictureInPictureEnabled(isEnabled)
+            }
+        } else {
+            targetViewModel.setPictureInPictureEnabled(isEnabled)
+        }
+    }
     func setPlayerViewModel(_ playerViewModel: PlayerStateViewModel) {
         guard !isTornDown, viewModel !== playerViewModel else { return }
-        viewModel.detachSurface(surfaceView, preservesReadinessDuringSurfaceHandoff: viewModel.hasPresentedPlayback)
+        viewModel.detachSurface(
+            surfaceView, preservesReadinessDuringSurfaceHandoff: viewModel.hasPresentedPlayback,
+            defersPublishedStateUpdates: defersPublishedStateUpdates)
         viewModel = playerViewModel
         bindSurface(to: playerViewModel, startsPlayback: playerViewModel.wantsAutoplay)
     }
@@ -71,8 +88,8 @@ extension UIView {
             surfaceView.setAutomaticPictureInPictureFromInlineAllowed(allowsAutomaticInline)
             viewModel.setAutomaticPictureInPictureFromInlineAllowed(allowsAutomaticInline)
         }
-        surfaceView.setPictureInPictureEnabled(isEnabled)
-        viewModel.setPictureInPictureEnabled(isEnabled)
+        surfaceView.setPictureInPictureEnabled(isEnabled && viewModel.playbackContentMode == .video)
+        syncPictureInPictureEnabledOnViewModel(viewModel, isEnabled: isEnabled)
     }
     func setNativePlaybackControlsOptions(
         prefersNativePlaybackSurface: Bool = NativePlaybackControlsExperiment.stored(), showsPlaybackControls: Bool,
@@ -92,11 +109,12 @@ extension UIView {
             surfaceView.setPlayerViewModel(viewModel, prefersNativePlaybackControls: prefersNativePlaybackSurface)
             viewModel.attachSurface(
                 surfaceView, prefersNativePlaybackControls: prefersNativePlaybackSurface,
-                preservesReadinessDuringSurfaceHandoff: true)
+                preservesReadinessDuringSurfaceHandoff: true,
+                defersPublishedStateUpdates: defersPublishedStateUpdates)
             surfaceView.setNeedsLayout()
             surfaceView.invalidateVideoLayout()
         }
-        viewModel.setPictureInPictureEnabled(isPictureInPictureEnabled)
+        syncPictureInPictureEnabledOnViewModel(viewModel, isEnabled: isPictureInPictureEnabled)
     }
     func setVideoGravity(_ gravity: AVLayerVideoGravity) {
         guard !isTornDown else { return }
@@ -118,7 +136,7 @@ extension UIView {
     func tearDown() {
         guard !isTornDown else { return }
         isTornDown = true
-        surfaceView.detachPlayerSurface()
+        surfaceView.detachPlayerSurface(defersPublishedStateUpdates: defersPublishedStateUpdates)
         surfaceView.removeFromSuperview()
     }
     private func applySurfaceControlFlags() {
@@ -133,14 +151,15 @@ extension UIView {
         let prefersNativeControls = prefersNativePlaybackSurface
         surfaceView.configureBoundsRefresh(for: playerViewModel, synchronously: true)
         surfaceView.setAutomaticPictureInPictureFromInlineAllowed(allowsAutomaticPictureInPictureFromInline)
-        surfaceView.setPictureInPictureEnabled(isPictureInPictureEnabled)
+        surfaceView.setPictureInPictureEnabled(isPictureInPictureEnabled && playerViewModel.playbackContentMode == .video)
         applySurfaceControlFlags()
         surfaceView.setPlayerViewModel(playerViewModel, prefersNativePlaybackControls: prefersNativeControls)
         playerViewModel.setAutomaticPictureInPictureFromInlineAllowed(allowsAutomaticPictureInPictureFromInline)
-        playerViewModel.setPictureInPictureEnabled(isPictureInPictureEnabled)
+        syncPictureInPictureEnabledOnViewModel(playerViewModel, isEnabled: isPictureInPictureEnabled)
         playerViewModel.attachSurface(
             surfaceView, prefersNativePlaybackControls: prefersNativeControls,
-            preservesReadinessDuringSurfaceHandoff: surfaceView.isLiveSurfaceHandoffActive)
+            preservesReadinessDuringSurfaceHandoff: surfaceView.isLiveSurfaceHandoffActive,
+            defersPublishedStateUpdates: defersPublishedStateUpdates)
         playerViewModel.endSurfaceMigrationHold()
         surfaceView.setNeedsLayout()
         surfaceView.invalidateVideoLayout()
