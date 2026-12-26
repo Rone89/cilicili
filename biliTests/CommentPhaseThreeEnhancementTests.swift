@@ -1,4 +1,5 @@
 import Combine
+import os
 import SwiftUI
 import UIKit
 import XCTest
@@ -537,24 +538,45 @@ import XCTest
             CommentInlineReplyExpandPolicy.needsPreviewHydration(
                 embeddedReplyCount: 0, visibleReplyCount: 0, threshold: 3))
         let hydrator = CommentReplyPreviewHydrator(
-            maxConcurrent: 2, maxQueuedCount: 2, minRequestInterval: .milliseconds(10))
+            maxConcurrent: 2, maxQueuedCount: 2, minRequestInterval: .zero)
+        let finished = expectation(description: "Active and retained previews finish")
+        finished.expectedFulfillmentCount = 4
         var executedIDs: [Int] = []
         for id in [1, 1, 2, 3, 4, 5] {
             hydrator.enqueue(rootID: id) {
-                try? await Task.sleep(for: .milliseconds(30))
                 executedIDs.append(id)
+                finished.fulfill()
             }
         }
-        try? await Task.sleep(for: .milliseconds(250))
-        XCTAssertEqual(Set(executedIDs), [1, 2, 4, 5])
-        final class ReplyPreviewHydrateURLProtocol: URLProtocol, @unchecked Sendable {
-            nonisolated(unsafe) static var requestCount = 0
+        await fulfillment(of: [finished], timeout: 2)
+        XCTAssertEqual(executedIDs.sorted(), [1, 2, 4, 5])
+        hydrator.reset()
+        let retried = expectation(description: "Reset allows the same root again")
+        hydrator.enqueue(rootID: 1) { retried.fulfill() }
+        await fulfillment(of: [retried], timeout: 2)
+    }
+
+    func testReplyPreviewRoutesAndDeduplication() async throws {
+        final class ReplyPreviewHydrateURLProtocol: URLProtocol {
+            static let trace = OSAllocatedUnfairLock(initialState: (routes: [String](), cancel: false))
             override class func canInit(with request: URLRequest) -> Bool { true }
             override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
             override func startLoading() {
-                Self.requestCount += 1
                 guard let url = request.url else {
                     client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+                    return
+                }
+                let route = (request.httpMethod ?? "") + " " + url.path
+                let cancel = Self.trace.withLock {
+                    $0.routes.append(route)
+                    return $0.cancel
+                }
+                if url.path == BiliReplyDetailListCodec.endpointPath {
+                    client?.urlProtocol(self, didFailWithError: URLError(cancel ? .cancelled : .badServerResponse))
+                    return
+                }
+                guard url.path == "/x/v2/reply/reply" else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
                     return
                 }
                 let payload = """
@@ -580,7 +602,10 @@ import XCTest
             }
             override func stopLoading() {}
         }
-        ReplyPreviewHydrateURLProtocol.requestCount = 0
+        let trace = ReplyPreviewHydrateURLProtocol.trace
+        trace.withLock { $0 = ([], false) }
+        let grpc = "POST " + BiliReplyDetailListCodec.endpointPath
+        let http = "GET /x/v2/reply/reply"
         let suite = "reply-preview-hydrate.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -589,7 +614,9 @@ import XCTest
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ReplyPreviewHydrateURLProtocol.self]
         let session = URLSession(configuration: config)
-        let sessionStore = SessionStore()
+        defer { session.invalidateAndCancel() }
+        libraryStore.setGuestModeEnabled(true)
+        let sessionStore = SessionStore(keychain: .inMemory(service: suite))
         let api = BiliAPIClient(
             session: session, sessionStore: sessionStore, libraryStore: libraryStore,
             homeRecommendDiagnosticsStore: .shared)
@@ -618,16 +645,31 @@ import XCTest
             seedVideo: video, api: api, libraryStore: libraryStore, sessionStore: sessionStore,
             sponsorBlockService: AppDependencies().sponsorBlockService)
         viewModel.comments = [rootComment]
+        let ready = expectation(description: "Preview published")
+        let observer = viewModel.commentsRenderStore.$snapshot
+            .filter { $0.comments.first?.replies?.count == 3 }
+            .prefix(1).sink { _ in ready.fulfill() }
+        defer { observer.cancel() }
         viewModel.hydrateReplyPreviewsIfNeeded(for: rootComment)
-        for _ in 0..<80 where (viewModel.comments.first?.replies?.count ?? 0) < 3 {
-            try? await Task.sleep(for: .milliseconds(25))
-        }
+        viewModel.hydrateReplyPreviewsIfNeeded(for: rootComment)
+        await fulfillment(of: [ready], timeout: 3)
         XCTAssertEqual(viewModel.comments.first?.replies?.map(\.id), [201, 202, 203])
         XCTAssertEqual(viewModel.replyThreads[rootComment.id]?.map(\.id), [201, 202, 203])
-        XCTAssertEqual(ReplyPreviewHydrateURLProtocol.requestCount, 1)
-        viewModel.hydrateReplyPreviewsIfNeeded(for: viewModel.comments[0])
-        try? await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(ReplyPreviewHydrateURLProtocol.requestCount, 1)
+        XCTAssertEqual(trace.withLock { $0.routes }, [grpc, http])
+        viewModel.hydrateReplyPreviewsIfNeeded(for: try XCTUnwrap(viewModel.comments.first))
+        XCTAssertEqual(trace.withLock { $0.routes }, [grpc, http])
+
+        trace.withLock { $0.routes = [] }
+        let direct = try await api.fetchCommentReplies(aid: 12345, root: 1001, cookieHeader: "")
+        XCTAssertEqual(direct.replies?.map(\.id), [201, 202, 203])
+        XCTAssertEqual(trace.withLock { $0.routes }, [http])
+
+        trace.withLock { $0 = ([], true) }
+        do {
+            _ = try await api.fetchCommentReplies(aid: 12345, root: 1001)
+            XCTFail("Cancellation must not fall back to HTTP")
+        } catch is CancellationError {}
+        XCTAssertEqual(trace.withLock { $0.routes }, [grpc])
     }
     func testIncrementalCommentSnapshotAppendAndReplaceMatchFullBuild() {
         let c1 = Comment(rpid: 1, content: CommentContent(message: "第一条"))

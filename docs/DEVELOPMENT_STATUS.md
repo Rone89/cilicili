@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1177`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1179`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第一轮 01 评论预览测试，Build 1179）
+- **分支与提交**　`main`，基于 `7c453443` 的本地提交 `test(comments): verify preview deduplication and transport fallback separately`，未推送。
+- **已完成**　以隔离的访客会话、按路径记录的夹具和发布事件替代全局请求计数及定时等待，覆盖直达、回退、取消和重置。
+- **已验证**　经本轮授权使用 iPhone Duo（iOS 27.1）模拟器，1177 复现两处 2 ≠ 1 断言。1179 评论第三阶段 21 个测试连续三轮共 63 次通过。
+- **待办**　继续验证预取取消和播放时序。 尚未真机验收。
 
 ### 本轮更新（2026-12-26：代码优化计划，文档审查）
 - **分支与提交**　`main`，审查基线 `58a03f8b`，本地文档提交 `docs: prioritize code optimization and regression checks`，未推送。版本维持 2.2.4（1177）。
