@@ -150,6 +150,30 @@ import XCTest
         XCTAssertEqual(toggledIDs, [8801, 8801, 8801])
     }
     // MARK: - 3. 楼中楼线程化树状模型（深度、占位符、折叠、对话链）
+    func testDeepReplyTreeExpandsAndCollapsesWithoutRecursion() {
+        let replies = (2...10_001).map { id in
+            Comment(rpid: id, rootID: 1, parentID: id - 1, content: CommentContent(message: "回复"))
+        }
+        let visible = CommentReplyTreeBuilder.buildVisibleNodes(replies: replies, rootID: 1)
+        XCTAssertEqual(visible.count, 10_000)
+        XCTAssertEqual(visible.last?.depth, 9_999)
+        XCTAssertEqual(visible.last?.parentID, 10_000)
+        let collapsed = CommentReplyTreeBuilder.buildVisibleNodes(
+            replies: replies, rootID: 1, collapsedNodeIDs: [2, 3])
+        XCTAssertEqual(collapsed.map(\.id), [2])
+        XCTAssertEqual(collapsed.first?.collapsedChildCount, 9_999)
+    }
+
+    func testCollapsedBranchesStayHiddenDuringOrphanAndCycleRecovery() {
+        let replies = [(2, 1), (3, 2), (4, 1), (5, 4), (6, 7), (7, 6)].map { id, parent in
+            Comment(rpid: id, rootID: 1, parentID: parent, content: CommentContent(message: "回复"))
+        }
+        let visible = CommentReplyTreeBuilder.buildVisibleNodes(
+            replies: replies, rootID: 1, collapsedNodeIDs: [2, 4, 6])
+        XCTAssertEqual(visible.map(\.id), [2, 4, 6])
+        XCTAssertEqual(visible.map(\.collapsedChildCount), [1, 1, 1])
+    }
+
     func testCommentReplyTreeBuilderBuildsHierarchyPlaceholdersCollapseAndChain() {
         let root = Comment(rpid: 100, content: CommentContent(message: "主评论"))
         let c1 = Comment(rpid: 101, rootID: 100, parentID: 100, content: CommentContent(message: "直接回复"), ctime: 10)

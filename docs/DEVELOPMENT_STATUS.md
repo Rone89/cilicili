@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1203`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1204`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第四轮 02 回复树遍历，Build 1204）
+- **分支与提交**　`main`，基于 `d93a6cd0` 的本地提交 `perf(comments): avoid recursive traversal and copying visited replies`，未推送。
+- **已完成**　显式栈遍历可见回复与隐藏后代，共用访问集合，保留顺序、孤立回复和环保护。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 简化模型 1000 组新旧结果一致，万层展开折叠、环与并列分支通过。3000 个折叠分支单次约 34.2 毫秒降至 1.4 毫秒。
+- **待办**　待真实页面长列表性能验证。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第四轮 01 楼中楼重复回复，Build 1203）
 - **分支与提交**　`main`，基于 `1ae310fd` 的本地提交 `fix(comments): keep first display for overlapping reply pages`，未推送。

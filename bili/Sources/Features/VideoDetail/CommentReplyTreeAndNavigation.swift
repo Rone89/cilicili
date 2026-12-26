@@ -376,41 +376,40 @@ nonisolated enum CommentReplyTreeBuilder {
                 return lhs.rpid < rhs.rpid
             }
         }
-        func countDescendants(of nodeID: Int, visited: inout Set<Int>) -> Int {
-            guard let children = childrenByParent[nodeID], !children.isEmpty else { return 0 }
-            var total = 0
-            for child in children where visited.insert(child.rpid).inserted {
-                total += 1 + countDescendants(of: child.rpid, visited: &visited)
-            }
-            return total
-        }
         var result: [CommentReplyTreeNode] = []
-        var visited: Set<Int> = []
-        var hiddenByCollapse: Set<Int> = []
-        func walk(comment: Comment, depth: Int, parentID: Int?) {
-            guard visited.insert(comment.rpid).inserted else { return }
-            let children = childrenByParent[comment.rpid] ?? []
-            let isCollapsed = !children.isEmpty && collapsedNodeIDs.contains(comment.rpid)
-            let collapsedCount: Int
-            if isCollapsed {
-                var descendantVisited = visited
-                collapsedCount = countDescendants(of: comment.rpid, visited: &descendantVisited)
-                hiddenByCollapse.formUnion(descendantVisited)
-            } else {
-                collapsedCount = 0
+        var visited = Set<Int>()
+        // Each reply has one parent. Mark hidden descendants in the same traversal
+        // so the orphan pass cannot reintroduce them as roots.
+        var hidden = [Int]()
+        func hideDescendants(of id: Int) -> Int {
+            let before = visited.count
+            hidden.append(id)
+            while let parent = hidden.popLast() {
+                for child in childrenByParent[parent] ?? [] where visited.insert(child.rpid).inserted {
+                    hidden.append(child.rpid)
+                }
             }
-            result.append(
-                CommentReplyTreeNode(
-                    id: comment.rpid, comment: comment, depth: depth, parentID: parentID,
-                    placeholderReason: placeholders[comment.rpid], hasChildren: !children.isEmpty,
-                    collapsedChildCount: collapsedCount))
-            guard !isCollapsed else { return }
-            for child in children { walk(comment: child, depth: depth + 1, parentID: comment.rpid) }
+            return visited.count - before
         }
-        for rootChild in childrenByParent[rootID] ?? [] { walk(comment: rootChild, depth: 0, parentID: nil) }
-        for reply in orderedUnique where !visited.contains(reply.rpid) && !hiddenByCollapse.contains(reply.rpid) {
-            walk(comment: reply, depth: 0, parentID: nil)
+        var pending: [(id: Int, depth: Int, parentID: Int?)] = []
+        func walk(from id: Int) {
+            pending.append((id, 0, nil))
+            while let node = pending.popLast() {
+                guard visited.insert(node.id).inserted, let comment = byID[node.id] else { continue }
+                let children = childrenByParent[node.id] ?? []
+                let isCollapsed = !children.isEmpty && collapsedNodeIDs.contains(node.id)
+                result.append(
+                    CommentReplyTreeNode(
+                        id: node.id, comment: comment, depth: node.depth, parentID: node.parentID,
+                        placeholderReason: placeholders[node.id], hasChildren: !children.isEmpty,
+                        collapsedChildCount: isCollapsed ? hideDescendants(of: node.id) : 0))
+                if !isCollapsed {
+                    for child in children.reversed() { pending.append((child.rpid, node.depth + 1, node.id)) }
+                }
+            }
         }
+        for child in childrenByParent[rootID] ?? [] { walk(from: child.rpid) }
+        for reply in orderedUnique where !visited.contains(reply.rpid) { walk(from: reply.rpid) }
         return result
     }
     static func replyChain(endingAt target: Comment, in replies: [Comment], rootComment: Comment) -> [Comment] {
