@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1262`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1263`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 20 后台音频激活失效，Build 1263）
+- **分支与提交**　`main`，基于 `b756bba9` 的本地提交 `fix(player): ignore stale audio activation state after interruptions`，未推送。
+- **已完成**　音频会话失效或停用时递增版本，后台完成只在同一版本回写激活状态，保留已有完成回调。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，Mac 挂起激活并模拟失效，修复前第二次激活被跳过，修复后 7/7 通过。Duo 音频会话及本地播放暂停测试 9/9 通过。
+- **待办**　检查播放器跨线程回调的状态传递。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 Build 1262 回归汇总，Build 1262）
 - **分支与提交**　`main`，基于 `140ba50e` 的本地提交 `docs: record Build 1262 Release and 501 passing simulator tests`，未推送。

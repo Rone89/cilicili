@@ -176,6 +176,7 @@ struct PlaybackSessionSnapshot: Equatable {
     private let asyncActivateOperation: (@Sendable () -> Bool)?
     private var pendingDeactivation, pendingActivation: Task<Void, Never>?
     private var isSessionActive = false
+    private var activeStateRevision: UInt64 = 0
     private nonisolated(unsafe) var notificationObservers: [NSObjectProtocol] = []
     var isDeactivating: Bool { pendingDeactivation != nil }
     private nonisolated static func defaultDeactivate() -> Bool {
@@ -215,13 +216,16 @@ struct PlaybackSessionSnapshot: Equatable {
         }
     }
     deinit { for observer in notificationObservers { NotificationCenter.default.removeObserver(observer) } }
-    func invalidateActiveState() { isSessionActive = false }
+    func invalidateActiveState() {
+        activeStateRevision &+= 1
+        isSessionActive = false
+    }
     func prewarmIfNeeded() {
         guard asyncActivateOperation != nil, !isSessionActive, !isDeactivating, pendingActivation == nil else { return }
         activate(when: { true }, completion: { _ in })
     }
     func deactivate(completion: @escaping @MainActor (Double, Bool) -> Void) {
-        isSessionActive = false
+        invalidateActiveState()
         guard pendingDeactivation == nil else { return }
         let operation = deactivateOperation
         pendingDeactivation = Task {
@@ -256,12 +260,14 @@ struct PlaybackSessionSnapshot: Equatable {
                 }
                 return }
             guard isCurrent() else { return }
+            let revision = activeStateRevision
             let task = Task {
                 let succeeded: Bool = await withCheckedContinuation { continuation in
                     Self.systemAudioSessionQueue.async { continuation.resume(returning: asyncActivateOperation()) }
                 }
                 pendingActivation = nil
-                if !isDeactivating { isSessionActive = succeeded }
+                // A reset or interruption can invalidate this activation before it returns.
+                if revision == activeStateRevision, !isDeactivating { isSessionActive = succeeded }
                 guard isCurrent() else { return }
                 completion(succeeded)
             }

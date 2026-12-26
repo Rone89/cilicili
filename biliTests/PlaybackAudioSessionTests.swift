@@ -111,6 +111,23 @@ import XCTest
         session.activate(when: { true }) { _ in }
         XCTAssertEqual(activationCount, 4, "Deactivated session must re-activate")
     }
+    func testInvalidationDuringBackgroundActivationDoesNotRestoreActiveState() async throws {
+        let held = HeldAudioDeactivation()
+        defer { held.release() }
+        let session = PlaybackAudioSession(
+            usesBackgroundActivation: true, deactivate: { true }, asyncActivate: { held.run() })
+        var completed = 0
+        session.activate(when: { true }) { _ in completed += 1 }
+        try await wait { held.started }
+        session.invalidateActiveState()
+        held.release()
+        try await wait { completed == 1 }
+
+        held.release()
+        session.activate(when: { true }) { _ in completed += 1 }
+        try await wait { completed == 2 }
+        XCTAssertEqual(held.callCount, 2, "An interruption invalidated the first activation while it was running")
+    }
     func testBackgroundActivationLeavesMainThread() async throws {
         final class ThreadFlag: @unchecked Sendable {
             private let lock = NSLock()
