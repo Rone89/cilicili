@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1185`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1186`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第一轮扩展回归，竖屏封面测试，Build 1186）
+- **分支与提交**　`main`，基于 `5775886d` 的本地提交 `test(portrait): compare cover geometry with AVFoundation aspect fit`，未推送。
+- **已完成**　预览层使用 resizeAspect。将 440 × 956 容器下错误的满高断言改为使用 AVMakeRect 独立核对 9:16 视频的宽高和位置。保留视频元数据优先与横屏上移断言，未改界面。
+- **已验证**　经本轮授权使用 iPhone Duo（iOS 27.1）模拟器，1186 共 15 套关联单元测试 242/242 通过，含竖屏续播 42 项。
+- **待办**　继续验证 Release 模拟器编译和详情横滑 UI。 尚未真机验收。
 
 ### 本轮更新（2026-12-26：第一轮 03 播放请求与续播，Build 1185）
 - **分支与提交**　`main`，基于 `622a07e4` 的本地提交 `fix(player): reject superseded playback loads and distinguish history redirects`，未推送。

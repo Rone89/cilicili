@@ -808,8 +808,13 @@ final class PortraitFeedContinuationTests: XCTestCase {
 
         let container = CGSize(width: 440, height: 956)
         let portraitFrame = PortraitFeedChromePolicy.coverFrame(in: container, aspectRatio: resolvedPortraitRatio)
-        XCTAssertEqual(portraitFrame.height, container.height, accuracy: 0.5)
-        XCTAssertEqual(portraitFrame.minY, 0, accuracy: 0.5)
+        // The preview layer uses .resizeAspect. A 9:16 video is shorter than this tall viewport.
+        let expectedFrame = AVMakeRect(
+            aspectRatio: CGSize(width: 1080, height: 1920), insideRect: CGRect(origin: .zero, size: container))
+        XCTAssertEqual(portraitFrame.width, expectedFrame.width, accuracy: 0.5)
+        XCTAssertEqual(portraitFrame.height, expectedFrame.height, accuracy: 0.5)
+        XCTAssertEqual(portraitFrame.minX, expectedFrame.minX, accuracy: 0.5)
+        XCTAssertEqual(portraitFrame.minY, expectedFrame.minY, accuracy: 0.5)
 
         let landscapeVideo = VideoItem(
             bvid: "BV1LANDSCAPE", aid: 2, title: "Landscape", pic: nil, desc: nil, duration: 30, pubdate: nil,
