@@ -2,6 +2,30 @@ import Combine
 import SwiftUI
 import UIKit
 
+@MainActor final class VideoDetailRelatedVideoLifetime {
+    private(set) var videoID: String
+    private(set) var generation = UUID()
+    private(set) var preloadState = VideoDetailRelatedPreloadState()
+
+    init(videoID: String) { self.videoID = videoID }
+
+    func isCurrent(_ generation: UUID) -> Bool { self.generation == generation }
+
+    @discardableResult
+    func transition(to videoID: String) -> Bool {
+        guard self.videoID != videoID else { return false }
+        self.videoID = videoID
+        invalidate()
+        return true
+    }
+
+    func invalidate() {
+        generation = UUID()
+        // A cancelled preload may still write through its binding after a new video is mounted.
+        preloadState = VideoDetailRelatedPreloadState()
+    }
+}
+
 @MainActor final class RelatedImagePrefetchTasks {
     private var tasks: [String: (token: UUID, task: Task<Void, Never>)] = [:]
 
@@ -166,7 +190,7 @@ import UIKit
         private weak var subscribedLibraryStore: LibraryStore?
         private var sessionCancellable: AnyCancellable?
         private weak var subscribedSessionStore: SessionStore?
-        private let nativeActionsStateController = VideoDetailNativeActionsStateController()
+        private var nativeActionsStateController = VideoDetailNativeActionsStateController()
         private var isNativeInfoExpanded = false
         private var lastNativeInfoVideoIdentity = ""
         private var cachedNativeInfoLayout: VideoDetailNativeInfoMeasuredLayout?
@@ -180,7 +204,7 @@ import UIKit
         private var preloadTask: Task<Void, Never>?
         private let suppressionScopeID = UUID()
         private var lastScrollPhase: ScrollPhase = .idle
-        private let preloadState = VideoDetailRelatedPreloadState()
+        private let videoLifetime: VideoDetailRelatedVideoLifetime
         private var itemsByID: [String: VideoDetailRelatedDisplayItem] = [:]
         private var preparedRowsByID: [String: VideoDetailRelatedPreparedRow] = [:]
         private var orderedRelatedIDs: [String] = []
@@ -209,6 +233,7 @@ import UIKit
 
         init(props: Props) {
             self.props = props
+            videoLifetime = VideoDetailRelatedVideoLifetime(videoID: props.detailBVID)
             super.init()
         }
 
@@ -636,12 +661,16 @@ import UIKit
 
             guard !deferredItems.isEmpty else { return }
             let expectedConfigKey = configKey
+            let generation = videoLifetime.generation
             deferredPrepareTask = Task(priority: .utility) { @MainActor [weak self] in
                 await Task.yield()
-                guard let self, !Task.isCancelled, self.preparedRowsConfigKey == expectedConfigKey else { return }
+                guard let self, !Task.isCancelled, self.videoLifetime.isCurrent(generation),
+                    self.preparedRowsConfigKey == expectedConfigKey
+                else { return }
                 let chunkSize = 4
                 for (offset, item) in deferredItems.enumerated() {
-                    if Task.isCancelled || self.preparedRowsConfigKey != expectedConfigKey { return }
+                    if Task.isCancelled || !self.videoLifetime.isCurrent(generation)
+                        || self.preparedRowsConfigKey != expectedConfigKey { return }
                     if self.preparedRowsByID[item.id] == nil {
                         self.preparedRowsByID[item.id] = self.makePreparedRow(
                             for: item, layout: layout, displayScale: displayScale, typography: typography,
@@ -653,6 +682,9 @@ import UIKit
                         await Task.yield()
                     }
                 }
+                guard !Task.isCancelled, self.videoLifetime.isCurrent(generation),
+                    self.preparedRowsConfigKey == expectedConfigKey
+                else { return }
                 self.deferredPrepareTask = nil
             }
         }
@@ -669,8 +701,9 @@ import UIKit
             }
             guard !summaryHeightUpdateScheduled else { return }
             summaryHeightUpdateScheduled = true
+            let generation = videoLifetime.generation
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
+                guard let self, self.videoLifetime.isCurrent(generation) else { return }
                 let animate = self.pendingSummaryHeightAnimated
                 self.summaryHeightUpdateScheduled = false
                 self.pendingSummaryHeightAnimated = false
@@ -905,8 +938,15 @@ import UIKit
             subscribedSessionStore = nil
             nativeActionsStateController.onStateChanged = nil
             nativeActionsStateController.cancelTasks()
+            nativeActionsStateController = VideoDetailNativeActionsStateController()
+            videoLifetime.invalidate()
             deferredPrepareTask?.cancel()
             deferredPrepareTask = nil
+            refreshScheduled = false
+            summaryHeightUpdateScheduled = false
+            pendingSummaryHeightAnimated = false
+            isReportScheduled = false
+            pendingReportedScroll = nil
             cancelAllPrefetchTasks()
             preloadTask?.cancel()
             preloadTask = nil
@@ -921,6 +961,42 @@ import UIKit
             isAttached = false
         }
 
+        private func resetForVideoChangeIfNeeded() {
+            guard videoLifetime.transition(to: props.detailBVID) else { return }
+            cancelAllPrefetchTasks()
+            deferredPrepareTask?.cancel()
+            deferredPrepareTask = nil
+            preparedRowsConfigKey = ""
+            preparedRowsByID.removeAll()
+            itemsByID.removeAll()
+            orderedRelatedIDs.removeAll()
+            preloadTask?.cancel()
+            preloadTask = nil
+            measuredSummaryHeights.removeAll()
+            refreshScheduled = false
+            summaryHeightUpdateScheduled = false
+            pendingSummaryHeightAnimated = false
+            isReportScheduled = false
+            pendingReportedScroll = nil
+            lastReportedVirtualScrollOffset = nil
+            cachedNativeInfoLayout = nil
+            cachedNativeActionsLayout = nil
+            cachedNativeExpandedDescriptionLayout = nil
+            cachedNativeCompactEntryLayouts.removeAll()
+            lastConfiguredSummarySignatures.removeAll()
+            nativeActionsStateController.onStateChanged = nil
+            nativeActionsStateController.resetForVideoChange()
+            nativeActionsStateController = VideoDetailNativeActionsStateController()
+            if isAttached {
+                nativeActionsStateController.onStateChanged = { [weak self] animated in
+                    self?.applyNativeActionsUpdate(animated: animated)
+                }
+            }
+            let infoSpec = props.summaryBlocks.first(where: { $0.id == .info })?.nativeInfo
+            isNativeInfoExpanded = infoSpec?.defaultExpanded ?? false
+            lastNativeInfoVideoIdentity = infoSpec?.descriptionStore.videoIdentity ?? ""
+        }
+
         func update(
             props: Props, container: VideoDetailDetailCollectionContainerView,
             scrollAdjustment: VideoDetailScrollAdjustment?
@@ -931,27 +1007,7 @@ import UIKit
             let previousProps = self.props
             self.props = props
 
-            if previousProps.detailBVID != props.detailBVID {
-                cancelAllPrefetchTasks()
-                deferredPrepareTask?.cancel()
-                deferredPrepareTask = nil
-                preparedRowsConfigKey = ""
-                preloadTask?.cancel()
-                preloadTask = nil
-                preloadState.reset()
-                measuredSummaryHeights.removeAll()
-                cachedNativeInfoLayout = nil
-                cachedNativeActionsLayout = nil
-                cachedNativeExpandedDescriptionLayout = nil
-                cachedNativeCompactEntryLayouts.removeAll()
-                lastConfiguredSummarySignatures.removeAll()
-                nativeActionsStateController.resetForVideoChange()
-                pendingSummaryHeightAnimated = false
-                if let spec = props.summaryBlocks.first(where: { $0.id == .info })?.nativeInfo {
-                    isNativeInfoExpanded = spec.defaultExpanded
-                    lastNativeInfoVideoIdentity = spec.descriptionStore.videoIdentity
-                }
-            }
+            resetForVideoChangeIfNeeded()
             let previousDefaultExpand =
                 previousProps.summaryBlocks.first(where: { $0.id == .info })?.nativeInfo?.defaultExpanded
             let currentDefaultExpand =
@@ -1153,8 +1209,9 @@ import UIKit
         private func scheduleSnapshotRefresh() {
             guard !refreshScheduled else { return }
             refreshScheduled = true
+            let generation = videoLifetime.generation
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
+                guard let self, self.videoLifetime.isCurrent(generation) else { return }
                 self.refreshScheduled = false
                 self.refreshSnapshot(reloadAll: false)
             }
@@ -1405,6 +1462,7 @@ import UIKit
                         withReuseIdentifier: Self.summaryReuseID(for: blockID), for: indexPath)
                     as! VideoDetailSummaryCollectionViewCell
                 if let block = summaryBlocksByID[blockID] {
+                    let generation = videoLifetime.generation
                     if let signature = block.contentSignature {
                         lastConfiguredSummarySignatures[blockID] = signature
                     }
@@ -1414,7 +1472,8 @@ import UIKit
                                 .fixedSize(horizontal: false, vertical: true)
                                 .applyingDetailCellEnvironment(props.cellEnvironment)),
                         onMeasuredHeightChange: { [weak self] height in
-                            self?.handleSummaryMeasuredHeight(height, for: blockID)
+                            guard let self, self.videoLifetime.isCurrent(generation) else { return }
+                            self.handleSummaryMeasuredHeight(height, for: blockID)
                         })
                 }
                 return cell
@@ -1511,14 +1570,20 @@ import UIKit
         func collectionView(
             _ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath
         ) {
-            guard preloadState.preloadedVideoIDs.isEmpty, preloadTask == nil,
+            guard videoLifetime.preloadState.preloadedVideoIDs.isEmpty, preloadTask == nil,
                 let video = relatedVideo(at: indexPath)
             else { return }
             let api = props.cellEnvironment.dependencies.api
             let runtimeSettings = props.runtimeSettings
-            let state = preloadState
+            let state = videoLifetime.preloadState
+            let generation = videoLifetime.generation
             preloadTask = Task { @MainActor [weak self] in
-                defer { self?.preloadTask = nil }
+                defer {
+                    if !Task.isCancelled, let self, self.videoLifetime.isCurrent(generation) {
+                        self.preloadTask = nil
+                    }
+                }
+                guard !Task.isCancelled, self?.videoLifetime.isCurrent(generation) == true else { return }
                 let binding = Binding<Set<String>>(
                     get: { state.preloadedVideoIDs },
                     set: { state.preloadedVideoIDs = $0 })
@@ -1753,8 +1818,9 @@ import UIKit
             pendingReportedScroll = (tab, offset)
             guard !isReportScheduled else { return }
             isReportScheduled = true
+            let generation = videoLifetime.generation
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
+                guard let self, self.videoLifetime.isCurrent(generation) else { return }
                 self.isReportScheduled = false
                 guard let pending = self.pendingReportedScroll else { return }
                 self.pendingReportedScroll = nil
