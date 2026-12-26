@@ -412,6 +412,12 @@ struct SurfaceOnlyPlayerOverlayRoot: View {
         let shouldKeepChromeMounted = keepsChromeMounted && !isCollapsedChromeActive
         GeometryReader { proxy in
             let videoInsets = visibleVideoInsets(in: proxy.size)
+            let usesPortraitPictureInsets = isPortraitFullscreen && !isPortraitFeedChromeActive
+                && videoAspectRatio <= PortraitFeedChromePolicy.landscapeAspectRatioThreshold
+            let controlInsets = usesPortraitPictureInsets
+                ? videoInsets
+                : EdgeInsets(
+                    top: 0, leading: 0, bottom: 0, trailing: portraitFeedControlsTrailingInset(for: proxy.size))
             let dynamicMetrics = isPortraitFeedChromeActive
                 ? PlayerNativeControlMetrics.portrait
                 : PlayerNativeControlMetrics.adaptive(
@@ -419,10 +425,7 @@ struct SurfaceOnlyPlayerOverlayRoot: View {
                     isFullscreen: fullscreenMode != nil || renderContext.configuration.isFullscreenActive,
                     isLandscapeFullscreen: fullscreenMode?.isLandscape == true, isLive: false)
             let chromeState = surfaceChromeState(
-                context: renderContext, renderState: renderState,
-                contentInsets: EdgeInsets(
-                    top: 0, leading: 0, bottom: 0, trailing: portraitFeedControlsTrailingInset(for: proxy.size)),
-                containerSize: proxy.size)
+                context: renderContext, renderState: renderState, contentInsets: controlInsets, containerSize: proxy.size)
             ZStack {
                 if isAudioOnlyPlayback {
                     VideoListenArtworkLayer(

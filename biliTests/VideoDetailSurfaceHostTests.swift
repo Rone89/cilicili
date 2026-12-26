@@ -305,7 +305,8 @@ import XCTest
         }
         let surface = try XCTUnwrap(findSurface(in: host))
         XCTAssertTrue(surface.isBound(to: first))
-        let imageView = try XCTUnwrap(host.subviews.compactMap { $0 as? UIImageView }.first)
+        let content = host.pausedHeaderContentContainerForTesting
+        let imageView = try XCTUnwrap(content.subviews.compactMap { $0 as? UIImageView }.first)
         XCTAssertTrue(imageView.isHidden)
         let snapshot = makeTransitionSnapshot(color: .red)
         detail.playerIdentityRenderStore.update(
@@ -314,7 +315,7 @@ import XCTest
         XCTAssertFalse(imageView.isHidden)
         XCTAssertTrue(imageView.image === snapshot.image)
         XCTAssertTrue(surface.isBound(to: first))
-        XCTAssertTrue(host.subviews[1] === imageView)
+        XCTAssertTrue(content.subviews[1] === imageView)
         XCTAssertFalse(imageView.isUserInteractionEnabled)
         XCTAssertTrue(imageView.accessibilityElementsHidden)
         host.setPlayerViewModel(second)
@@ -366,7 +367,8 @@ import XCTest
             second.stop()
             third.stop()
         }
-        let imageView = try XCTUnwrap(host.subviews.compactMap { $0 as? UIImageView }.first)
+        let imageView = try XCTUnwrap(
+            host.pausedHeaderContentContainerForTesting.subviews.compactMap { $0 as? UIImageView }.first)
         // Inject the captured-frame stage without mutating the player's private
         // decoder readiness. This test covers release callbacks and cancellation.
         detail.playbackTransitionPlayerViewModel = first
@@ -506,6 +508,32 @@ import XCTest
         XCTAssertEqual(host.bounds.size, windowSize)
     }
     func testPortraitFullscreenConstrainsControlsAndDanmakuToCenteredNineSixteenArea() async throws {
+        // Use a fixed canvas for the picture and danmaku bounds independently of the
+        // simulator's window size (the runner may be on a Duo cover display).
+        let portraitBounds = CGRect(x: 0, y: 0, width: 440, height: 956)
+        let pictureHeight = portraitBounds.width * 16.0 / 9.0
+        let pictureMinY = (portraitBounds.height - pictureHeight) / 2
+        let pictureMaxY = portraitBounds.height - pictureMinY
+        let fixedPicture = DanmakuVideoViewport.aspectFit(in: portraitBounds, aspectRatio: 9.0 / 16.0)
+        XCTAssertEqual(fixedPicture.minY, pictureMinY, accuracy: 0.01)
+        XCTAssertEqual(fixedPicture.maxY, pictureMaxY, accuracy: 0.01)
+        let fixedInsets = DanmakuVideoViewport.fullscreenContentInsets(
+            in: portraitBounds.size, videoAspectRatio: 9.0 / 16.0, isPortraitFullscreen: true)
+        XCTAssertEqual(fixedInsets.top, pictureMinY, accuracy: 0.01)
+        XCTAssertEqual(fixedInsets.bottom, portraitBounds.height - pictureMaxY, accuracy: 0.01)
+        let fixedRenderer = DanmakuSynchronizedLayerView(frame: portraitBounds)
+        fixedRenderer.apply(configuration: DanmakuOverlayConfiguration(
+            items: [], itemsRevision: 1, currentTime: 0, isPlaying: false, playbackRate: 1,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
+            settings: DanmakuSettings(
+                hidesInPortrait: false,
+                danmakuKit: DanmakuKitRenderSettings(displayArea: .full, allowsDanmakuOverlap: true)),
+            topInset: 8, bottomInset: 84, videoAspectRatio: 9.0 / 16.0))
+        let fixedDanmaku = try XCTUnwrap(fixedRenderer.debugContentFrame)
+        XCTAssertGreaterThanOrEqual(fixedDanmaku.minY, pictureMinY + 7.5)
+        XCTAssertLessThanOrEqual(fixedDanmaku.maxY, pictureMaxY - 83.5)
+        XCTAssertEqual(fixedDanmaku.height, pictureHeight - 92, accuracy: 0.5)
+
         let dependencies = AppDependencies()
         let detail = try makeDetail(dependencies: dependencies)
         let runtime = VideoDetailRuntimeSettingsStore()
@@ -521,11 +549,8 @@ import XCTest
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previousWindow = scene.windows.first { $0.isKeyWindow }
         let window = UIWindow(windowScene: scene)
-        let portraitSize = CGSize(width: 440, height: 956)
-        window.frame = CGRect(origin: .zero, size: portraitSize)
         window.rootViewController = parent
         window.makeKeyAndVisible()
-        window.frame = CGRect(origin: .zero, size: portraitSize)
         defer {
             window.isHidden = true
             window.rootViewController = nil
@@ -544,42 +569,42 @@ import XCTest
         coordinator.setPortraitFullscreen(true)
         host.setNeedsLayout()
         host.layoutIfNeeded()
-        let nineSixteenHeight = portraitSize.width * 16.0 / 9.0
-        let nineSixteenMinY = (portraitSize.height - nineSixteenHeight) / 2
-        let nineSixteenMaxY = portraitSize.height - nineSixteenMinY
+        // Rotation hides controls before the new layout is ready. Reveal the current controls
+        // after that asynchronous rotation update has been delivered.
+        try await Task.sleep(for: .milliseconds(100))
+        host.revealPlaybackControlsForTesting()
+        let picture = DanmakuVideoViewport.aspectFit(in: host.bounds, aspectRatio: 9.0 / 16.0)
+        XCTAssertGreaterThan(picture.width, 1)
+        XCTAssertGreaterThan(picture.height, 1)
         let deadline = ContinuousClock.now + .seconds(3)
-        var moreButtonFrameInWindow, danmakuContentFrameInWindow: CGRect?
+        var sendButtonFrame, danmakuContentFrame: CGRect?
         while ContinuousClock.now < deadline {
             host.setNeedsLayout()
             host.layoutIfNeeded()
-            if let moreButton = findView(withIdentifier: "ui.player.more", in: host) {
-                let converted = moreButton.convert(moreButton.bounds, to: window)
-                if converted.height > 1, converted.maxY <= nineSixteenMaxY { moreButtonFrameInWindow = converted }
+            if let sendButton = findView(withIdentifier: "ui.player.danmaku.send", in: host) {
+                let converted = sendButton.convert(sendButton.bounds, to: host)
+                if converted.height > 1 { sendButtonFrame = converted }
             }
             if let danmakuHost = findDanmakuHost(in: host) {
                 if let syncView = danmakuHost.subviews.first as? DanmakuSynchronizedLayerView,
                     let contentFrame = syncView.debugContentFrame, contentFrame.height > 1
                 {
-                    let converted = syncView.convert(contentFrame, to: window)
-                    if converted.minY >= nineSixteenMinY, converted.maxY <= nineSixteenMaxY {
-                        danmakuContentFrameInWindow = converted
-                    }
+                    danmakuContentFrame = syncView.convert(contentFrame, to: host)
                 }
             }
-            if moreButtonFrameInWindow != nil, danmakuContentFrameInWindow != nil { break }
+            if sendButtonFrame != nil, danmakuContentFrame != nil { break }
             try await Task.sleep(for: .milliseconds(15))
         }
         let buttonFrame = try XCTUnwrap(
-            moreButtonFrameInWindow,
-            "Portrait fullscreen bottom controls must sit inside the centered 9:16 region instead of the bottom letterbox bar."
+            sendButtonFrame, "The portrait fullscreen bottom control must be mounted."
         )
-        XCTAssertGreaterThanOrEqual(buttonFrame.minY, nineSixteenMinY)
-        XCTAssertLessThanOrEqual(buttonFrame.maxY, nineSixteenMaxY)
+        XCTAssertTrue(picture.contains(buttonFrame), "Controls must remain inside the picture, clear of the letterbox.")
+        XCTAssertGreaterThan(buttonFrame.midY, picture.midY)
         let danmakuFrame = try XCTUnwrap(
-            danmakuContentFrameInWindow, "Portrait fullscreen danmaku canvas must stay inside the centered 9:16 region."
+            danmakuContentFrame, "Portrait fullscreen danmaku must have a laid-out canvas."
         )
-        XCTAssertGreaterThanOrEqual(danmakuFrame.minY, nineSixteenMinY + 7.5)
-        XCTAssertLessThanOrEqual(danmakuFrame.maxY, nineSixteenMaxY - 83.5)
+        XCTAssertGreaterThanOrEqual(danmakuFrame.minY, picture.minY + 7.5)
+        XCTAssertLessThanOrEqual(danmakuFrame.maxY, picture.maxY - 83.5)
     }
     func testShellHostReconcilesShiftedAndInlineResidueBoundsInLandscapeFullscreen() async throws {
         let dependencies = AppDependencies()
@@ -700,10 +725,10 @@ import XCTest
             "fade cover must track playerContentContainerView so it never dims or flashes content rows below the sliding video"
         )
         XCTAssertEqual(host.pausedHeaderFadeCoverForTesting.frame.maxY, 248 - offset90, accuracy: 0.5)
-        // Ratio 0.98: fade cover reaches exact opaque page background before top bar handoff.
+        // Ratio 0.98: the fully opaque cover takes over and the live surface is hidden.
         let offset98 = config.maxTravel * 0.98
         host.applyPausedHeaderState(outerOffset: offset98, configuration: config)
-        XCTAssertFalse(host.pausedHeaderClipContainerForTesting.isHidden)
+        XCTAssertTrue(host.pausedHeaderClipContainerForTesting.isHidden)
         XCTAssertFalse(host.pausedHeaderFadeCoverForTesting.isHidden)
         XCTAssertEqual(host.pausedHeaderFadeCoverForTesting.alpha, 1, accuracy: 0.001)
         XCTAssertEqual(

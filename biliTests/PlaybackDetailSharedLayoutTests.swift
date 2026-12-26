@@ -902,6 +902,10 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
             onShowFavoriteFolders: {}, onShowCoinPicker: {}, onOpenCommentComposer: { _ in }, onShowDanmakuSettings: {},
             onPresentPlayerMoreControls: { _, _ in }, onDismissPlayerMoreControls: {}, onReply: { _ in },
             onSystemChromeVisibilityChange: { visibilityChanges.append($0) }, onNavigateBack: {})
+        // The callback simulates a compact phone rotation. Avoid inheriting the test
+        // runner's Duo cover size, where the status bar is independently hidden.
+        bridge.loadViewIfNeeded()
+        bridge.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         defer {
             bridge.prepareForDismantle()
             model.stopPlaybackForNavigation()
