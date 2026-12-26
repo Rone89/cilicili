@@ -462,12 +462,12 @@ extension VideoDetailViewModel {
         playbackRecoveryReloadTask = nil
         if advancesGeneration { playbackRecoveryReloadGeneration += 1 }
     }
-    /// Synchronous non-suspending fast-start history gate. Returns:
-    /// - `false` when history resume (or 0-wait background cloud history) has been resolved synchronously with NO CID redirect;
-    /// - `true` when `selectedCID` redirected to a different history CID;
-    /// - `nil` when an async cloud history lookup (e.g. multi-part video or explicit history hint) is required.
-    func prepareHistoryResumeSynchronouslyIfPossible(_ data: PlayURLData, cid: Int) -> Bool? {
-        guard stablePlayerViewModel == nil, playbackOptions.resumesPlaybackHistory else { return false }
+    private enum LocalHistoryDecision {
+        case ready, redirected, checkCloud
+    }
+
+    private func resolveLocalHistory(_ data: PlayURLData, cid: Int) -> LocalHistoryDecision {
+        guard stablePlayerViewModel == nil, playbackOptions.resumesPlaybackHistory else { return .ready }
         if VideoDetailPlaybackHistorySelectionPolicy.preservesManualPage(
             manuallySelectedCID: manuallySelectedPageCID, currentCID: cid)
         {
@@ -477,35 +477,48 @@ extension VideoDetailViewModel {
             {
                 setPendingPlaybackHistoryResumeTime(resumeTime, cid: cid)
             }
-            return false
+            return .ready
         }
-        if redirectToHistoryCIDIfNeeded(data.lastPlayCID, currentCID: cid) { return true }
+        if redirectToHistoryCIDIfNeeded(data.lastPlayCID, currentCID: cid) { return .redirected }
         let usesMainHistory =
             sessionStore.credentialSnapshot(for: .historyRead, multiAccountEnabled: libraryStore.multiAccountEnabled)
             .accountMID == sessionStore.mainAccountMID
-        if usesMainHistory, redirectToHistoryCIDIfNeeded(detail.historyCID, currentCID: cid) { return true }
+        if usesMainHistory, redirectToHistoryCIDIfNeeded(detail.historyCID, currentCID: cid) { return .redirected }
         let durationHint = detail.duration.map(TimeInterval.init)
         let minimumProgress = TimeInterval(libraryStore.playbackHistorySyncThresholdSeconds)
         if let localProgress = libraryStore.localPlaybackProgress(for: detail, duration: durationHint),
             redirectToHistoryCIDIfNeeded(localProgress.cid, currentCID: cid)
         {
-            return true
+            return .redirected
         }
         if let resumeTime = libraryStore.localPlaybackResumeTime(for: detail, cid: cid, duration: durationHint) {
             setPendingPlaybackHistoryResumeTime(resumeTime, cid: cid)
-            return false
+            return .ready
         }
         if let resumeTime = data.resumeTime(duration: durationHint, minimumProgress: minimumProgress) {
             setPendingPlaybackHistoryResumeTime(resumeTime, cid: cid)
-            return false
+            return .ready
         }
         if usesMainHistory, let resumeTime = detail.historyResumeTime, resumeTime >= minimumProgress,
             detail.historyCID == nil || detail.historyCID == cid
         {
             setPendingPlaybackHistoryResumeTime(resumeTime, cid: cid)
-            return false
+            return .ready
         }
-        guard pendingPlaybackHistoryResumeTime == nil else { return false }
+        guard pendingPlaybackHistoryResumeTime == nil else { return .ready }
+        return .checkCloud
+    }
+
+    /// Synchronous non-suspending fast-start history gate. Returns:
+    /// - `false` when history resume (or 0-wait background cloud history) has been resolved synchronously with NO CID redirect;
+    /// - `true` when `selectedCID` redirected to a different history CID;
+    /// - `nil` when an async cloud history lookup (e.g. multi-part video or explicit history hint) is required.
+    func prepareHistoryResumeSynchronouslyIfPossible(_ data: PlayURLData, cid: Int) -> Bool? {
+        switch resolveLocalHistory(data, cid: cid) {
+        case .ready: return false
+        case .redirected: return true
+        case .checkCloud: break
+        }
         if didResolveCloudHistoryResume || libraryStore.incognitoModeEnabled || detail.aid == nil {
             return false
         }
@@ -530,46 +543,11 @@ extension VideoDetailViewModel {
         return false
     }
     func prepareHistoryResumeBeforeApplyingPlayURL(_ data: PlayURLData, cid: Int) async -> Bool {
-        guard stablePlayerViewModel == nil, playbackOptions.resumesPlaybackHistory else { return false }
-        if VideoDetailPlaybackHistorySelectionPolicy.preservesManualPage(
-            manuallySelectedCID: manuallySelectedPageCID, currentCID: cid)
-        {
-            if pendingPlaybackHistoryResumeTime == nil,
-                let resumeTime = libraryStore.localPlaybackResumeTime(
-                    for: detail, cid: cid, duration: resumeDurationHint(for: cid))
-            {
-                setPendingPlaybackHistoryResumeTime(resumeTime, cid: cid)
-            }
-            return false
+        switch resolveLocalHistory(data, cid: cid) {
+        case .ready: return false
+        case .redirected: return true
+        case .checkCloud: return await prepareCloudHistoryResumeIfNeeded(currentCID: cid)
         }
-        if redirectToHistoryCIDIfNeeded(data.lastPlayCID, currentCID: cid) { return true }
-        let usesMainHistory =
-            sessionStore.credentialSnapshot(for: .historyRead, multiAccountEnabled: libraryStore.multiAccountEnabled)
-            .accountMID == sessionStore.mainAccountMID
-        if usesMainHistory, redirectToHistoryCIDIfNeeded(detail.historyCID, currentCID: cid) { return true }
-        let durationHint = detail.duration.map(TimeInterval.init)
-        let minimumProgress = TimeInterval(libraryStore.playbackHistorySyncThresholdSeconds)
-        if let localProgress = libraryStore.localPlaybackProgress(for: detail, duration: durationHint),
-            redirectToHistoryCIDIfNeeded(localProgress.cid, currentCID: cid)
-        {
-            return true
-        }
-        if let resumeTime = libraryStore.localPlaybackResumeTime(for: detail, cid: cid, duration: durationHint) {
-            setPendingPlaybackHistoryResumeTime(resumeTime, cid: cid)
-            return false
-        }
-        if let resumeTime = data.resumeTime(duration: durationHint, minimumProgress: minimumProgress) {
-            setPendingPlaybackHistoryResumeTime(resumeTime, cid: cid)
-            return false
-        }
-        if usesMainHistory, let resumeTime = detail.historyResumeTime, resumeTime >= minimumProgress,
-            detail.historyCID == nil || detail.historyCID == cid
-        {
-            setPendingPlaybackHistoryResumeTime(resumeTime, cid: cid)
-            return false
-        }
-        guard pendingPlaybackHistoryResumeTime == nil else { return false }
-        return await prepareCloudHistoryResumeIfNeeded(currentCID: cid)
     }
     func consumePendingPlaybackHistoryResumeTime(for cid: Int?) -> TimeInterval? {
         guard stablePlayerViewModel == nil, let resumeTime = pendingPlaybackHistoryResumeTime, resumeTime > 0.25 else {

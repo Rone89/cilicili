@@ -84,6 +84,28 @@ import XCTest
         let count = await counter.value
         XCTAssertEqual(count, 1)
     }
+    func testLocalHistoryDecisionMatchesAcrossBothStartupPaths() async throws {
+        let data = PlayURLData(
+            code: 0, message: nil, durl: [], dash: nil, quality: 80, acceptQuality: [80], acceptDescription: nil,
+            supportFormats: [], lastPlayTime: nil, lastPlayCID: 102)
+        for manual in [false, true] {
+            let sync = try makeMultiPageVM()
+            let asyncVM = try makeMultiPageVM()
+            if manual {
+                sync.manuallySelectedPageCID = 101
+                asyncVM.manuallySelectedPageCID = 101
+            }
+            let immediate = sync.prepareHistoryResumeSynchronouslyIfPossible(data, cid: 101)
+            let deferred = await asyncVM.prepareHistoryResumeBeforeApplyingPlayURL(data, cid: 101)
+            XCTAssertEqual(immediate, !manual)
+            XCTAssertEqual(deferred, !manual)
+            XCTAssertEqual(sync.selectedCID, manual ? 101 : 102)
+            XCTAssertEqual(asyncVM.selectedCID, sync.selectedCID)
+            XCTAssertNil(sync.cloudHistoryResumeTask)
+            XCTAssertNil(asyncVM.cloudHistoryResumeTask)
+        }
+    }
+
     func testManualPageSwitchIsNotAHistoryRedirect() async throws {
         let vm = try makeMultiPageVM()
         let cid = try XCTUnwrap(vm.selectedCID)
