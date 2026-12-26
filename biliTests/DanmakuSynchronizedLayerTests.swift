@@ -6,6 +6,31 @@ import XCTest
 /// 同步层弹幕后端的确定性单测：泳道分配、后端选择、物化/回收生命周期。
 /// 时间轴驱动的动画由 Core Animation 呈现，这里只断言排程与结构状态。
 @MainActor final class DanmakuSynchronizedLayerTests: XCTestCase {
+    func testGlyphCacheReleasesLinkedEntriesOnClearAndDeinit() throws {
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let image = try XCTUnwrap(context.makeImage())
+        for clear in [true, false] {
+            weak var observed: DanmakuSyncCachedText?
+            var cache: DanmakuBoundedGlyphCache? = DanmakuBoundedGlyphCache(totalCostLimit: 32, countLimit: 2)
+            for key in ["a", "b", "c"] {
+                let glyph = DanmakuSyncCachedText(image: image, size: CGSize(width: 2, height: 2))
+                if key == "a" { observed = glyph }
+                if key == "c" { XCTAssertTrue(cache?.object(forKey: "a") === observed) }
+                cache?.setObject(glyph, forKey: key, cost: 16)
+            }
+            XCTAssertNil(cache?.object(forKey: "b"))
+            XCTAssertNotNil(observed)
+            if clear {
+                cache?.removeAllObjects()
+                XCTAssertNil(observed)
+            }
+            cache = nil
+            XCTAssertNil(observed)
+        }
+    }
+
     // MARK: Lane allocator
     func testNarrowPortraitBandDoesNotAllocateAnOutOfBoundsStaticLane() {
         var single = DanmakuSyncLaneAllocator(laneCount: 1, staticLaneCount: 1)

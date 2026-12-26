@@ -243,7 +243,7 @@ nonisolated final class DanmakuBoundedGlyphCache: @unchecked Sendable {
         let key: String
         var value: DanmakuSyncCachedText
         var cost: Int
-        var prev: Node?
+        weak var prev: Node?
         var next: Node?
         init(key: String, value: DanmakuSyncCachedText, cost: Int) {
             self.key = key

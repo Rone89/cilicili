@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1244`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1245`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 08 弹幕字形内存泄漏，Build 1245）
+- **分支与提交**　`main`，基于 `1afad8cb` 的本地提交 `fix(danmaku): break glyph LRU retain cycles on clear and teardown`，未推送。
+- **已完成**　弹幕字形链表改为弱引用前驱，保留字典和后继所有权。新增最近访问、淘汰、主动清空与直接销毁的弱引用断言。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，弹幕同步层、稳定性和遮罩 79/79 通过。Mac 提取生产缓存，清空与销毁各 100 次，残留对象从各 100 次降到 0 次。
+- **待办**　完成直播代理、监听器和引导请求的发送闭包检查。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 07 HLS 值类型并发隔离，Build 1244）
 - **分支与提交**　`main`，基于 `a7e8a63d` 的本地提交 `fix(hls): remove main actor inference from transport value types`，未推送。
