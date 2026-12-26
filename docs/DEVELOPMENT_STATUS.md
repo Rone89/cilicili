@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1235`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1236`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第六轮 13 流式分片取消与记账，Build 1236）
+- **分支与提交**　`main`，基于 `9022b894` 的本地提交 `fix(hls): preserve cancellation and delivered-byte accounting in range streaming`，未推送。
+- **已完成**　`HLSRemoteRangeStreaming` 统一取消判断 `isCancellationError`（含包装后的 `HLSBridgeRemoteFailure(.cancelled)`），`fetchSingleParallelPiece` 取消时立即终止不重试也不误记 `stalledURLs`；提取 `flushPendingChunk` 在写回 `sink` 后先记账清缓冲再追加缓存，消除 `streamResilient`、`finishTransportCandidate`、`finishCandidate` 和 `streamParallel` 缓存写入失败二次发送字节的风险，并阻止取消路径在中断期多余刷新缓冲。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功（`HLSRemoteRangeStreaming.swift` 与新增测试 0 警告）；Mac 运行取消识别与已发送字节记账自检 3/3 通过。
+- **待办**　执行 Release 构建并汇总第六轮全部结果。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第六轮 12 代理活跃请求注册表，Build 1235）
 - **分支与提交**　`main`，基于 `6cbd78e6` 的本地提交 `fix(hls): reserve active proxy requests before launch to avoid registry leaks and missed cancels`，未推送。

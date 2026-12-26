@@ -55,6 +55,17 @@ enum HLSRemoteRangeStreamer {
         func currentTrigger() -> WatchdogTrigger? { lock.withLock { $0.trigger } }
     }
 
+    private struct StreamCacheAppendError: Error {
+        let underlying: Error
+    }
+
+    private nonisolated static func isCancellationError(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        if let remoteFailure = error as? HLSBridgeRemoteFailure, remoteFailure.category == .cancelled { return true }
+        return false
+    }
+
     private nonisolated static func writeToSink(_ data: Data, sink: any HLSRangeOutputSink) async throws {
         do {
             try await sink.write(data)
@@ -62,6 +73,25 @@ enum HLSRemoteRangeStreamer {
             throw localError
         } catch {
             throw HLSRangeLocalConnectionError(underlying: error)
+        }
+    }
+
+    /// Delivers `outbound` to `sink`, updates `totalBodyBytesSent`, and clears `pendingChunk`
+    /// before appending raw bytes to `cache`, so a cache write error never causes already
+    /// delivered bytes to be sent a second time.
+    private nonisolated static func flushPendingChunk(
+        outbound: Data, pendingChunk: inout Data, sink: any HLSRangeOutputSink,
+        cache: VideoRangeStreamCacheCollector?, totalBodyBytesSent: inout Int64
+    ) async throws {
+        try await writeToSink(outbound, sink: sink)
+        totalBodyBytesSent += Int64(outbound.count)
+        let raw = pendingChunk
+        pendingChunk.removeAll(keepingCapacity: true)
+        do {
+            try cache?.append(raw)
+        } catch {
+            cache?.cancel()
+            throw StreamCacheAppendError(underlying: error)
         }
     }
 
@@ -275,14 +305,13 @@ enum HLSRemoteRangeStreamer {
                                 try await writeToSink(responseHeader, sink: sink)
                                 didStartResponse = true
                             }
-                            try await writeToSink(outboundChunk, sink: sink)
-                            try cacheCollector?.append(pendingChunk)
-                            totalBodyBytesSent += Int64(outboundChunk.count)
+                            try await flushPendingChunk(
+                                outbound: outboundChunk, pendingChunk: &pendingChunk, sink: sink,
+                                cache: cacheCollector, totalBodyBytesSent: &totalBodyBytesSent)
                             if !didNotifyFirstChunk {
                                 didNotifyFirstChunk = true
                                 await onFirstChunkSent?(outboundChunk.count)
                             }
-                            pendingChunk.removeAll(keepingCapacity: true)
                         }
                     }
 
@@ -295,14 +324,13 @@ enum HLSRemoteRangeStreamer {
                             try await writeToSink(responseHeader, sink: sink)
                             didStartResponse = true
                         }
-                        try await writeToSink(outboundChunk, sink: sink)
-                        try cacheCollector?.append(pendingChunk)
-                        totalBodyBytesSent += Int64(outboundChunk.count)
+                        try await flushPendingChunk(
+                            outbound: outboundChunk, pendingChunk: &pendingChunk, sink: sink,
+                            cache: cacheCollector, totalBodyBytesSent: &totalBodyBytesSent)
                         if !didNotifyFirstChunk {
                             didNotifyFirstChunk = true
                             await onFirstChunkSent?(outboundChunk.count)
                         }
-                        pendingChunk.removeAll(keepingCapacity: true)
                     }
 
                     if let trigger = watchdogState.currentTrigger() {
@@ -317,7 +345,9 @@ enum HLSRemoteRangeStreamer {
                     }
                     return nil
                 } catch {
-                    if let trigger = watchdogState.currentTrigger(), !(error is HLSRangeLocalConnectionError) {
+                    if let trigger = watchdogState.currentTrigger(),
+                        !(error is HLSRangeLocalConnectionError), !(error is StreamCacheAppendError)
+                    {
                         return watchdogFailure(trigger, url: currentURL, range: legRange)
                     }
                     return error
@@ -340,19 +370,29 @@ enum HLSRemoteRangeStreamer {
                 sink.close()
                 throw HLSRangeStreamError.responseAlreadyStarted(localError.underlying)
             }
+            if let cacheError = legError as? StreamCacheAppendError {
+                cacheCollector?.cancel()
+                sink.close()
+                throw HLSRangeStreamError.responseAlreadyStarted(cacheError.underlying)
+            }
 
             // Before interrupting, flush any valid contiguous buffered bytes already received
             // on an already-started stream so the continuation offset is 100% exact.
-            if didStartResponse && !pendingChunk.isEmpty && (transform == nil || didApplyTransform) {
+            if !Task.isCancelled && !isCancellationError(legError) && didStartResponse && !pendingChunk.isEmpty
+                && (transform == nil || didApplyTransform)
+            {
                 do {
-                    try await writeToSink(pendingChunk, sink: sink)
-                    try cacheCollector?.append(pendingChunk)
-                    totalBodyBytesSent += Int64(pendingChunk.count)
-                    pendingChunk.removeAll(keepingCapacity: true)
+                    try await flushPendingChunk(
+                        outbound: pendingChunk, pendingChunk: &pendingChunk, sink: sink, cache: cacheCollector,
+                        totalBodyBytesSent: &totalBodyBytesSent)
                 } catch let localError as HLSRangeLocalConnectionError {
                     cacheCollector?.cancel()
                     sink.close()
                     throw HLSRangeStreamError.responseAlreadyStarted(localError.underlying)
+                } catch let cacheError as StreamCacheAppendError {
+                    cacheCollector?.cancel()
+                    sink.close()
+                    throw HLSRangeStreamError.responseAlreadyStarted(cacheError.underlying)
                 } catch {
                     cacheCollector?.cancel()
                     sink.close()
@@ -654,10 +694,9 @@ enum HLSRemoteRangeStreamer {
                                 pendingChunk, transform: candidate.transform,
                                 didApplyTransform: &candidate.didApplyTransform, allowIncomplete: false)
                         {
-                            try await writeToSink(outboundChunk, sink: sink)
-                            try candidate.cacheCollector?.append(pendingChunk)
-                            totalBodyBytesSent += Int64(outboundChunk.count)
-                            pendingChunk.removeAll(keepingCapacity: true)
+                            try await flushPendingChunk(
+                                outbound: outboundChunk, pendingChunk: &pendingChunk, sink: sink,
+                                cache: candidate.cacheCollector, totalBodyBytesSent: &totalBodyBytesSent)
                         }
                     }
                     if !pendingChunk.isEmpty,
@@ -665,10 +704,9 @@ enum HLSRemoteRangeStreamer {
                             pendingChunk, transform: candidate.transform,
                             didApplyTransform: &candidate.didApplyTransform, allowIncomplete: true)
                     {
-                        try await writeToSink(outboundChunk, sink: sink)
-                        try candidate.cacheCollector?.append(pendingChunk)
-                        totalBodyBytesSent += Int64(outboundChunk.count)
-                        pendingChunk.removeAll(keepingCapacity: true)
+                        try await flushPendingChunk(
+                            outbound: outboundChunk, pendingChunk: &pendingChunk, sink: sink,
+                            cache: candidate.cacheCollector, totalBodyBytesSent: &totalBodyBytesSent)
                     }
                 }
                 if let trigger = watchdogState.currentTrigger() {
@@ -685,6 +723,11 @@ enum HLSRemoteRangeStreamer {
             candidate.cacheCollector?.cancel()
             sink.close()
             throw HLSRangeStreamError.responseAlreadyStarted(localError.underlying)
+        } catch let cacheError as StreamCacheAppendError {
+            candidate.stream.cancel()
+            candidate.cacheCollector?.cancel()
+            sink.close()
+            throw HLSRangeStreamError.responseAlreadyStarted(cacheError.underlying)
         } catch {
             if let trigger = watchdogState.currentTrigger() {
                 initialError = watchdogFailure(trigger, url: candidate.sourceURL, range: candidate.range)
@@ -696,12 +739,17 @@ enum HLSRemoteRangeStreamer {
         watchdogTask.cancel()
         if let initialError {
             candidate.stream.cancel()
-            if didStartResponse && !pendingChunk.isEmpty && (candidate.transform == nil || candidate.didApplyTransform) {
+            if !Task.isCancelled && !isCancellationError(initialError) && didStartResponse && !pendingChunk.isEmpty
+                && (candidate.transform == nil || candidate.didApplyTransform)
+            {
                 do {
-                    try await writeToSink(pendingChunk, sink: sink)
-                    try candidate.cacheCollector?.append(pendingChunk)
-                    totalBodyBytesSent += Int64(pendingChunk.count)
-                    pendingChunk.removeAll(keepingCapacity: true)
+                    try await flushPendingChunk(
+                        outbound: pendingChunk, pendingChunk: &pendingChunk, sink: sink,
+                        cache: candidate.cacheCollector, totalBodyBytesSent: &totalBodyBytesSent)
+                } catch let cacheError as StreamCacheAppendError {
+                    candidate.cacheCollector?.cancel()
+                    sink.close()
+                    throw HLSRangeStreamError.responseAlreadyStarted(cacheError.underlying)
                 } catch {
                     candidate.cacheCollector?.cancel()
                     sink.close()
@@ -1020,19 +1068,17 @@ enum HLSRemoteRangeStreamer {
                         if pendingChunk.count >= chunkSize, let outboundChunk = resolveOutboundChunk(
                                 pendingChunk, transform: candidate.transform,
                                 didApplyTransform: &candidate.didApplyTransform, allowIncomplete: false) {
-                            try await writeToSink(outboundChunk, sink: sink)
-                            try candidate.cacheCollector?.append(pendingChunk)
-                            totalBodyBytesSent += Int64(outboundChunk.count)
-                            pendingChunk.removeAll(keepingCapacity: true)
+                            try await flushPendingChunk(
+                                outbound: outboundChunk, pendingChunk: &pendingChunk, sink: sink,
+                                cache: candidate.cacheCollector, totalBodyBytesSent: &totalBodyBytesSent)
                         }
                     }
                     if !pendingChunk.isEmpty, let outboundChunk = resolveOutboundChunk(
                             pendingChunk, transform: candidate.transform,
                             didApplyTransform: &candidate.didApplyTransform, allowIncomplete: true) {
-                        try await writeToSink(outboundChunk, sink: sink)
-                        try candidate.cacheCollector?.append(pendingChunk)
-                        totalBodyBytesSent += Int64(outboundChunk.count)
-                        pendingChunk.removeAll(keepingCapacity: true)
+                        try await flushPendingChunk(
+                            outbound: outboundChunk, pendingChunk: &pendingChunk, sink: sink,
+                            cache: candidate.cacheCollector, totalBodyBytesSent: &totalBodyBytesSent)
                     }
                 }
                 if let trigger = watchdogState.currentTrigger() {
@@ -1049,6 +1095,11 @@ enum HLSRemoteRangeStreamer {
             candidate.cacheCollector?.cancel()
             sink.close()
             throw HLSRangeStreamError.responseAlreadyStarted(localError.underlying)
+        } catch let cacheError as StreamCacheAppendError {
+            HLSRemoteRangeStreamingSession.shared.cancel(task: candidate.task, handler: candidate.handler)
+            candidate.cacheCollector?.cancel()
+            sink.close()
+            throw HLSRangeStreamError.responseAlreadyStarted(cacheError.underlying)
         } catch {
             if let trigger = watchdogState.currentTrigger() {
                 initialError = watchdogFailure(trigger, url: candidate.sourceURL, range: candidate.range)
@@ -1077,16 +1128,21 @@ enum HLSRemoteRangeStreamer {
         HLSRemoteRangeStreamingSession.shared.cancel(task: candidate.task, handler: candidate.handler)
 
         // Flush any valid contiguous buffered bytes before transparent Range continuation.
-        if didStartResponse && !pendingChunk.isEmpty && (candidate.transform == nil || candidate.didApplyTransform) {
+        if !Task.isCancelled && !isCancellationError(initialError) && didStartResponse && !pendingChunk.isEmpty
+            && (candidate.transform == nil || candidate.didApplyTransform)
+        {
             do {
-                try await writeToSink(pendingChunk, sink: sink)
-                try candidate.cacheCollector?.append(pendingChunk)
-                totalBodyBytesSent += Int64(pendingChunk.count)
-                pendingChunk.removeAll(keepingCapacity: true)
+                try await flushPendingChunk(
+                    outbound: pendingChunk, pendingChunk: &pendingChunk, sink: sink,
+                    cache: candidate.cacheCollector, totalBodyBytesSent: &totalBodyBytesSent)
             } catch let localError as HLSRangeLocalConnectionError {
                 candidate.cacheCollector?.cancel()
                 sink.close()
                 throw HLSRangeStreamError.responseAlreadyStarted(localError.underlying)
+            } catch let cacheError as StreamCacheAppendError {
+                candidate.cacheCollector?.cancel()
+                sink.close()
+                throw HLSRangeStreamError.responseAlreadyStarted(cacheError.underlying)
             } catch {
                 candidate.cacheCollector?.cancel()
                 sink.close()
@@ -1340,8 +1396,13 @@ enum HLSRemoteRangeStreamer {
                             didStartResponse = true
                         }
                         try await writeToSink(outboundData, sink: sink)
-                        try cacheCollector?.append(readyRawData)
                         totalBodyBytesSent += Int64(outboundData.count)
+                        do {
+                            try cacheCollector?.append(readyRawData)
+                        } catch {
+                            cacheCollector?.cancel()
+                            throw error
+                        }
                         if nextToEmit == 0 {
                             await onFirstChunkSent?(outboundData.count)
                         }
@@ -1487,8 +1548,7 @@ enum HLSRemoteRangeStreamer {
                 paceMeter.recordTransfer(bytes: Int64(data.count), elapsedMilliseconds: elapsedMs)
                 return (data, currentURL, stalledURLs, attempt)
             case .failure(let error):
-                if error is CancellationError { throw error }
-                if let urlError = error as? URLError, urlError.code == .cancelled { throw error }
+                if Task.isCancelled || isCancellationError(error) { throw CancellationError() }
                 stalledURLs.append(currentURL)
                 lastError = error
                 if attempt + 1 < maxAttempts {
