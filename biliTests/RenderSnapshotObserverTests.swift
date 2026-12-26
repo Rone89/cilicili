@@ -29,9 +29,29 @@ import XCTest
         XCTAssertEqual(changes, [2])
     }
 
+    func testReplacingDelayedObservationOnlyPublishesTheNewFeed() async {
+        let old = Model(), new = Model()
+        var changes = [Int]()
+        func observe(_ model: Model) -> RenderSnapshotObserver<Int> {
+            RenderSnapshotObserver(model, delay: .milliseconds(16), snapshot: { $0.value },
+                onChange: { changes.append($0.value) })
+        }
+        var observer = observe(old)
+        old.value = 1
+        let cancelled = observer.pendingRefresh
+        observer = observe(new)
+        old.value = 2
+        new.value = 3
+        new.value = 4
+        await cancelled?.value
+        await observer.pendingRefresh?.value
+        XCTAssertEqual(cancelled?.isCancelled, true)
+        XCTAssertEqual(changes, [4])
+    }
+
     func testReleasingObserverCancelsScheduledRefreshWithoutRetainingModel() async {
         var model: Model? = Model()
-        weak var weakModel = model
+        weak let weakModel = model
         var observer: RenderSnapshotObserver<Int>? = RenderSnapshotObserver(
             model!, delay: .milliseconds(16), snapshot: { $0.value }, onChange: { _ in XCTFail("Stale update") })
         model?.value = 1
