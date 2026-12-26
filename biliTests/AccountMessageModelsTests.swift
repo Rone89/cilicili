@@ -362,6 +362,27 @@ final class AccountMessageModelsTests: XCTestCase {
         XCTAssertTrue(page.hasMore)
         XCTAssertEqual(page.nextEndSequence, 11)
     }
+    func testDuplicateMessageSequencesKeepWithdrawalsAndLatestEdits() throws {
+        let page = try AccountMessagePayloadDecoder.privateMessages(
+            from: data("""
+                {"code":0,"data":{"has_more":1,"messages":[
+                    {"sender_uid":1,"msg_seqno":9,"msg_type":1,"msg_status":1},
+                    {"sender_uid":1,"msg_seqno":8,"msg_type":1,"msg_key":80},
+                    {"sender_uid":1,"msg_seqno":9,"msg_type":1,"msg_status":0},
+                    {"sender_uid":1,"msg_seqno":8,"msg_type":1,"msg_key":81}
+                ]}}
+                """), currentUserMID: 2)
+        XCTAssertEqual(page.items.map(\.sequence), [8, 9])
+        XCTAssertEqual(page.nextEndSequence, 8)
+        XCTAssertTrue(page.hasMore)
+        XCTAssertEqual(page.items.first?.messageKey, 81)
+        XCTAssertEqual(page.items.last?.text, "[消息已撤回]")
+        let stale = AccountPrivateMessage(sequence: 9, messageKey: 90, messageType: 1, senderID: 1,
+            text: "stale", imageURLString: nil, routeURL: nil, timestamp: nil, isOutgoing: false, isWithdrawn: false)
+        XCTAssertEqual(AccountPrivateMessage.mergedBySequence(page.items, with: [stale]), page.items)
+        XCTAssertEqual(AccountPrivateMessage.mergedBySequence([stale], with: page.items), page.items)
+    }
+
     func testPrivateMessagesFilterWithdrawalEventsAndHideWithdrawnContent() throws {
         let page = try AccountMessagePayloadDecoder.privateMessages(
             from: data(

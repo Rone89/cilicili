@@ -791,9 +791,10 @@ nonisolated enum AccountMessagePayloadDecoder {
                 imageURLString: isWithdrawn ? nil : normalizedImageURL(content.imageURLString),
                 routeURL: isWithdrawn ? nil : content.routeURL, timestamp: date(unixTime: item.timestamp?.value),
                 isOutgoing: senderID == currentUserMID, isWithdrawn: isWithdrawn)
-        }.sorted { $0.sequence < $1.sequence }
-        return AccountPrivateMessagePage(items: items, hasMore: (payload.hasMore?.value ?? 0) != 0 && !items.isEmpty,
-            nextEndSequence: items.first?.sequence)
+        }
+        let ordered = AccountPrivateMessage.mergedBySequence(items)
+        return AccountPrivateMessagePage(items: ordered, hasMore: (payload.hasMore?.value ?? 0) != 0 && !items.isEmpty,
+            nextEndSequence: ordered.first?.sequence)
     }
     static func privateMessageImageUpload(from data: Data) throws -> AccountPrivateMessageImageUpload {
         let payload: PrivateImageUploadPayload = try payload(from: data)

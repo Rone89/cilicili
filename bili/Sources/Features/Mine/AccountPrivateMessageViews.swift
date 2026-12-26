@@ -961,12 +961,7 @@ struct AccountPrivateMessageConversationView: View {
             let page = try await viewModel.fetchPrivateMessages(talkerID: session.talkerID)
             guard !Task.isCancelled else { return false }
             let previousLatestSequence = messages.last?.sequence ?? 0
-            var merged = Dictionary(uniqueKeysWithValues: messages.map { ($0.sequence, $0) })
-            for var message in page.items {
-                if merged[message.sequence]?.isWithdrawn == true { message.isWithdrawn = true }
-                merged[message.sequence] = message
-            }
-            messages = merged.values.sorted { $0.sequence < $1.sequence }
+            messages = AccountPrivateMessage.mergedBySequence(messages, with: page.items)
             if let latestIncomingSequence = page.items.last(where: { !$0.isOutgoing })?.sequence,
                 latestIncomingSequence > previousLatestSequence
             {

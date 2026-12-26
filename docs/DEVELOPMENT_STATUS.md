@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1198`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1199`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第三轮 07 私信消息序号去重，Build 1199）
+- **分支与提交**　`main`，基于 `932395db` 的本地提交 `fix(messages): preserve withdrawals when merging duplicate sequences`，未推送。
+- **已完成**　解码与增量刷新共用按序号合并，保留撤回状态和升序游标，普通重复项取最后一条。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 提取合并方法，覆盖两种撤回顺序及十种分页组合。
+- **待办**　待验证私信解码、已读回执和上拉分页。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第三轮 06 收藏夹同步确认，Build 1198）
 - **分支与提交**　`main`，基于 `79ae6204` 的本地提交 `fix(favorites): handle repeated folders during mutation confirmation`，未推送。

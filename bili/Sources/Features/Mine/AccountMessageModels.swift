@@ -344,6 +344,18 @@ nonisolated struct AccountPrivateMessage: Identifiable, Equatable, Sendable {
     var canWithdraw: Bool { isOutgoing && !isWithdrawn && messageKey != nil }
     var canReport: Bool { !isOutgoing && !isWithdrawn && messageKey != nil }
     var displayTime: String? { BiliFormatters.accountMessageDateTime(timestamp) }
+
+    static func mergedBySequence(_ messages: [Self], with updates: [Self] = []) -> [Self] {
+        var bySequence = [Int: Self](minimumCapacity: messages.count)
+        for batch in [messages, updates] {
+            for message in batch {
+                // A stale copy must never restore a withdrawn message.
+                if !message.isWithdrawn, bySequence[message.sequence]?.isWithdrawn == true { continue }
+                bySequence[message.sequence] = message
+            }
+        }
+        return bySequence.values.sorted { $0.sequence < $1.sequence }
+    }
 }
 
 nonisolated struct AccountPrivateMessagePage: Equatable, Sendable {
