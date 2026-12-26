@@ -1554,6 +1554,29 @@ actor DanmakuResourceCache {
 
 nonisolated final class BiliCommentFirstPageCache: Sendable {
     static let shared = BiliCommentFirstPageCache()
+    struct Viewer: Hashable, Sendable {
+        let playbackMID, interactionMID: Int?
+        let playbackVersion, interactionVersion: Int
+        let guest: Bool
+
+        @MainActor static func current(for api: BiliAPIClient) -> Self {
+            let session = api.sessionStore
+            let multiple = api.libraryStore.multiAccountEnabled
+            let main = session.mainAccountMID
+            return Self(
+                playbackMID: multiple ? session.playbackAccountMID ?? main : main,
+                interactionMID: multiple ? session.interactionAccountMID ?? main : main,
+                playbackVersion: multiple ? session.playbackAccountCredentialVersion : session.playbackCredentialVersion,
+                interactionVersion: multiple ? session.interactionAccountCredentialVersion : session.playbackCredentialVersion,
+                guest: api.libraryStore.guestModeEnabled)
+        }
+    }
+    private struct Key: Hashable, Sendable {
+        let oid: String
+        let type: Int
+        let sort: CommentSort
+        let viewer: Viewer
+    }
     private struct Entry: Sendable {
         let page: CommentPage
         let storedAt: TimeInterval
@@ -1561,14 +1584,14 @@ nonisolated final class BiliCommentFirstPageCache: Sendable {
     }
     private let ttl: TimeInterval
     private let maxEntries: Int
-    private let lock = OSAllocatedUnfairLock<[String: Entry]>(initialState: [:])
+    private let lock = OSAllocatedUnfairLock<[Key: Entry]>(initialState: [:])
     init(ttl: TimeInterval = 90, maxEntries: Int = 64) {
         self.ttl = ttl
         self.maxEntries = maxEntries
     }
-    static func key(oid: String, type: Int, sort: CommentSort) -> String { "\(oid)|\(type)|\(sort.rawValue)" }
-    func page(oid: String, type: Int, sort: CommentSort, now: TimeInterval = CFAbsoluteTimeGetCurrent()) -> CommentPage? {
-        let cacheKey = Self.key(oid: oid, type: type, sort: sort)
+    func page(oid: String, type: Int, sort: CommentSort, viewer: Viewer,
+        now: TimeInterval = CFAbsoluteTimeGetCurrent()) -> CommentPage? {
+        let cacheKey = Key(oid: oid, type: type, sort: sort, viewer: viewer)
         return lock.withLock { entries in
             guard var entry = entries[cacheKey] else { return nil }
             guard now - entry.storedAt <= ttl else {
@@ -1580,8 +1603,9 @@ nonisolated final class BiliCommentFirstPageCache: Sendable {
             return entry.page
         }
     }
-    func store(_ page: CommentPage, oid: String, type: Int, sort: CommentSort, now: TimeInterval = CFAbsoluteTimeGetCurrent()) {
-        let cacheKey = Self.key(oid: oid, type: type, sort: sort)
+    func store(_ page: CommentPage, oid: String, type: Int, sort: CommentSort, viewer: Viewer,
+        now: TimeInterval = CFAbsoluteTimeGetCurrent()) {
+        let cacheKey = Key(oid: oid, type: type, sort: sort, viewer: viewer)
         lock.withLock { entries in
             entries[cacheKey] = Entry(page: page, storedAt: now, lastAccessedAt: now)
             if entries.count > maxEntries {
@@ -1593,9 +1617,8 @@ nonisolated final class BiliCommentFirstPageCache: Sendable {
         }
     }
     func invalidate(oid: String, type: Int) {
-        let prefix = "\(oid)|\(type)|"
         lock.withLock { entries in
-            for key in entries.keys where key.hasPrefix(prefix) { entries.removeValue(forKey: key) }
+            for key in entries.keys where key.oid == oid && key.type == type { entries.removeValue(forKey: key) }
         }
     }
     func clear() { lock.withLock { $0.removeAll() } }

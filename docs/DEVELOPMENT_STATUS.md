@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1249`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1250`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 12 评论首屏身份隔离，Build 1250）
+- **分支与提交**　`main`，基于 `81bfe41e` 的本地提交 `fix(comments): scope first pages to viewer and credential versions`，未推送。
+- **已完成**　首屏缓存键区分播放账号、互动账号、凭据版本及游客状态。请求返回时重新校验身份，统一使用 defer 恢复失效请求的加载状态。失效操作仍覆盖同一目标的所有身份与排序。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，完整契约 186 项、首屏缓存 2 项、深链 11 项合计 199/199 通过，覆盖切换账号、游客模式、过期及按目标失效。
+- **待办**　消除 API 清理入口重复操作。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 11 游客评论回退，Build 1249）
 - **分支与提交**　`main`，基于 `76525f6c` 的本地提交 `fix(comments): keep guest HTTP fallback anonymous after gRPC failure`，未推送。

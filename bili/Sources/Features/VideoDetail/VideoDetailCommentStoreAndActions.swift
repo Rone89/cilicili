@@ -912,8 +912,9 @@ extension VideoDetailViewModel {
         let sort = selectedCommentSort
         let generation = advanceCommentPageLoadGeneration()
         let isInitialPage = comments.isEmpty && commentCursor.isEmpty
+        let viewer = BiliCommentFirstPageCache.Viewer.current(for: api)
         if isInitialPage, !bypassInitialCache,
-            let cachedPage = BiliCommentFirstPageCache.shared.page(oid: target.oid, type: target.type, sort: sort)
+            let cachedPage = BiliCommentFirstPageCache.shared.page(oid: target.oid, type: target.type, sort: sort, viewer: viewer)
         {
             applyLoadedCommentPage(cachedPage, isInitialPage: true)
             let pageComments = (cachedPage.topReplies ?? []) + (cachedPage.replies ?? [])
@@ -938,14 +939,10 @@ extension VideoDetailViewModel {
                 let page = try await fetchCommentsWithTimeout(
                     target: target, cursor: commentCursor, sort: sort, timeout: isInitialPage ? 15 : nil)
                 guard isCurrentCommentPageLoad(target: target, sort: sort, generation: generation) else { return }
-                guard !Task.isCancelled else {
-                    didResolveLoadingState = true
-                    resetCommentStateAfterCancellation(isInitialPage: isInitialPage, wasLoadingMore: isLoadingMore)
-                    return
-                }
+                guard !Task.isCancelled, viewer == .current(for: api) else { return }
                 applyLoadedCommentPage(page, isInitialPage: isInitialPage)
                 if isInitialPage {
-                    BiliCommentFirstPageCache.shared.store(page, oid: target.oid, type: target.type, sort: sort)
+                    BiliCommentFirstPageCache.shared.store(page, oid: target.oid, type: target.type, sort: sort, viewer: viewer)
                 }
                 let pageComments = (page.topReplies ?? []) + (page.replies ?? [])
                 scheduleCommentMediaPrefetch(for: pageComments)
@@ -965,18 +962,10 @@ extension VideoDetailViewModel {
                 }
                 remainingEmptyPageSkips -= 1
                 continueCommentPageLoadAfterEmptySkip(isLoadingMore: isLoadingMore)
-            } catch is CancellationError {
-                guard isCurrentCommentPageLoad(target: target, sort: sort, generation: generation) else { return }
-                didResolveLoadingState = true
-                resetCommentStateAfterCancellation(isInitialPage: isInitialPage, wasLoadingMore: isLoadingMore)
-                return
             } catch {
-                guard isCurrentCommentPageLoad(target: target, sort: sort, generation: generation) else { return }
-                guard !Task.isCancelled else {
-                    didResolveLoadingState = true
-                    resetCommentStateAfterCancellation(isInitialPage: isInitialPage, wasLoadingMore: isLoadingMore)
-                    return
-                }
+                guard isCurrentCommentPageLoad(target: target, sort: sort, generation: generation),
+                    !(error is CancellationError), !Task.isCancelled, viewer == .current(for: api)
+                else { return }
                 didResolveLoadingState = true
                 failCommentPageLoad(error, presentsErrors: presentsErrors)
                 return

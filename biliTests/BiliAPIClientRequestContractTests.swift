@@ -989,6 +989,26 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
                 ["SESSDATA": "interaction-session", "DedeUserID": "2002"])
         }
     }
+    @MainActor func testCommentViewerChangesForGuestAndSeparateAccountSelections() throws {
+        let api = try makeAPI(cookieHeader: "SESSDATA=main; DedeUserID=1001")
+        _ = try api.sessionStore.saveAdditionalAccount([
+            Self.makeCookie(name: "DedeUserID", value: "2002"),
+            Self.makeCookie(name: "SESSDATA", value: "other"),
+        ])
+        let original = BiliCommentFirstPageCache.Viewer.current(for: api)
+        api.libraryStore.setGuestModeEnabled(true)
+        XCTAssertNotEqual(original, .current(for: api))
+        api.libraryStore.setGuestModeEnabled(false)
+        XCTAssertEqual(original, .current(for: api))
+        try api.sessionStore.selectInteractionAccount(mid: 2002)
+        let interaction = BiliCommentFirstPageCache.Viewer.current(for: api)
+        XCTAssertNotEqual(original, interaction)
+        XCTAssertEqual(interaction.interactionMID, 2002)
+        XCTAssertEqual(interaction.playbackMID, 1001)
+        try api.sessionStore.selectPlaybackAccount(mid: 2002)
+        XCTAssertNotEqual(interaction, .current(for: api))
+    }
+
     @MainActor func testCommentReadsUseSelectedInteractionAccountByDefault() async throws {
         await BiliAPIResponseMemoryCache.shared.clear()
         let requestExpectation = expectation(description: "interaction account comment reads captured")

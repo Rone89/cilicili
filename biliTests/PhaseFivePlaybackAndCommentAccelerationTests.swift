@@ -49,6 +49,8 @@ final class PhaseFivePlaybackAndCommentAccelerationTests: XCTestCase {
 
     func testCommentFirstPageCacheProvidesSubMillisecondHitsSortIsolationTTLAndInvalidation() throws {
         let cache = BiliCommentFirstPageCache(ttl: 90, maxEntries: 3)
+        let viewer = BiliCommentFirstPageCache.Viewer(
+            playbackMID: 1, interactionMID: 1, playbackVersion: 1, interactionVersion: 1, guest: false)
         let hotPage = try JSONDecoder.bili.decode(
             CommentPage.self,
             from: Data(#"{"replies":[{"rpid":101,"like":42,"content":{"message":"热评"}}]}"#.utf8))
@@ -57,26 +59,43 @@ final class PhaseFivePlaybackAndCommentAccelerationTests: XCTestCase {
             from: Data(#"{"replies":[{"rpid":202,"like":1,"content":{"message":"最新"}}]}"#.utf8))
 
         let start: TimeInterval = 5_000
-        cache.store(hotPage, oid: "10001", type: 1, sort: .hot, now: start)
-        cache.store(timePage, oid: "10001", type: 1, sort: .time, now: start)
+        cache.store(hotPage, oid: "10001", type: 1, sort: .hot, viewer: viewer, now: start)
+        cache.store(timePage, oid: "10001", type: 1, sort: .time, viewer: viewer, now: start)
 
         let benchStart = CFAbsoluteTimeGetCurrent()
         for _ in 0..<500 {
-            let hit = cache.page(oid: "10001", type: 1, sort: .hot, now: start + 10)
+            let hit = cache.page(oid: "10001", type: 1, sort: .hot, viewer: viewer, now: start + 10)
             XCTAssertEqual(hit?.replies?.first?.rpid, 101)
         }
         let averageMs = ((CFAbsoluteTimeGetCurrent() - benchStart) * 1_000) / 500.0
         XCTAssertLessThan(averageMs, 0.2, "Comment first-page cache hit averaged \(averageMs) ms")
 
-        XCTAssertEqual(cache.page(oid: "10001", type: 1, sort: .time, now: start + 10)?.replies?.first?.rpid, 202)
-        XCTAssertNil(cache.page(oid: "10001", type: 1, sort: .hot, now: start + 91))
+        XCTAssertEqual(cache.page(oid: "10001", type: 1, sort: .time, viewer: viewer, now: start + 10)?.replies?.first?.rpid, 202)
+        XCTAssertNil(cache.page(oid: "10001", type: 1, sort: .hot, viewer: viewer, now: start + 91))
 
-        cache.store(hotPage, oid: "10001", type: 1, sort: .hot, now: start)
-        cache.store(hotPage, oid: "10002", type: 1, sort: .hot, now: start)
+        cache.store(hotPage, oid: "10001", type: 1, sort: .hot, viewer: viewer, now: start)
+        cache.store(hotPage, oid: "10002", type: 1, sort: .hot, viewer: viewer, now: start)
         cache.invalidate(oid: "10001", type: 1)
-        XCTAssertNil(cache.page(oid: "10001", type: 1, sort: .hot, now: start + 5))
-        XCTAssertNil(cache.page(oid: "10001", type: 1, sort: .time, now: start + 5))
-        XCTAssertNotNil(cache.page(oid: "10002", type: 1, sort: .hot, now: start + 5))
+        XCTAssertNil(cache.page(oid: "10001", type: 1, sort: .hot, viewer: viewer, now: start + 5))
+        XCTAssertNil(cache.page(oid: "10001", type: 1, sort: .time, viewer: viewer, now: start + 5))
+        XCTAssertNotNil(cache.page(oid: "10002", type: 1, sort: .hot, viewer: viewer, now: start + 5))
+    }
+
+    func testCommentFirstPageSeparatesViewersAndInvalidatesAllCopies() {
+        let cache = BiliCommentFirstPageCache()
+        let viewers = [
+            (1, 1, 1, 1, false), (2, 1, 1, 1, false), (1, 2, 1, 1, false),
+            (1, 1, 2, 1, false), (1, 1, 1, 2, false), (1, 1, 1, 1, true),
+        ].map { BiliCommentFirstPageCache.Viewer(
+            playbackMID: $0.0, interactionMID: $0.1, playbackVersion: $0.2, interactionVersion: $0.3, guest: $0.4) }
+        for viewer in viewers {
+            XCTAssertNil(cache.page(oid: "123", type: 1, sort: .hot, viewer: viewer))
+            cache.store(CommentPage(replies: [], topReplies: [], cursor: nil),
+                oid: "123", type: 1, sort: .hot, viewer: viewer)
+        }
+        XCTAssertEqual(cache.count, viewers.count)
+        cache.invalidate(oid: "123", type: 1)
+        XCTAssertEqual(cache.count, 0)
     }
 
     func testFastScrollResumeAndSessionConnectionBudgetsAreUpgraded() {
