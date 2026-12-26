@@ -1,0 +1,83 @@
+# cilicili 代码优化计划
+
+2026-12-26 · `main` / `58a03f8b` · 2.2.4（1177）· 静态审查，以下任务均未实施
+
+**第一轮只做三件事**。让评论预览测试能区分业务去重与网络回退，验证相关推荐预取的取消顺序，验证切集后旧播放请求能否写回。三项各自提交。接下来再合并播放决策和评论图片布局。暂缓按行数批量拆文件。
+
+近期拆分已经缩小文件，但同一条规则仍要改多处。最直观的例子是评论单图宽度。主列表写死 132 pt，楼中楼和预取取 132 与可用宽度的较小值。再拆三个文件也无法决定窄屏应该用哪个值。
+
+## 审查依据
+
+| 范围 | 基线 | 如何解读 |
+| --- | ---: | --- |
+| bili/Sources | 218 个 Swift 文件，215,357 行 | 含注释、空行和 UI 测试夹具 |
+| biliTests / biliUITests | 192 / 24 个 Swift 文件，72,173 / 5,293 行 | 文件数不能推断覆盖率 |
+| 详情 / 播放器 | 51 / 38 个 Swift 文件 | 两者共占源码文件的 41%，优先审查交界处 |
+| 最近 100 个触及源码的提交 | 相关推荐宿主 20 次、HLS 桥接引擎 15 次、首页视图及预载各 14 次 | 含搬迁和重构，仅表示改动频率 |
+
+统计使用 Git 跟踪的 Swift 文件。以下命令在基线提交的工作树中复核规模和历史。重复段按逐行去除首尾空白、连续 12 行且合计超过 180 字符寻找候选，再向后延伸并人工核对。行数是相同片段长度，不能直接相加当作收益。
+
+```sh
+for dir in bili/Sources biliTests biliUITests; do
+  git ls-files "$dir/*.swift" | wc -l
+  git ls-files -z "$dir/*.swift" | xargs -0 wc -l | tail -1
+done
+git log -100 --format= --name-only 58a03f8b -- bili/Sources | sort | uniq -c | sort -rn | head
+```
+
+[开发记录](DEVELOPMENT_STATUS.md) 中 Build 1177 的关联测试为 129/131，涉及评论预览测试的历史失败。1173～1177 尚待真机集中验收。本轮未重新运行测试、采集首帧耗时或内存数据。下文行号对应上述基线。
+
+## 第一轮 · 建立可重复的验证
+
+### 01　拆开评论预览测试的两个断言目标
+
+- **证据**　[测试 523–630 行](../biliTests/CommentPhaseThreeEnhancementTests.swift#L523) 用同一个 URLProtocol 接收全部请求、返回同一份 JSON，并两次断言总请求数为 1。[预览入口](../bili/Sources/Features/VideoDetail/VideoDetailCommentStoreAndActions.swift#L1271) 请求第一页。[请求路由](../bili/Sources/Services/BiliAPIClient+Comments.swift#L1209) 在满足条件时先走 gRPC，普通首页请求失败后可退回 HTTP。一次预览允许产生多个传输请求。历史失败原因仍需逐路由复现。
+- **改法**　先记录夹具收到的方法和路径，按测试隔离计数。固定会话条件，分别测 HTTP 直达、gRPC 失败后 HTTP 成功、请求取消。用可控的响应完成信号代替固定睡眠。保留 [Hydrator](../bili/Sources/Features/VideoDetail/CommentReplyTreeAndNavigation.swift#L156) 的同一 root 去重及 reset 测试。
+- **验收**　两处回复数组均为 201、202、203，第二次触发无新增请求。回退场景分别断言每条路径的次数，取消时不回退。原测试套件连续三次通过。禁止仅把次数放宽为大于零或全局关闭 gRPC。
+
+### 02　验证旧预取任务能否清掉新任务
+
+[相关推荐宿主 1571–1615 行](../bili/Sources/Features/VideoDetail/VideoDetailRelatedCollectionViewHost.swift#L1571) 取消时立即按 ID 移除任务，完成时又通过独立的主线程任务按 ID 清空。两个动作之间允许同一个 ID 重新入队。即使都在主线程执行，先后顺序仍有影响。
+
+1. 用可暂停的图片加载替身启动 A，取消 A，同 ID 启动 B，再让 A 完成。分别覆盖单项取消和全部取消。
+2. 断言 B 仍可取消，重复预取不会启动 C，B 结束后条目释放。若测试失败，为每次注册保存独立标识，只有标识仍匹配时才清理。保持既有缓存命中和保守播放模式分支。
+3. 快速往返滚动相关推荐，返回上页再进入。记录同 ID 的启动、取消和结束顺序。避免用滚动体感判断是否解决。此项是静态推断，尚未证明会重复下载。
+
+### 03　确认等待预热后仍属于当前播放请求
+
+[播放应用入口](../bili/Sources/Features/VideoDetail/VideoDetailPlayURLActions.swift#L514) 等待历史记录及启动包。[预热函数](../bili/Sources/Features/VideoDetail/VideoDetailPlayURLActions.swift#L837) 等待后校验视频、CID、清晰度与导航状态，但返回类型为 Void。内部提前返回只会退出该函数，调用方仍会继续调度续播、更新播放器并设置 loaded。下游是否已拦截全部副作用需要验证。
+
+| 暂停位置 | 等待期间的操作 | 恢复旧请求后应满足 |
+| --- | --- | --- |
+| 云历史查询 | 手动切换分集 | 新分集的选流、进度和错误状态不被覆盖 |
+| 启动包预热 | 切换清晰度、退出详情、取消请求 | 不重建旧播放器，不为旧流安排首帧后任务 |
+| 同视频同分集重试 | 第二次请求先完成 | 第一次完成不能覆盖第二次结果 |
+| 零等待快速启动 | 无干扰 | 仍同步完成，续播进度仅消费一次 |
+
+先用可控暂停点测试，若能复现，优先复用当前请求身份，在恢复后、写状态前校验。仅比较 CID 无法区分同分集重试。保留合法的历史分集重定向。修复与下面的代码合并分开提交，以便独立回退。
+
+## 第二轮 · 每条业务规则只保留一份实现
+
+按预计可减少的重复量排列。每行独立提交，优先完成前两项。行数估算仅用于排序。
+
+| 类型 | 可合并的实现 | 变更边界和验收 |
+| --- | --- | --- |
+| shrink · 评论图片 | [主评论 364](../bili/Sources/Features/VideoDetail/VideoDetailCommentNativeTableViewCell.swift#L364) 与 [楼中楼 211](../bili/Sources/Features/VideoDetail/VideoDetailCommentThreadNativeLayoutAndCells.swift#L211) 有 59 行相同，[预取 1602](../bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift#L1602) 又推算一遍尺寸 | 提取无副作用的布局函数，输入可用宽度、图片比例和数量，输出容器尺寸和相对矩形。预取直接读矩形尺寸。先保留三方宽度策略，再单独决定窄宽是否统一。测试 0～10 张、120/132/320 pt、2x/3x、无效链接和末行不足三张。比对实际缩略图像素规格与预取请求，保留批次上限与去重。 |
+| shrink · 选流与续播 | [选流 531、611](../bili/Sources/Features/VideoDetail/VideoDetailPlayURLActions.swift#L531) 重复 46 行，[续播 470、531](../bili/Sources/Features/VideoDetail/VideoDetailPlaybackRecoveryAndResume.swift#L470) 重复 39 行 | 分两次提交。先将本地历史判断收敛为继续、重定向、需查云端三种结果，再共享选流、空结果清理和日志。保留同步入口和异步等待的区别。覆盖手选分集、主副账号、隐身、空流、缓存命中，重跑 03。 |
+| shrink · 首页菜单 | [SwiftUI 桥接 541](../bili/Sources/Features/Home/HomeFeedCards.swift#L541) 与 [UIKit 卡片 1984](../bili/Sources/Features/Home/HomeFeedNativeCollectionViewCells.swift#L1984) 有 39 行相同 | 先查两个入口的活跃调用点。均在用时共享菜单项构建，弹窗、预览和手势留在宿主。覆盖无 aid、无 UP、稍后再看权限、屏蔽确认及卡片复用后回调目标。 |
+| shrink · 每日精选 | [偏好页 553](../bili/Sources/Features/DailyPicks/DailyPicksProfileSheet.swift#L553) 与 [周报 498](../bili/Sources/Features/DailyPicks/DailyPicksWeeklyReportSheet.swift#L498) 有 44 行相同 | 共享排名行，外层负责关闭和导航。验证前三名配色、关注标识、长名称和点击跳转。若需大量样式开关则保留两份。 |
+
+**粗估**　以上四组生产代码合计净减约 150～220 行，新增测试另计，预计移除依赖 0 个。按重复段保留一份并扣除函数签名、参数和调用开销估算。验收看规则修改点和行为一致性。
+
+## 第三轮 · 有证据再动高风险模块
+
+- [HLS 分片 725、1143](../bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift#L725) 有 33 行相同，涉及写入、缓存追加、计数和看门狗。先覆盖截断、末块不足、写入异常、取消及切换 CDN 后续传。只有两条路径输出字节、缓存范围和失败顺序一致，才提取共同的缓冲区写入步骤。竞速策略保持独立。
+- [DanmakuService 1681](../bili/Sources/Services/DanmakuService.swift#L1681) 起包含 SponsorBlock 模型、网络请求和本地识别。下次调整识别规则时按职责迁出，保留弹幕解析接口。用相同输入对照分类、区间合并和过滤结果。若仅为移动文件就要扩大内部可见性，推迟处理。
+- [播放请求竞速](../bili/Sources/Services/BiliAPIClient+VideoPlayback.swift#L1807) 暂不重写。先用现有 BiliAPIClientPlaybackStartupRaceTests 固定胜出路由、取消与回退行为。只有测到额外请求或启动延迟，才调整竞速预算。
+
+## 执行与回退
+
+- 每项先记录基线、再做最小变更、跑对应测试，独立本地提交。若无法复现风险，保留有价值的回归测试并记录排除依据。无需为完成清单强行改生产逻辑。
+- 评论优先跑 CommentPhaseThreeEnhancementTests、PhaseNineCommentRenderingAndTableOptimizationTests。播放优先跑 CloudHistoryStartupGateTests、StartupResumeSeekOwnershipTests、AVPlayerStartupPathOptimizationExperimentTests。首页和精选分别跑 HomeFeedNativeCollectionViewTests、DailyPicksTests，另补上表中缺少的场景。
+- 后续编译新代码前同步递增六处 Build，按[缓存规范](build-cache.md)使用默认 iPhone 18 Pro Max（iOS 27.0）。按[真机流程](local-device-development.md)用 `make device-install` 集中验收。先留存 1177 真机基线，再对照候选版本。保持根 TabBar 现有控制权。
+- 播放改动在同一设备、账号、网络与视频集上，冷启动和缓存命中各做至少 20 次，记录首帧中位数、P95、失败数及重复创建次数。建议将中位数或 P95 恶化超过 10% 作为复测触发线，非已有性能承诺。复测仍退化或出现串集、错位、漏取消时，回退对应提交并保留复现步骤。
