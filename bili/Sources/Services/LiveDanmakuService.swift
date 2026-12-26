@@ -96,7 +96,7 @@ nonisolated struct LiveDanmakuDiagnosticSnapshot: Equatable, Sendable {
 
 // MARK: - WebSocket Transports
 
-private protocol LiveDanmakuTransport: AnyObject, Sendable {
+private nonisolated protocol LiveDanmakuTransport: AnyObject, Sendable {
     var requiresExplicitHandshake: Bool { get }
     var failureLogLabel: String { get }
     func open() async throws
@@ -689,7 +689,8 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
         self.session = URLSession(configuration: .default)
     }
     deinit {
-        stop()
+        // The final reference may be released by a stateQueue callback.
+        stopWithExclusiveAccess()
         session.invalidateAndCancel()
     }
     func start() {
@@ -700,19 +701,21 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
         }
     }
     func stop() {
-        stateQueue.sync {
-            isStopped = true
-            heartbeatTask?.cancel()
-            receiveTask?.cancel()
-            reconnectTask?.cancel()
-            heartbeatTask = nil
-            receiveTask = nil
-            reconnectTask = nil
-            reconnectAttempt = 0
-            activeTransport?.cancel()
-            activeTransport = nil
-            emitDiagnostic(.stopped)
-        }
+        stateQueue.sync { stopWithExclusiveAccess() }
+    }
+    private func stopWithExclusiveAccess() {
+        guard !isStopped else { return }
+        isStopped = true
+        heartbeatTask?.cancel()
+        receiveTask?.cancel()
+        reconnectTask?.cancel()
+        heartbeatTask = nil
+        receiveTask = nil
+        reconnectTask = nil
+        reconnectAttempt = 0
+        activeTransport?.cancel()
+        activeTransport = nil
+        emitDiagnostic(.stopped)
     }
     private func connect() {
         receiveTask?.cancel()
@@ -777,8 +780,8 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
     private func clearCurrentTransport(_ transport: any LiveDanmakuTransport) async {
         await withCheckedContinuation { continuation in
             stateQueue.async { [weak self] in
-                if let self {
-                    if self.activeTransport === transport { self.activeTransport = nil }
+                if let self, self.activeTransport === transport {
+                    self.activeTransport = nil
                     self.heartbeatTask?.cancel()
                     self.heartbeatTask = nil
                 }
@@ -910,17 +913,22 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
         }
     }
     private static let heartbeatPacketData = encodePacket(operation: Operation.heartbeat, body: Data())
-    private func startHeartbeat(on transport: any LiveDanmakuTransport) async {
-        heartbeatTask?.cancel()
-        emitDiagnostic(.heartbeatStarted)
-        heartbeatTask = Task { [weak self] in
-            guard let self else { return }
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30), tolerance: .seconds(2))
-                guard !Task.isCancelled, await self.isCurrentTransport(transport) else { return }
-                do {
-                    try await transport.send(Self.heartbeatPacketData)
-                } catch { self.emitDiagnostic(.reconnectScheduled(error: error.localizedDescription)) }
+    private func startHeartbeat(on transport: any LiveDanmakuTransport) {
+        stateQueue.async { [weak self] in
+            guard let self, !self.isStopped, self.activeTransport === transport else { return }
+            self.heartbeatTask?.cancel()
+            self.emitDiagnostic(.heartbeatStarted)
+            self.heartbeatTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(30), tolerance: .seconds(2))
+                    guard !Task.isCancelled, let self, await self.isCurrentTransport(transport) else { return }
+                    do {
+                        try await transport.send(Self.heartbeatPacketData)
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        self.emitDiagnostic(.reconnectScheduled(error: error.localizedDescription))
+                    }
+                }
             }
         }
     }
@@ -945,7 +953,7 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
                         hasResetReconnectAttempt = true
                         stateQueue.async { [weak self] in self?.reconnectAttempt = 0 }
                     }
-                    await startHeartbeat(on: transport)
+                    startHeartbeat(on: transport)
                 case .rejected(let code): throw ConnectionError.authenticationRejected(code: code)
                 }
             } else if !awaitsAuthentication && !hasResetReconnectAttempt {

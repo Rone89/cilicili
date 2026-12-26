@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1257`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1259`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 17 直播弹幕连接生命周期，Build 1259）
+- **分支与提交**　`main`，基于 `7c4b03e2` 的本地提交 `fix(live): serialize heartbeat ownership and make shutdown idempotent`，未推送。
+- **已完成**　三种非主线程传输共用 nonisolated 协议；心跳安装与清理由状态队列校验当前连接，重复停止仅发一次通知，析构避免对自身队列同步派发。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，直播服务、渲染和播放生命周期 45/45 通过；停止与销毁用例再跑十次全过。原服务文件 13 条隔离告警消除。
+- **待办**　合并回归本轮全部改动并更新计划。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 16 首页预加载预算，Build 1257）
 - **分支与提交**　`main`，基于 `60856d27` 的本地提交 `refactor(home): resolve visible preload limits in one nonisolated policy`，未推送。

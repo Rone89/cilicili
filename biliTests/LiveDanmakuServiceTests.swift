@@ -3,6 +3,26 @@ import XCTest
 @testable import bili
 
 final class LiveDanmakuServiceTests: XCTestCase {
+    @MainActor func testRepeatedStopAndDeinitEmitOneStopEvent() async throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let api = BiliAPIClient(session: .shared,
+            sessionStore: SessionStore(keychain: .inMemory(service: name)),
+            libraryStore: LibraryStore(userDefaults: defaults), homeRecommendDiagnosticsStore: .shared)
+        var stops = 0
+        var service: LiveDanmakuService? = LiveDanmakuService(roomID: 1, api: api, onDiagnostics: { event in
+            if case .stopped = event { stops += 1 }
+        }, onItems: { _ in })
+        weak let released = service
+        service?.stop()
+        service?.stop()
+        service = nil
+        XCTAssertNil(released)
+        await Task { @MainActor in }.value
+        XCTAssertEqual(stops, 1)
+    }
+
     func testAuthenticationBodyMatchesTheLiveSocketProtocol() throws {
         let data = try LiveDanmakuService.authenticationBody(roomID: 123, uid: 456, token: "socket-token")
         let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
