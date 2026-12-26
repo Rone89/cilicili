@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1228`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1229`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第六轮 09 视频分片磁盘缓存，Build 1229）
+- **分支与提交**　`main`，基于 `e99e2328` 的本地提交 `fix(cache): share disk index and directory purge recovery in VideoRangeCache`，未推送。
+- **已完成**　`VideoRangeCache` 接入共享 `DiskCacheFileIndex` 与 `DiskCacheDirectory`，统一 Date 淘汰时钟、补齐备份排除与目录被清后的索引重建、缺失文件读取改由串行 I/O 队列复核，合并同步/异步淘汰循环。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功（改动文件 0 警告）；Mac 链接生产 `DiskCacheFileIndex` 运行目录清除恢复、重开访问保护、队列挂起替换不误删及前缀清理 4/4 通过。
+- **待办**　继续处理 `LocalHLSCaches` 共享构建取消归属。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第六轮 08 图片请求取消，Build 1228）
 - **分支与提交**　`main`，基于 `90d84b8f` 的本地提交 `perf(images): remove cancelled waiters in place and skip prefetch scans`，未推送。

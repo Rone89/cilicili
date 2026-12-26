@@ -11,6 +11,7 @@ nonisolated struct DiskCacheFileIndex: Sendable {
     private var entries: [String: Entry] = [:]
     private(set) var isIndexed = false
     private(set) var totalBytes = 0
+    var count: Int { entries.count }
     var capacityBytes: Int
 
     init(capacityBytes: Int) {
@@ -53,6 +54,12 @@ nonisolated struct DiskCacheFileIndex: Sendable {
 
     mutating func remove(_ key: String) {
         if let removed = entries.removeValue(forKey: key) { totalBytes -= removed.bytes }
+    }
+
+    mutating func removeMatching(_ predicate: (String) -> Bool) -> [String] {
+        let matched = entries.keys.filter(predicate)
+        for key in matched { remove(key) }
+        return matched
     }
 
     mutating func clear() {

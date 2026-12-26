@@ -315,23 +315,19 @@ actor VideoRangeCache {
         let data: Data
         var lastAccess: TimeInterval
     }
-    private struct DiskFileMeta: Sendable {
-        let url: URL
-        var bytes: Int64
-        var lastAccess: TimeInterval
-    }
     private struct PendingRangeEntry: Sendable {
         let range: HTTPByteRange
         let fetch: VideoRangeSharedFetch
     }
-    private let maxCacheBytes: Int64 = 512 * 1024 * 1024
+    private let maxCacheBytes: Int64
     private let maxHotMemoryBytes: Int = 48 * 1024 * 1024
     private let maxHotMemoryEntries: Int = 256
     private let maxSingleHotMemoryEntryBytes: Int = 8 * 1024 * 1024
     private let fileManager = FileManager.default
     private let rootURL: URL
-    private let diskIOQueue = DispatchQueue(label: "cc.bili.video-range-disk-io", qos: .utility)
-    private let diskIndexLock = OSAllocatedUnfairLock(initialState: (isIndexed: false, files: [String: DiskFileMeta](), totalBytes: Int64(0)))
+    private let diskIOQueue: DispatchQueue
+    private let diskIndex: OSAllocatedUnfairLock<DiskCacheFileIndex>
+    private let diskDirectory = DiskCacheDirectory()
     private var hotMemoryEntries: [String: HotMemoryEntry] = [:]
     private var hotMemoryKeysByMediaHash: [String: Set<String>] = [:]
     private var hotMemoryBytes = 0
@@ -344,13 +340,22 @@ actor VideoRangeCache {
     private var pendingRangesByURLHash: [String: [PendingRangeEntry]] = [:]
     private var storeCountSinceTrim = 0
     private var trimTask: Task<Void, Never>?
-    init(rootURL: URL? = nil) {
+    init(
+        rootURL: URL? = nil,
+        maxCacheBytes: Int64 = 512 * 1024 * 1024,
+        targetQueue: DispatchQueue? = nil
+    ) {
         self.rootURL = rootURL ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("VideoRangeCache", isDirectory: true)
+        self.maxCacheBytes = max(0, maxCacheBytes)
+        self.diskIOQueue = DispatchQueue(label: "cc.bili.video-range-disk-io", qos: .utility, target: targetQueue)
+        self.diskIndex = OSAllocatedUnfairLock(
+            initialState: DiskCacheFileIndex(capacityBytes: Int(clamping: max(0, maxCacheBytes))))
         let targetRoot = self.rootURL
-        let lock = self.diskIndexLock
+        let index = self.diskIndex
         diskIOQueue.async {
-            Self.buildInitialDiskIndex(at: targetRoot, into: lock)
+            let files = DiskCacheFileIndex.scan(targetRoot)
+            index.withLock { $0.mergeScannedFiles(files) }
         }
     }
     nonisolated static func canonicalMediaIdentity(for url: URL) -> String {
@@ -380,17 +385,18 @@ actor VideoRangeCache {
         }
         let fileURL = cacheFileURL(forStorageKey: storageKey)
         let fileName = fileURL.lastPathComponent
-        let diskCheck: (indexed: Bool, found: Bool) = diskIndexLock.withLock { state in
-            if state.files[fileName] != nil {
-                state.files[fileName]?.lastAccess = now
-                return (state.isIndexed, true)
-            }
-            return (state.isIndexed, false)
-        }
+        let diskCheck = diskIndex.withLock { $0.touch(fileName) }
         if diskCheck.found || (!diskCheck.indexed && fileManager.fileExists(atPath: fileURL.path)) {
             if let mapped = try? Data(contentsOf: fileURL, options: .mappedIfSafe), !mapped.isEmpty {
+                if !diskCheck.found {
+                    diskIndex.withLock { s in
+                        if !s.isIndexed, !s.touch(fileName).found { s.record(fileName, bytes: mapped.count) }
+                    }
+                }
                 storeInHotMemory(mapped, storageKey: storageKey, mediaHash: mediaHash(for: url), range: range, now: now)
                 return mapped
+            } else if diskCheck.found {
+                scheduleMissingFileCleanup(fileName: fileName, fileURL: fileURL)
             }
         }
         return containingCachedData(url: url, range: range, now: now)
@@ -526,19 +532,16 @@ actor VideoRangeCache {
         let fileURL = cacheFileURL(forStorageKey: storageKey)
         storeInHotMemory(data, storageKey: storageKey, mediaHash: mHash, range: range, now: now)
         indexCachedRange(mediaHash: mHash, range: range, fileURL: fileURL)
-        let rootURL = rootURL
-        let lock = diskIndexLock
+        let index = diskIndex
+        let directory = diskDirectory
         let fileName = fileURL.lastPathComponent
-        let byteCount = Int64(data.count)
+        let byteCount = data.count
         diskIOQueue.async {
             do {
-                try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
-                try data.write(to: fileURL, options: .atomic)
-                lock.withLock { state in
-                    if let prev = state.files[fileName] { state.totalBytes = max(0, state.totalBytes - prev.bytes) }
-                    state.files[fileName] = DiskFileMeta(url: fileURL, bytes: byteCount, lastAccess: now)
-                    state.totalBytes += byteCount
+                try directory.write(data, to: fileURL) {
+                    index.withLock { $0.clear() }
                 }
+                index.withLock { $0.record(fileName, bytes: byteCount) }
             } catch {}
         }
         scheduleTrimIfNeeded()
@@ -556,11 +559,11 @@ actor VideoRangeCache {
         await withCheckedContinuation { continuation in diskIOQueue.async { continuation.resume() } }
     }
     func statistics() -> VideoRangeCacheStatistics {
-        let snapshot = diskIndexLock.withLock { ($0.files.count, $0.totalBytes, $0.isIndexed) }
+        let snapshot = diskIndex.withLock { ($0.count, $0.totalBytes, $0.isIndexed) }
         if snapshot.2 {
             return VideoRangeCacheStatistics(
                 entryCount: max(snapshot.0, hotMemoryEntries.count),
-                estimatedBytes: Int(min(Int64(Int.max), snapshot.1)),
+                estimatedBytes: snapshot.1,
                 byteCapacity: Int(min(Int64(Int.max), maxCacheBytes)))
         }
         let entries = cacheEntries()
@@ -575,14 +578,12 @@ actor VideoRangeCache {
         cachedRangesByURLHash.removeAll(keepingCapacity: true)
         storeCountSinceTrim = 0
         let rootURL = rootURL
-        let lock = diskIndexLock
+        let index = diskIndex
+        let directory = diskDirectory
         diskIOQueue.sync {
             try? FileManager.default.removeItem(at: rootURL)
-            lock.withLock { state in
-                state.files.removeAll()
-                state.totalBytes = 0
-                state.isIndexed = true
-            }
+            directory.reset()
+            index.withLock { $0.clear() }
         }
     }
     func invalidate(urls: Set<String>) {
@@ -616,22 +617,14 @@ actor VideoRangeCache {
             }
         }
         let rootURL = rootURL
-        let lock = diskIndexLock
+        let index = diskIndex
         let prefixes = mediaHashesToPurge.map { "\($0)-" }
         diskIOQueue.sync {
-            let matchingKeys: [DiskFileMeta] = lock.withLock { state in
-                let names = state.files.keys.filter { name in prefixes.contains { name.hasPrefix($0) } }
-                var metas: [DiskFileMeta] = []
-                for name in names {
-                    if let meta = state.files.removeValue(forKey: name) {
-                        state.totalBytes = max(0, state.totalBytes - meta.bytes)
-                        metas.append(meta)
-                    }
-                }
-                return metas
+            let removedNames = index.withLock { state in
+                state.removeMatching { name in prefixes.contains { name.hasPrefix($0) } }
             }
-            for meta in matchingKeys { try? FileManager.default.removeItem(at: meta.url) }
-            if matchingKeys.isEmpty,
+            for name in removedNames { try? FileManager.default.removeItem(at: rootURL.appendingPathComponent(name)) }
+            if removedNames.isEmpty,
                 let allFiles = try? FileManager.default.contentsOfDirectory(
                     at: rootURL, includingPropertiesForKeys: nil)
             {
@@ -703,7 +696,7 @@ actor VideoRangeCache {
                 lowerBound >= 0, lowerBound + length <= cachedData.count
             else { continue }
             let fileName = candidate.fileURL.lastPathComponent
-            diskIndexLock.withLock { $0.files[fileName]?.lastAccess = now }
+            diskIndex.withLock { _ = $0.touch(fileName) }
             PlayerMetricsLog.logger.info(
                 "videoRangeCacheSubrangeHit bytes=\(length, privacy: .public) sourceBytes=\(cachedData.count, privacy: .public)"
             )
@@ -750,7 +743,7 @@ actor VideoRangeCache {
     }
     private func scheduleTrimIfNeeded() {
         storeCountSinceTrim += 1
-        let currentDiskBytes = diskIndexLock.withLock(\.totalBytes)
+        let currentDiskBytes = Int64(diskIndex.withLock(\.totalBytes))
         guard trimTask == nil,
             storeCountSinceTrim >= 32 || currentDiskBytes > maxCacheBytes + 64 * 1024 * 1024
         else { return }
@@ -759,6 +752,13 @@ actor VideoRangeCache {
             guard !Task.isCancelled else { return }
             await self.trimCacheAsync(to: self.maxCacheBytes)
             self.trimTask = nil
+        }
+    }
+    private func scheduleMissingFileCleanup(fileName: String, fileURL: URL) {
+        let index = diskIndex
+        diskIOQueue.async {
+            guard !FileManager.default.fileExists(atPath: fileURL.path) else { return }
+            index.withLock { $0.remove(fileName) }
         }
     }
     private func cacheFileURL(forStorageKey key: String) -> URL {
@@ -777,78 +777,33 @@ actor VideoRangeCache {
         let value = string.utf8.reduce(UInt64(14_695_981_039_346_656_037)) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 }
         return String(value, radix: 16)
     }
-    private nonisolated static func buildInitialDiskIndex(
-        at rootURL: URL,
-        into lock: OSAllocatedUnfairLock<(isIndexed: Bool, files: [String: DiskFileMeta], totalBytes: Int64)>
-    ) {
-        guard let urls = try? FileManager.default.contentsOfDirectory(
-            at: rootURL, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey])
-        else {
-            lock.withLock { $0.isIndexed = true }
-            return
-        }
-        var loaded: [String: DiskFileMeta] = [:]
-        loaded.reserveCapacity(urls.count)
-        for url in urls {
-            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-            let size = Int64(max(values?.fileSize ?? 0, 0))
-            let access = values?.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0
-            loaded[url.lastPathComponent] = DiskFileMeta(url: url, bytes: size, lastAccess: access)
-        }
-        lock.withLock { state in
-            for (k, v) in loaded where state.files[k] == nil {
-                state.files[k] = v
-                state.totalBytes += v.bytes
-            }
-            state.isIndexed = true
-        }
+    private nonisolated static func evictFilesOnIOQueue(
+        at rootURL: URL, index: OSAllocatedUnfairLock<DiskCacheFileIndex>, to targetBytes: Int
+    ) -> Bool {
+        let victims = index.withLock { $0.evict(to: targetBytes) }
+        for name in victims { try? FileManager.default.removeItem(at: rootURL.appendingPathComponent(name)) }
+        return !victims.isEmpty
     }
     private func trimCacheAsync(to targetBytes: Int64) async {
         storeCountSinceTrim = 0
-        let lock = diskIndexLock
-        let target = max(0, targetBytes)
+        let rootURL = rootURL
+        let index = diskIndex
+        let target = Int(clamping: max(0, targetBytes))
         let queue = diskIOQueue
         let shouldPurgeRangeIndex: Bool = await withCheckedContinuation { continuation in
             queue.async {
-                let victims: [DiskFileMeta] = lock.withLock { state in
-                    guard state.totalBytes > target else { return [] }
-                    var remaining = state.totalBytes
-                    var removed: [DiskFileMeta] = []
-                    for (name, meta) in state.files.sorted(by: { $0.value.lastAccess < $1.value.lastAccess }) {
-                        guard remaining > target else { break }
-                        removed.append(meta)
-                        remaining -= meta.bytes
-                        state.files.removeValue(forKey: name)
-                    }
-                    state.totalBytes = max(0, remaining)
-                    return removed
-                }
-                for victim in victims { try? FileManager.default.removeItem(at: victim.url) }
-                continuation.resume(returning: !victims.isEmpty)
+                continuation.resume(returning: Self.evictFilesOnIOQueue(at: rootURL, index: index, to: target))
             }
         }
         if shouldPurgeRangeIndex { cachedRangesByURLHash.removeAll(keepingCapacity: true) }
     }
     private func trimCache(to targetBytes: Int64) {
         storeCountSinceTrim = 0
-        let lock = diskIndexLock
-        let target = max(0, targetBytes)
-        let shouldPurgeRangeIndex: Bool = diskIOQueue.sync {
-            let victims: [DiskFileMeta] = lock.withLock { state in
-                guard state.totalBytes > target else { return [] }
-                var remaining = state.totalBytes
-                var removed: [DiskFileMeta] = []
-                for (name, meta) in state.files.sorted(by: { $0.value.lastAccess < $1.value.lastAccess }) {
-                    guard remaining > target else { break }
-                    removed.append(meta)
-                    remaining -= meta.bytes
-                    state.files.removeValue(forKey: name)
-                }
-                state.totalBytes = max(0, remaining)
-                return removed
-            }
-            for victim in victims { try? FileManager.default.removeItem(at: victim.url) }
-            return !victims.isEmpty
+        let rootURL = rootURL
+        let index = diskIndex
+        let target = Int(clamping: max(0, targetBytes))
+        let shouldPurgeRangeIndex = diskIOQueue.sync {
+            Self.evictFilesOnIOQueue(at: rootURL, index: index, to: target)
         }
         if shouldPurgeRangeIndex { cachedRangesByURLHash.removeAll(keepingCapacity: true) }
     }
