@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1246`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1247`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 10 共享代理集成验证，Build 1247）
+- **分支与提交**　`main`，基于 `bed2a284` 的本地提交 `test(hls): exercise shared listener sessions and cold segment ranges`，未推送。
+- **已完成**　使用真实会话路径测试 TCP 连接复用；验证同一端口上的独立会话，一方停止后返回 404，另一方仍返回 200。用未预取的第二段精确核对上游 Range 和返回内容。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，LocalHLSProxyServerIntegrationTests 原三项失败，更新后 6/6 通过。
+- **待办**　汇总回归并核对 Release。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 09 HLS 回调捕获，Build 1246）
 - **分支与提交**　`main`，基于 `4c0c722e` 的本地提交 `fix(hls): capture immutable response bytes and sendable bootstrap callbacks`，未推送。
