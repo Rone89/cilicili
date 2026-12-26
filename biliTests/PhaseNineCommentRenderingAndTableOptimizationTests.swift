@@ -1358,6 +1358,47 @@ import XCTest
         XCTAssertEqual(bridged.visibleReplyCount, dynamicDisplay.visibleReplyCount)
     }
 
+    func testCommentPictureLayoutAndPrefetchAcrossWidthsAndCounts() throws {
+        let images = (0..<10).map { index in
+            DynamicImageItem(url: "https://i0.hdslb.com/bfs/new_dyn/grid_\(index).jpg", width: 800, height: 800, size: nil)
+        }
+        let invalid = DynamicImageItem(url: "", width: nil, height: nil, size: nil)
+        for width: CGFloat in [120, 132, 320] {
+            for count in 0...10 {
+                let pictures = Array(images.prefix(count))
+                let items = CompactDynamicImageDisplayItems.make(from: pictures)
+                let layout = CommentPictureLayout.make(items: items, bodyWidth: width, singleWidth: min(132, width))
+                XCTAssertEqual(layout.frames.count, min(9, count))
+                if count == 0 {
+                    XCTAssertEqual(layout.size, .zero)
+                } else if count == 1 {
+                    XCTAssertEqual(layout.size.width, min(132, width))
+                    XCTAssertEqual(CommentPictureLayout.make(items: items, bodyWidth: width, singleWidth: 132).size.width, 132)
+                } else {
+                    let gridWidth = min(width, 300)
+                    XCTAssertEqual(layout.size.width, gridWidth)
+                    let last = try XCTUnwrap(layout.frames.last)
+                    XCTAssertEqual(last.maxX, gridWidth, accuracy: 0.001)
+                    XCTAssertEqual(last.maxY, layout.size.height, accuracy: 0.001)
+                    if count == 3 { XCTAssertEqual(layout.frames[0].height, layout.size.height) }
+                    if count == 7 { XCTAssertEqual(last.width, gridWidth) }
+                    if count == 5 || count == 8 { XCTAssertEqual(last.width, (gridWidth - 4) / 2) }
+                }
+                for scale: CGFloat in [2, 3] {
+                    let comment = Comment(rpid: 1, content: CommentContent(message: "图", pictures: [invalid] + pictures))
+                    let requests = VideoDetailCommentTablePrefetchPolicy.extractAlignedPictureRequests(
+                        from: [comment, comment], bodyWidth: width, displayScale: scale)
+                    let tiles = layout.tiles(items: items, scale: scale).prefix(4)
+                    XCTAssertEqual(requests.count, tiles.count)
+                    for (request, tile) in zip(requests, tiles) {
+                        XCTAssertEqual(request.source.url, tile.primaryURL)
+                        XCTAssertEqual(request.targetPixelSize, tile.targetPixelSize)
+                    }
+                }
+            }
+        }
+    }
+
     func testCommentAvatarAndMosaicPicturePrefetchMatchesDisplayTileCacheKeysExactly() throws {
         let avatarURL = "https://i0.hdslb.com/bfs/face/align-avatar.jpg"
         let singlePic = DynamicImageItem(

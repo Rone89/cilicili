@@ -16,6 +16,62 @@ struct VideoDetailCommentNativePictureTileSpec {
     let accessibilityLabel: String
 }
 
+struct CommentPictureLayout {
+    let size: CGSize
+    let frames: [CGRect]
+
+    static func make(
+        items: [CompactDynamicImageDisplayItem], bodyWidth: CGFloat, singleWidth: CGFloat
+    ) -> Self {
+        let count = min(items.count, 9)
+        guard let first = items.first else { return Self(size: .zero, frames: []) }
+        if count == 1 {
+            let ratio = min(max(first.aspectRatio, 0.55), 1.85)
+            let size = CGSize(width: singleWidth, height: ceil(min(max(singleWidth / ratio, 78), 176)))
+            return Self(size: size, frames: [CGRect(origin: .zero, size: size)])
+        }
+        let width = min(bodyWidth, CompactDynamicImageMosaicMetrics.maxMultiImageWidth)
+        let gap = DynamicImageGridMetrics.spacing
+        let height: CGFloat
+        var frames: [CGRect] = []
+        frames.reserveCapacity(count)
+        if count <= 4 {
+            height = ceil(width * 9 / 16)
+            let w = (width - gap) * 0.5
+            let h = (height - gap) * 0.5
+            frames.append(CGRect(x: 0, y: 0, width: w, height: count == 4 ? h : height))
+            frames.append(CGRect(x: w + gap, y: 0, width: w, height: count == 2 ? height : h))
+            if count == 4 { frames.append(CGRect(x: 0, y: h + gap, width: w, height: h)) }
+            if count >= 3 { frames.append(CGRect(x: w + gap, y: h + gap, width: w, height: h)) }
+        } else {
+            let rows = (count + 2) / 3
+            let side = floor((width - gap * 2) / 3)
+            height = CGFloat(rows) * side + CGFloat(rows - 1) * gap
+            for row in 0..<rows {
+                let columns = min(3, count - row * 3)
+                let w = (width - gap * CGFloat(columns - 1)) / CGFloat(columns)
+                for column in 0..<columns {
+                    frames.append(CGRect(x: CGFloat(column) * (w + gap), y: CGFloat(row) * (side + gap),
+                                         width: w, height: side))
+                }
+            }
+        }
+        return Self(size: CGSize(width: width, height: height), frames: frames)
+    }
+
+    var cornerRadius: CGFloat {
+        frames.count == 1 ? 8 : min(CompactDynamicImageMosaicMetrics.groupCornerRadius, min(size.width, size.height) * 0.5)
+    }
+
+    func tiles(items: [CompactDynamicImageDisplayItem], scale: CGFloat) -> [VideoDetailCommentNativePictureTileSpec] {
+        zip(items, frames).map { item, frame in
+            VideoDetailCommentNativePictureTileFactory.makeSpec(
+                item: item, totalCount: items.count, frame: frame, cornerRadius: items.count == 1 ? 8 : 0,
+                scale: max(scale, 2))
+        }
+    }
+}
+
 enum VideoDetailCommentNativePictureTileFactory {
     static func makeSpec(
         item: CompactDynamicImageDisplayItem,

@@ -356,78 +356,11 @@ struct VideoDetailCommentNativeMeasuredLayout {
             cursorY += 10
             let allDisplayed = CompactDynamicImageDisplayItems.make(from: visibleImages)
             previewItems = CompactDynamicImageDisplayItems.previewItems(from: allDisplayed)
-            let displayed = Array(allDisplayed.prefix(9))
-            let scale = max(displayScale, 2)
-
-            if totalImageCount == 1, let first = displayed.first {
-                let singleW: CGFloat = 132
-                let clampedRatio = min(max(first.aspectRatio, 0.55), 1.85)
-                let singleH = ceil(min(max(singleW / clampedRatio, 78), 176))
-                mosaicContainerFrame = CGRect(x: contentX, y: cursorY, width: singleW, height: singleH)
-                mosaicCornerRadius = 8
-                pictureTiles.append(
-                    VideoDetailCommentNativePictureTileFactory.makeSpec(
-                        item: first, totalCount: 1, frame: CGRect(x: 0, y: 0, width: singleW, height: singleH),
-                        cornerRadius: 8, scale: scale))
-            } else {
-                let gridWidth = min(bodyFullWidth, CompactDynamicImageMosaicMetrics.maxMultiImageWidth)
-                let spacing = DynamicImageGridMetrics.spacing
-                let tileFrames: [CGRect]
-                let gridHeight: CGFloat
-                switch displayed.count {
-                case 2:
-                    gridHeight = ceil(gridWidth * 9 / 16)
-                    let tileW = (gridWidth - spacing) * 0.5
-                    tileFrames = [
-                        CGRect(x: 0, y: 0, width: tileW, height: gridHeight),
-                        CGRect(x: tileW + spacing, y: 0, width: tileW, height: gridHeight),
-                    ]
-                case 3:
-                    gridHeight = ceil(gridWidth * 9 / 16)
-                    let tileW = (gridWidth - spacing) * 0.5
-                    let halfH = (gridHeight - spacing) * 0.5
-                    tileFrames = [
-                        CGRect(x: 0, y: 0, width: tileW, height: gridHeight),
-                        CGRect(x: tileW + spacing, y: 0, width: tileW, height: halfH),
-                        CGRect(x: tileW + spacing, y: halfH + spacing, width: tileW, height: halfH),
-                    ]
-                case 4:
-                    gridHeight = ceil(gridWidth * 9 / 16)
-                    let tileW = (gridWidth - spacing) * 0.5
-                    let halfH = (gridHeight - spacing) * 0.5
-                    tileFrames = [
-                        CGRect(x: 0, y: 0, width: tileW, height: halfH),
-                        CGRect(x: tileW + spacing, y: 0, width: tileW, height: halfH),
-                        CGRect(x: 0, y: halfH + spacing, width: tileW, height: halfH),
-                        CGRect(x: tileW + spacing, y: halfH + spacing, width: tileW, height: halfH),
-                    ]
-                default:
-                    let rowCount = (displayed.count + 2) / 3
-                    let squareSide = floor((gridWidth - spacing * 2) / 3)
-                    gridHeight = CGFloat(rowCount) * squareSide + CGFloat(max(rowCount - 1, 0)) * spacing
-                    var frames: [CGRect] = []
-                    frames.reserveCapacity(displayed.count)
-                    for rowIndex in 0..<rowCount {
-                        let start = rowIndex * 3
-                        let rowItemsCount = min(3, displayed.count - start)
-                        let tileW = (gridWidth - spacing * CGFloat(max(rowItemsCount - 1, 0))) / CGFloat(rowItemsCount)
-                        let rowY = CGFloat(rowIndex) * (squareSide + spacing)
-                        for col in 0..<rowItemsCount {
-                            frames.append(
-                                CGRect(x: CGFloat(col) * (tileW + spacing), y: rowY, width: tileW, height: squareSide))
-                        }
-                    }
-                    tileFrames = frames
-                }
-                mosaicContainerFrame = CGRect(x: contentX, y: cursorY, width: gridWidth, height: gridHeight)
-                mosaicCornerRadius = min(CompactDynamicImageMosaicMetrics.groupCornerRadius, min(gridWidth, gridHeight) * 0.5)
-                for (idx, item) in displayed.enumerated() where idx < tileFrames.count {
-                    pictureTiles.append(
-                        VideoDetailCommentNativePictureTileFactory.makeSpec(
-                            item: item, totalCount: totalImageCount, frame: tileFrames[idx],
-                            cornerRadius: 0, scale: scale))
-                }
-            }
+            let layout = CommentPictureLayout.make(
+                items: allDisplayed, bodyWidth: bodyFullWidth, singleWidth: 132)
+            mosaicContainerFrame = CGRect(origin: CGPoint(x: contentX, y: cursorY), size: layout.size)
+            mosaicCornerRadius = layout.cornerRadius
+            pictureTiles = layout.tiles(items: allDisplayed, scale: displayScale)
             cursorY = mosaicContainerFrame.maxY
         }
 
