@@ -188,6 +188,34 @@ final class HomeFeedNativeCollectionViewTests: XCTestCase {
         XCTAssertTrue(names.contains("仅在本机屏蔽该 UP"))
     }
 
+    @MainActor func testSharedVideoMenuFiltersUnavailableActionsAndBusyFeedback() throws {
+        func actions(_ menu: UIMenu) -> [UIAction] {
+            menu.children.flatMap { element -> [UIAction] in
+                if let submenu = element as? UIMenu { return actions(submenu) }
+                return [element as? UIAction].compactMap { $0 }
+            }
+        }
+        let limited = HomeVideoCardMenuActions(
+            canAddWatchLater: false, addToWatchLater: { _ in }, openOwnerSpace: { _ in }, onCopyText: { _, _ in })
+        let anonymous = try JSONDecoder.bili.decode(
+            VideoItem.self, from: Data(#"{"bvid":"BV1NoOwner","title":"No owner"}"#.utf8))
+        let menu = try XCTUnwrap(HomeFeedNativeContextMenuBuilder.makeMenu(
+            for: anonymous, cardMenuActions: limited, recommendationFeedback: nil))
+        XCTAssertEqual(actions(menu).map(\.title), ["复制视频链接", "复制 BV 号", "分享视频"])
+        XCTAssertNil(HomeFeedNativeContextMenuBuilder.makeMenu(
+            for: anonymous, cardMenuActions: nil, recommendationFeedback: nil))
+        let busy = HomeRecommendationFeedbackActions(
+            canSubmit: false, canSynchronizeBlock: false, isBusy: true, submit: { _, _, _ in }, block: { _, _ in })
+        let video = makeVideo(index: 7)
+        let blocked = try XCTUnwrap(HomeFeedNativeContextMenuBuilder.makeMenu(
+            for: video, cardMenuActions: limited, recommendationFeedback: busy))
+        let items = actions(blocked)
+        XCTAssertFalse(items.contains { $0.title == "添加到稍后再看" || $0.title == "拉黑并同步到 Bilibili" })
+        let local = try XCTUnwrap(items.first { $0.title == "仅在本机屏蔽" })
+        XCTAssertTrue(local.attributes.contains([.disabled, .destructive]))
+        XCTAssertEqual(HomeFeedNativeContextMenuBuilder.blockTitle(for: video), "屏蔽「测试UP7」？")
+    }
+
     @MainActor func testBiliMultipliedAlphaPreservesIntrinsicSemanticAlphaAndUpdatesOwnerAvatarBorder() throws {
         for style: UIUserInterfaceStyle in [.light, .dark] {
             let traits = UITraitCollection(userInterfaceStyle: style)

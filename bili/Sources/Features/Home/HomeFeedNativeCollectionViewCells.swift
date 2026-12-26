@@ -2020,7 +2020,7 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
                         if let onShare = cardMenuActions.onShareVideo {
                             onShare(shareURL, video.title)
                         } else {
-                            presentSystemShareSheet(url: shareURL, title: video.title)
+                            HomeVideoActivitySharePresenter.present(url: shareURL, title: video.title)
                         }
                     })
             }
@@ -2150,7 +2150,7 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
                         if let onShare = cardMenuActions.onShareVideo {
                             onShare(shareURL, video.title)
                         } else {
-                            presentSystemShareSheet(url: shareURL, title: video.title)
+                            HomeVideoActivitySharePresenter.present(url: shareURL, title: video.title)
                         }
                         return true
                     })
@@ -2177,22 +2177,5 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
             }
         }
         return result
-    }
-
-    private static func presentSystemShareSheet(url: URL, title: String) {
-        guard let root = UIApplication.shared.playbackDetailForegroundKeyWindow?.rootViewController else { return }
-        var presenter = root
-        while let next = presenter.presentedViewController, !next.isBeingDismissed {
-            presenter = next
-        }
-        let items: [Any] = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [url] : [title, url]
-        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
-        if let popover = controller.popoverPresentationController {
-            popover.sourceView = presenter.view
-            popover.sourceRect = CGRect(
-                x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
-            popover.permittedArrowDirections = []
-        }
-        presenter.present(controller, animated: true)
     }
 }

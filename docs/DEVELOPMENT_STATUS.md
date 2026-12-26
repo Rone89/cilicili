@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1190`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1191`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第二轮 04 首页和精选菜单，Build 1191）
+- **分支与提交**　`main`，基于 `b9fda01f` 的本地提交 `refactor(home): share native video menu and activity presenter`，未推送。
+- **已完成**　首页 UIKit 卡片与每日精选 SwiftUI 卡片共用菜单、屏蔽标题和系统分享，保留各自预览、手势与辅助功能。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，核对两个分享实现一致，补充缺少 UP 主和 aid、权限不足、忙碌时禁用及同步屏蔽选项测试。
+- **待办**　继续合并每日精选排名。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第二轮 03 选流与播放器创建，Build 1190）
 - **分支与提交**　`main`，基于 `7f1932aa` 的本地提交 `refactor(player): unify variant selection and player creation`，未推送。
