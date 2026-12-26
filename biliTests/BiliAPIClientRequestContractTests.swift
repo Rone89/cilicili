@@ -6,6 +6,26 @@ import XCTest
 @testable import bili
 
 final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
+    @MainActor func testCancelledHydrationCannotOwnTheReplacementBatch() async throws {
+        let api = try makeAPI(cookieHeader: "", recommendSource: .app)
+        let seed = try JSONDecoder.bili.decode(
+            VideoItem.self, from: Data(#"{"bvid":"BVRestart","aid":1234,"title":"原始标题"}"#.utf8))
+        let model = HomeViewModel(api: api, libraryStore: api.libraryStore, sessionStore: api.sessionStore)
+        model.scheduleRecommendMetadataHydration(for: [seed], revision: model.requestRevision)
+        let old = try XCTUnwrap(model.recommendMetadataHydrationTasks.first)
+        model.cancelRecommendMetadataHydrationTasks()
+        model.scheduleRecommendMetadataHydration(for: [seed], revision: model.requestRevision)
+        let replacement = try XCTUnwrap(model.recommendMetadataHydrationTasks.first)
+        XCTAssertNotEqual(old.key, replacement.key)
+        XCTAssertTrue(old.value.isCancelled)
+        model.scheduleRecommendMetadataHydration(for: [seed], revision: model.requestRevision)
+        XCTAssertEqual(model.recommendMetadataHydrationTasks.count, 1)
+        model.cancelRecommendMetadataHydrationTasks()
+        await old.value.value
+        await replacement.value.value
+        XCTAssertTrue(model.recommendMetadataHydrationTasks.isEmpty)
+    }
+
     @MainActor func testDuplicateRecommendMetadataHydrationResultsDoNotCrashOrDuplicateFeed() async throws {
         await BiliAPIResponseMemoryCache.shared.clear()
         RequestContractURLProtocol.install { request in
@@ -22,7 +42,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         let model = HomeViewModel(api: api, libraryStore: api.libraryStore, sessionStore: api.sessionStore)
         model.updateFeed([seed])
         model.scheduleRecommendMetadataHydration(
-            for: [seed, seed], revision: model.requestRevision, reason: "duplicate-result-regression")
+            for: [seed, seed], revision: model.requestRevision)
         let task = try XCTUnwrap(model.recommendMetadataHydrationTasks.values.first)
         await task.value
         XCTAssertEqual(model.videos.count, 1)
@@ -54,7 +74,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         }
         let model = HomeViewModel(api: api, libraryStore: api.libraryStore, sessionStore: api.sessionStore)
         model.updateFeed(seeds)
-        model.scheduleRecommendMetadataHydration(for: seeds, revision: model.requestRevision, reason: "refresh")
+        model.scheduleRecommendMetadataHydration(for: seeds, revision: model.requestRevision)
         for task in Array(model.recommendMetadataHydrationTasks.values) { await task.value }
         let hydratedAfterRefresh = model.videos.filter { $0.pubdate != nil }.count
         XCTAssertGreaterThan(hydratedAfterRefresh, 0)

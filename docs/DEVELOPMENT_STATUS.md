@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1213`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1214`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第五轮 05 推荐补全取消隔离，Build 1214）
+- **分支与提交**　`main`，基于 `448998d4` 的本地提交 `fix(home): prevent stale hydration tasks from releasing replacement batches`，未推送。
+- **已完成**　批次使用 UUID，分批、最终写回及清理前均校验归属，移除重复主线程跳转和未使用的来源读取。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 提取生产调度逻辑，延迟旧请求到替代请求注册后才返回，未覆盖新数据或释放相同视频的预留。
+- **待办**　分批已经更新界面时最终快照仍可能漏存，下一项处理。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第五轮 04 详情工具栏几何隔离，Build 1213）
 - **分支与提交**　`main`，基于 `82cbfbdc` 的本地提交 `refactor(layout): isolate detail toolbar geometry from window access`，未推送。
