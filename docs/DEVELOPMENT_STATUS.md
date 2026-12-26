@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1225`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1226`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第六轮 06 接口缓存过期清理，Build 1226）
+- **分支与提交**　`main`，基于 `71464c16` 的本地提交 `fix(cache): recheck expired responses on the serial writer queue`，未推送。
+- **已完成**　接口缓存把过期、截断和文件缺失的清理放在串行写入队列上复核，保留刚写回的有效响应，临时读取异常不触发删除。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 挂起写入队列复现旧读误删新写，修复前读取和占用两处失败，修复后五项磁盘测试全部通过。
+- **待办**　检查外部清理目录后两类缓存能否恢复写入。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第六轮 05 磁盘缓存淘汰时钟，Build 1225）
 - **分支与提交**　`main`，基于 `c6ae2aa5` 的本地提交 `fix(cache): use one time base for persisted and live cache entries`，未推送。

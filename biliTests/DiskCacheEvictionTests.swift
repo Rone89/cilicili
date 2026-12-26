@@ -42,6 +42,27 @@ final class DiskCacheEvictionTests: XCTestCase {
         XCTAssertEqual(cache.currentDiskUsage, 3)
     }
 
+    func testExpiredReadCannotDeleteQueuedReplacement() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let target = DispatchQueue(label: "test.api-cache.replacement")
+        let cache = BiliAPIResponseDiskCache(directoryURL: directory, targetQueue: target)
+        let now = Date()
+        cache.store(Data([1]), for: "key", policy: .detail, now: now.addingTimeInterval(-4000))
+        await cache.waitForPendingWrites()
+
+        target.suspend()
+        let replacement = Data([2, 3])
+        cache.store(replacement, for: "key", policy: .detail, now: now)
+        let expired = cache.load(for: "key", allowingStale: true, now: now)
+        target.resume()
+        await cache.waitForPendingWrites()
+
+        XCTAssertNil(expired)
+        XCTAssertEqual(cache.load(for: "key", allowingStale: false, now: now)?.data, replacement)
+        XCTAssertEqual(cache.currentDiskUsage, replacement.count + 16)
+    }
+
     func testNewAPIResponseSurvivesAutomaticTrimAfterReopening() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

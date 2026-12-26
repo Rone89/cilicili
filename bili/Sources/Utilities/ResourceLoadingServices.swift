@@ -1119,12 +1119,14 @@ nonisolated final class BiliAPIResponseDiskCache: Sendable {
     let directoryURL: URL
     let capacityBytes: Int
     private let state: OSAllocatedUnfairLock<DiskCacheFileIndex>
-    private let ioQueue = DispatchQueue(label: "cc.bili.api-response-disk-swr", qos: .utility)
+    private let ioQueue: DispatchQueue
     private let hasPreparedDirectory = OSAllocatedUnfairLock(initialState: false)
     init(
         directoryURL: URL = URL.cachesDirectory.appending(path: "BiliAPIResponseDiskSWR", directoryHint: .isDirectory),
-        capacityBytes: Int = 32 * 1024 * 1024
+        capacityBytes: Int = 32 * 1024 * 1024,
+        targetQueue: DispatchQueue? = nil
     ) {
+        ioQueue = DispatchQueue(label: "cc.bili.api-response-disk-swr", qos: .utility, target: targetQueue)
         self.directoryURL = directoryURL
         self.capacityBytes = max(capacityBytes, 2 * 1024 * 1024)
         state = OSAllocatedUnfairLock(initialState: DiskCacheFileIndex(capacityBytes: self.capacityBytes))
@@ -1140,7 +1142,7 @@ nonisolated final class BiliAPIResponseDiskCache: Sendable {
         if lookup.indexed && !lookup.found { return nil }
         let fileURL = directoryURL.appending(path: fileKey)
         guard let raw = try? Data(contentsOf: fileURL, options: .mappedIfSafe), raw.count > Self.headerSize else {
-            if lookup.found { state.withLock { $0.remove(fileKey) } }
+            if lookup.found { removeInvalidFileAsync(fileKey: fileKey, now: now) }
             return nil
         }
         if !lookup.found {
@@ -1151,7 +1153,7 @@ nonisolated final class BiliAPIResponseDiskCache: Sendable {
         let freshUntil = Date(timeIntervalSinceReferenceDate: Self.readDouble(from: raw, offset: 0))
         let staleUntil = Date(timeIntervalSinceReferenceDate: Self.readDouble(from: raw, offset: 8))
         guard staleUntil >= now else {
-            removeFileAsync(fileKey: fileKey)
+            removeInvalidFileAsync(fileKey: fileKey, now: now)
             return nil
         }
         let isFresh = freshUntil >= now
@@ -1189,11 +1191,24 @@ nonisolated final class BiliAPIResponseDiskCache: Sendable {
     func waitForPendingWrites() async {
         await withCheckedContinuation { continuation in ioQueue.async { continuation.resume() } }
     }
-    private func removeFileAsync(fileKey: String) {
-        state.withLock { $0.remove(fileKey) }
+    private func removeInvalidFileAsync(fileKey: String, now: Date) {
         ioQueue.async { [weak self] in
             guard let self else { return }
-            try? FileManager.default.removeItem(at: self.directoryURL.appending(path: fileKey))
+            // A queued store may have replaced the file since the synchronous read.
+            let url = self.directoryURL.appending(path: fileKey)
+            do {
+                let current = try Data(contentsOf: url, options: .mappedIfSafe)
+                if current.count > Self.headerSize,
+                   Self.readDouble(from: current, offset: 8) >= now.timeIntervalSinceReferenceDate {
+                    return
+                }
+                try FileManager.default.removeItem(at: url)
+            } catch CocoaError.fileReadNoSuchFile {
+                // The system may purge files from the caches directory.
+            } catch {
+                return
+            }
+            self.state.withLock { $0.remove(fileKey) }
         }
     }
     private func ensureDirectoryOnIOQueue() {
