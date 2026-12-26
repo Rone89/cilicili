@@ -284,15 +284,7 @@ nonisolated enum PlaybackCDNProbeService {
         let candidates = scope.candidates
         let hasRealPlaybackURLs = !playbackURLs.isEmpty
         switch depth {
-        case .latencyOnly:
-            return sortedResults(
-                await runBoundedProbes(
-                    candidates: candidates, maxConcurrency: latencyProbeMaxConcurrency,
-                    operation: {
-                        await probe($0, addressFamilyPreference: addressFamilyPreference, playbackURLs: playbackURLs,
-                            rangeByteLength: 1, timeout: timeout)
-                    }, onProgress: onProgress))
-        case .adaptiveThroughput:
+        case .latencyOnly, .adaptiveThroughput:
             let rankedStage1 = sortedResults(
                 await runBoundedProbes(
                     candidates: candidates, maxConcurrency: latencyProbeMaxConcurrency,
@@ -300,7 +292,7 @@ nonisolated enum PlaybackCDNProbeService {
                         await probe($0, addressFamilyPreference: addressFamilyPreference, playbackURLs: playbackURLs,
                             rangeByteLength: 1, timeout: timeout)
                     }, onProgress: onProgress))
-            guard hasRealPlaybackURLs, !Task.isCancelled else { return rankedStage1 }
+            guard depth == .adaptiveThroughput, hasRealPlaybackURLs, !Task.isCancelled else { return rankedStage1 }
             let topCandidates = Array(
                 rankedStage1.filter(\.isActionableForPlaybackRecommendation).prefix(adaptiveThroughputCandidateLimit))
             guard !topCandidates.isEmpty else { return rankedStage1 }
@@ -377,27 +369,28 @@ nonisolated enum PlaybackCDNProbeService {
             }
         }
     }
-    private static func runBoundedProbes(candidates: [PlaybackCDNPreference], maxConcurrency: Int,
+    static func runBoundedProbes(candidates: [PlaybackCDNPreference], maxConcurrency: Int,
         operation: @escaping @Sendable (PlaybackCDNPreference) async -> PlaybackCDNProbeResult,
         onProgress: (@Sendable (PlaybackCDNProbeResult) async -> Void)? = nil) async -> [PlaybackCDNProbeResult] {
-        guard !candidates.isEmpty else { return [] }
+        guard !Task.isCancelled, !candidates.isEmpty else { return [] }
         let limit = max(1, min(maxConcurrency, candidates.count))
         return await withTaskGroup(of: PlaybackCDNProbeResult.self) { group in
             var nextIndex = 0
             while nextIndex < limit {
                 let candidate = candidates[nextIndex]
                 nextIndex += 1
-                group.addTask(priority: .utility) { await operation(candidate) }
+                _ = group.addTaskUnlessCancelled(priority: .utility) { await operation(candidate) }
             }
             var results = [PlaybackCDNProbeResult]()
             results.reserveCapacity(candidates.count)
             for await result in group {
+                guard !Task.isCancelled else { break }
                 results.append(result)
                 if let onProgress { await onProgress(result) }
                 if !Task.isCancelled, nextIndex < candidates.count {
                     let candidate = candidates[nextIndex]
                     nextIndex += 1
-                    group.addTask(priority: .utility) { await operation(candidate) }
+                    _ = group.addTaskUnlessCancelled(priority: .utility) { await operation(candidate) }
                 }
             }
             return results
