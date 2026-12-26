@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1237`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1238`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 02 游客空间凭据隔离，Build 1238）
+- **分支与提交**　`main`，基于 `6dc5572d` 的本地提交 `fix(uploader): keep account credentials out of guest space requests`，未推送。
+- **已完成**　恢复空间概览游客与账号用途判断，统一空间资料上下文的匿名 Cookie 和访问密钥隔离，覆盖投稿、动态和关系查询。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，40/40 空间及 UP 主契约用例通过，原失败的游客用例增加了全部请求与资料上下文检查。
+- **待办**　按已有刷新轮换和下播截止规则修复直播分页测试。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 01 保留响应截止时间，Build 1237）
 - **分支与提交**　`main`，基于 `c3b4ca7c` 的本地提交 `fix(cache): preserve response deadlines across cache tiers`，未推送。

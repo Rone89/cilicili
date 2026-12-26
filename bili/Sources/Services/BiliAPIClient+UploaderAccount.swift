@@ -533,7 +533,7 @@ extension BiliAPIClient {
         try Task.checkCancellation()
         let current = await MainActor.run { UploaderSpaceRequestIdentity(self.requestSnapshot()) }
         guard mid > 0, UploaderSpaceRequestIdentity(snapshot) == current else { throw BiliAPIError.missingPayload }
-        return snapshot.isLoggedIn && snapshot.isAccountPurposeEnabled && !snapshot.guestModeEnabled
+        return snapshot.isLoggedIn && snapshot.allowsUploaderCredentials
             ? snapshot.cookieHeader : snapshot.anonymousCookieHeader
     }
     func fetchSpaceFavoriteFolders(mid: Int, snapshot: RequestSnapshot) async throws -> UploaderSpaceFavoriteGroup {
@@ -583,7 +583,7 @@ extension BiliAPIClient {
         var fields = ["build": profile.build, "version": profile.appVersion, "c_locale": "zh_CN", "s_locale": "zh_CN",
             "channel": profile.channel, "mobi_app": profile.mobiApp, "platform": profile.platform,
             "statistics": profile.statistics, "vmid": String(mid)]
-        let usesAccount = snapshot.isLoggedIn
+        let usesAccount = snapshot.isLoggedIn && snapshot.allowsUploaderCredentials
         if usesAccount, let accessKey = snapshot.appAccessKey, !accessKey.isEmpty { fields["access_key"] = accessKey }
         let cookie = usesAccount ? snapshot.cookieHeader : snapshot.anonymousCookieHeader
         let overview: UploaderSpaceOverview = try await getPayload(
@@ -917,7 +917,7 @@ extension BiliAPIClient {
             guard folderID > 0, UploaderSpaceRequestIdentity(snapshot) == current else {
                 throw BiliAPIError.missingPayload
             }
-            cookieHeader = snapshot.isLoggedIn && snapshot.isAccountPurposeEnabled && !snapshot.guestModeEnabled
+            cookieHeader = snapshot.isLoggedIn && snapshot.allowsUploaderCredentials
                 ? snapshot.cookieHeader : snapshot.anonymousCookieHeader
         } else {
             let context = await accountLibraryRequestContext(purpose: .interaction)

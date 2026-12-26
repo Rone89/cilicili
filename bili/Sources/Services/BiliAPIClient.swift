@@ -509,6 +509,8 @@ nonisolated final class BiliAPIClient: @unchecked Sendable {
         self.webPagePlayInfoStreamFetch = webPagePlayInfoStreamFetch
     }
     struct RequestSnapshot: Sendable {
+        var allowsUploaderCredentials: Bool { isAccountPurposeEnabled && !guestModeEnabled }
+
         let cookieHeader, anonymousCookieHeader: String
         let appAccessKey: String?
         let homeRecommendIdentityKey: String
@@ -786,6 +788,9 @@ nonisolated extension BiliAPIClient {
     func uploaderProfileRequestContext() async -> (cookieHeader: String, anonymousCookieHeader: String,
         appAccessKey: String?, isLoggedIn: Bool) {
         let s = requestSnapshot()
+        guard s.allowsUploaderCredentials else {
+            return (s.anonymousCookieHeader, s.anonymousCookieHeader, nil, false)
+        }
         return (s.cookieHeader, s.anonymousCookieHeader, s.appAccessKey, s.isLoggedIn)
     }
     func transportSession() -> URLSession { session }

@@ -4765,8 +4765,17 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         let model = UploaderViewModel(seedOwner: VideoOwner(mid: 1001, name: "用户", face: nil), api: api)
         await model.loadInitial()
         let request = try XCTUnwrap(recorder.request)
-        XCTAssertNil(Self.queryValues(for: request)["access_key"])
-        XCTAssertFalse(request.value(forHTTPHeaderField: "Cookie")?.contains("SESSDATA") == true)
+        XCTAssertEqual(request.url?.path, "/x/v2/space")
+        for sent in recorder.requests {
+            XCTAssertNil(Self.queryValues(for: sent)["access_key"])
+            let cookies = sent.value(forHTTPHeaderField: "Cookie") ?? ""
+            XCTAssertFalse(cookies.contains("SESSDATA"))
+            XCTAssertFalse(cookies.contains("DedeUserID"))
+        }
+        let context = await api.uploaderProfileRequestContext()
+        XCTAssertEqual(context.cookieHeader, context.anonymousCookieHeader)
+        XCTAssertNil(context.appAccessKey)
+        XCTAssertFalse(context.isLoggedIn)
         XCTAssertFalse(model.isOwnSpace)
         XCTAssertFalse(model.canChangeRelation)
     }
