@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1193`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1194`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第三轮 02 弹幕与独立服务拆分，Build 1194）
+- **分支与提交**　`main`，基于 `cc6ebb78` 的本地提交 `refactor(services): separate protobuf, playlist and SponsorBlock from danmaku`，未推送。
+- **已完成**　从 DanmakuService 迁出协议基础类型、听视频编解码、赞助片段模型、远程服务及本地检测。未放宽访问权限。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，除空行、import 和 MARK 外，2487 行代码按原顺序一致。提取真实分类与合并函数，Mac XCTest 验证分类、重叠优先级和置信度过滤。
+- **待办**　继续处理片段缓存容量问题。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第三轮 01 HLS 续传缓冲区，Build 1193）
 - **分支与提交**　`main`，基于 `d4edcd86` 的本地提交 `refactor(hls): share byte accounting and flushing across resumed streams`，未推送。
