@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1229`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1232`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第六轮 10 HLS 共享构建归属，Build 1232）
+- **分支与提交**　`main`，基于 `293ffe54` 的本地提交 `fix(hls): guard pending build ownership against joiner cancellation and invalidation`，未推送。
+- **已完成**　`HLSRenditionCache` 与 `HLSBridgeRoutePlanCache` 加入等待者自身取消与构建身份校验：单个等待者取消不再清掉仍在运行的共享任务，`removeAll` 后迟到的旧构建/救援构建不再覆盖替代构建或回写失效缓存及 `syncMirror`。新增 `LocalHLSCacheCancellationTests`。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功（改动文件 0 警告）；Mac 提取生产 `HLSCachePendingWaiter` 与归属状态机运行 3/3 场景通过（等待者取消保留共享任务、失活后旧构建不污染替代项与同步镜像、真实构建失败正常清理重试）。
+- **待办**　继续处理直播 `LiveHLSSegmentPrefetchStore` 失效代次隔离。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第六轮 09 视频分片磁盘缓存，Build 1229）
 - **分支与提交**　`main`，基于 `e99e2328` 的本地提交 `fix(cache): share disk index and directory purge recovery in VideoRangeCache`，未推送。

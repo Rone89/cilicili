@@ -73,9 +73,13 @@ actor HLSRenditionCache {
     private var pendingBuilds: [String: PendingBuild] = [:]
     private var storeCountSinceDiskTrim = 0
     private var diskTrimTask: Task<Void, Never>?
-    init() {
-        rootURL = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent(
-            "HLSRenditionCache-v2", isDirectory: true)
+    init(rootURL: URL? = nil) {
+        if let rootURL {
+            self.rootURL = rootURL
+        } else {
+            self.rootURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("HLSRenditionCache-v2", isDirectory: true)
+        }
     }
     func cachedOrBuild(for key: String, builder: @escaping @Sendable () async throws -> HLSRendition) async throws -> (
         rendition: HLSRendition, state: State) {
@@ -94,15 +98,17 @@ actor HLSRenditionCache {
                 let (rendition, rescued) = try await HLSCachePendingWaiter.race(
                     existing: pendingBuild.task, rescue: rescueTask)
                 if rescued {
-                    if pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
-                    let now = Date()
-                    memory.insert(rendition, for: key, date: now)
-                    storePersistedEntry(PersistedEntry(date: now, rendition: rendition), for: key)
+                    if pendingBuilds[key]?.id == pendingBuild.id {
+                        pendingBuilds[key] = nil
+                        let now = Date()
+                        memory.insert(rendition, for: key, date: now)
+                        storePersistedEntry(PersistedEntry(date: now, rendition: rendition), for: key)
+                    }
                     return (rendition, .miss)
                 }
                 return (rendition, .pending)
             } catch {
-                if pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
+                if !Task.isCancelled, pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
                 throw error
             }
         }
@@ -110,17 +116,22 @@ actor HLSRenditionCache {
         pendingBuilds[key] = pendingBuild
         do {
             let rendition = try await pendingBuild.task.value
-            pendingBuilds[key] = nil
-            let now = Date()
-            memory.insert(rendition, for: key, date: now)
-            storePersistedEntry(PersistedEntry(date: now, rendition: rendition), for: key)
+            if pendingBuilds[key]?.id == pendingBuild.id {
+                pendingBuilds[key] = nil
+                let now = Date()
+                memory.insert(rendition, for: key, date: now)
+                storePersistedEntry(PersistedEntry(date: now, rendition: rendition), for: key)
+            }
             return (rendition, .miss)
         } catch {
-            pendingBuilds[key] = nil
+            if pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
             throw error
         }
     }
     func removeAll() {
+        diskTrimTask?.cancel()
+        diskTrimTask = nil
+        storeCountSinceDiskTrim = 0
         pendingBuilds.values.forEach { $0.task.cancel() }
         pendingBuilds.removeAll()
         memory.removeAll()
@@ -376,21 +387,28 @@ actor HLSBridgeRoutePlanCache {
             do {
                 let plan = try await HLSCachePendingWaiter.value(
                     of: pendingBuild.task, timeout: joinTimeout)
-                recordSyncPlan(plan, for: key)
+                if pendingBuilds[key]?.id == pendingBuild.id {
+                    recordSyncPlan(plan, for: key)
+                }
                 return (plan, .pending)
             } catch HLSCachePendingWaiter.Timeout.timedOut {
                 let rescueTask = Task.detached(priority: .userInitiated) { try await builder() }
                 let (plan, rescued) = try await HLSCachePendingWaiter.race(
                     existing: pendingBuild.task, rescue: rescueTask)
-                recordSyncPlan(plan, for: key)
                 if rescued {
-                    if pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
-                    memory.insert(plan, for: key)
+                    if pendingBuilds[key]?.id == pendingBuild.id {
+                        pendingBuilds[key] = nil
+                        memory.insert(plan, for: key)
+                        recordSyncPlan(plan, for: key)
+                    }
                     return (plan, .skippedPending)
+                }
+                if pendingBuilds[key]?.id == pendingBuild.id {
+                    recordSyncPlan(plan, for: key)
                 }
                 return (plan, .pending)
             } catch {
-                if pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
+                if !Task.isCancelled, pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
                 throw error
             }
         }
@@ -398,12 +416,14 @@ actor HLSBridgeRoutePlanCache {
         pendingBuilds[key] = pendingBuild
         do {
             let plan = try await pendingBuild.task.value
-            pendingBuilds[key] = nil
-            memory.insert(plan, for: key)
-            recordSyncPlan(plan, for: key)
+            if pendingBuilds[key]?.id == pendingBuild.id {
+                pendingBuilds[key] = nil
+                memory.insert(plan, for: key)
+                recordSyncPlan(plan, for: key)
+            }
             return (plan, .miss)
         } catch {
-            pendingBuilds[key] = nil
+            if pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
             throw error
         }
     }
@@ -420,9 +440,11 @@ actor HLSBridgeRoutePlanCache {
         pendingBuilds[key] = pendingBuild
         do {
             let plan = try await pendingBuild.task.value
-            if pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
-            memory.insert(plan, for: key)
-            recordSyncPlan(plan, for: key)
+            if pendingBuilds[key]?.id == pendingBuild.id {
+                pendingBuilds[key] = nil
+                memory.insert(plan, for: key)
+                recordSyncPlan(plan, for: key)
+            }
             return .miss
         } catch {
             if pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
@@ -459,8 +481,9 @@ actor HLSBridgeRoutePlanCache {
             removedKeys.append(key)
         }
         if !removedKeys.isEmpty {
+            let keysToRemove = removedKeys
             syncMirror.withLock { map in
-                for key in removedKeys { map.removeValue(forKey: key) }
+                for key in keysToRemove { map.removeValue(forKey: key) }
             }
         }
     }
