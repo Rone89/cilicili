@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1176`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1177`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,28 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：P5-B 2,600～2,840 行热点大文件无损模块化拆分——将 `HLSRemoteRangeStreaming`、`VideoDetailRelatedCollectionViewHost` 与 `CommentSharedPresentation` 拆解为 8 个 `<= 1,740` 行模块文件，Build 1177）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1177`。
+- **已实现改动**（8,188 行核心流媒体分片、详情相关推荐宿主与共享评论展示源码 1:1 零行为变更无损拆分，全仓最大单体文件上限从 `2,840` 行压降至 `2,579` 行，全仓不再有任何 `>= 2,600` 行单体文件）：
+  1. **`bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift`（2,840 行 → 3 个文件，仅 7 处最小可见性放宽）**：
+     - `HLSBridgePoliciesAndMetrics.swift`（`665` 行）：故障分类/原因、拉取策略、启动与缓存指标、`HLSProxyFailureStore`、HTTP 请求/响应编解码与回环端点策略（0 处可见性放宽）；
+     - `HLSRemoteRangeTransportAndSession.swift`（`678` 行）：流式传输协议、首段流式预取通道、候选准备器、`HLSRemoteRangeStreamingSession`、`HLSRemoteRangeStreamHandler` 与 `VideoRangeStreamCacheCollector`；
+     - `HLSRemoteRangeStreaming.swift`（`1,505` 行）：`HLSRemoteRangeStreamer` 核心流式分片与竞速回退引擎。
+  2. **`bili/Sources/Features/VideoDetail/VideoDetailRelatedCollectionViewHost.swift`（2,705 行 → 2 个文件，仅 4 处最小可见性放宽）**：
+     - `VideoDetailDetailCollectionCells.swift`（`967` 行）：详情页上下文/环境/预载状态、摘要块布局策略、`VideoDetailDetailCollectionView` 与 5 个原生摘要/推荐/占位/状态 Cell；
+     - `VideoDetailRelatedCollectionViewHost.swift`（`1,740` 行）：`VideoDetailDetailCollectionViewHost` 及其完整预取、选区菜单与横滑滚动协调器。
+  3. **`bili/Sources/Features/VideoDetail/CommentSharedPresentation.swift`（2,643 行 → 3 个文件，仅 6 处最小可见性放宽）**：
+     - `CommentInteractionAndModeration.swift`（`981` 行）：评论环境键、头像/作者标识、长按菜单、点赞状态库与按钮、举报与审核上下文、`CommentActionCoordinator` 及自由复制/举报 Sheet；
+     - `CommentReplyTreeAndNavigation.swift`（`680` 行）：评论作者主页/对话导航容器、内联回复展开策略与预热器、评论树构建/协调器与翻译状态库；
+     - `CommentSharedPresentation.swift`（`986` 行）：富媒体元数据、可翻译正文、表情预览/分享卡片 Sheet、行距常量、徽章、通用行布局与末尾 `extension View` 对外入口。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1177`）：
+  - **独立代码守恒脚本核验**：与拆分前 `HEAD` 逐行做非空/非 `import` 多重集合比对——归一化 17 处最小可见性后三个域均为 `missing=0, added=0`，业务逻辑 100% 字节级守恒；详情域 `toolbarVisibility(.hidden, for: .tabBar)` 维持 `0` 匹配。
+  - **Release 编译**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`）：`** BUILD SUCCEEDED **`（0 error，0 条 `#MemberImportVisibility` 警告，8 个文件 0 新增 warning）。
+  - **Debug 单元测试**（经用户授权使用已启动的 `iPhone Duo` / `iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：17 套关联测试集 **16 套 100% 通过**（129/131 用例通过，0 新增回归）——`PhaseNineCommentRenderingAndTableOptimizationTests`（19/19）、`CommentPhaseTwoEnhancementTests`（12/12）、`VideoDetailTabSwipeNavigationTests`（12/12）、`VideoDetailCommentDeepLinkResolutionTests`（11/11）、`CommentPhaseOneEnhancementTests`（8/8）、`CommentTypographyTests`（7/7）、`HLSBridgeRemoteFailureTests`（6/6）、`PhaseTwelveHLSStreamingAndViewFanOutOptimizationTests`（6/6）、`HLSCDNNetworkIsolationTests`（5/5）、`VideoDetailOwnerMenuTests`（5/5）、`HLSProxyHTTPResponseBuilderTests`（4/4）、`HLSRemoteRangeResponseValidatorTests`（4/4）、`VideoDetailCommentAuthorIdentityTests`（4/4）、`HLSLoopbackEndpointPolicyTests`（3/3）、`VideoRangeCacheCancellationTests`（3/3）、`HLSProxyFailureStoreTests`（2/2）；`CommentPhaseThreeEnhancementTests`（18/20，仅历史上多次记录的 `testCommentReplyPreviewHydrationPolicyAndHydrator` gRPC 回退存量测试夹具漂移）。
+- **待后续推进与待设备验收**：
+  - 待后续推进：Build `1173`～`1177` 已连续完成 P4-A/B/C 与 P5-A/B 五轮重构，建议优先安装 Build `1177` 至真机 `RCe2027` 集中实测验收；
+  - 待设备验收：Build `1173`（P4-A）至 Build `1177`（P5-B）尚未安装至真机 `RCe2027` 实测。
 
 ### 本轮更新（2026-12-26：P5-A 2,900～3,182 行热点大文件无损模块化拆分——将 `DanmakuSynchronizedLayerView`、`VideoDetailCommentThreadNativeTableViewHost` 与 `AppNativeSheetPresentation` 拆解为 9 个 `<= 1,672` 行模块文件，Build 1176）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1176`。
