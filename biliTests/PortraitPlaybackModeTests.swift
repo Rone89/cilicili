@@ -665,6 +665,7 @@ final class PortraitPlaybackModeTests: XCTestCase {
             return nil
         }
 
+
         let toolbarModel = PortraitFeedTopToolbarModel()
         let counts = try XCTUnwrap(
             PortraitFeedInteractionCounts(
@@ -1333,100 +1334,74 @@ final class PortraitPlaybackModeTests: XCTestCase {
 
     @MainActor func testPortraitFeedNativeGlassBarsResolveDarkTraitAndStayDarkInLightMode() async throws {
         final class StateDriver: ObservableObject {
-            @Published var path: [Int] = [1]
-            @Published var isPortraitDarkChromeActive = true
-            var observedRootScheme: ColorScheme?
+            @Published var path: [Int] = []
             var observedSheetContentScheme: ColorScheme?
-        }
-        struct RootSchemeProbe: View {
-            @Environment(\.colorScheme) private var colorScheme
-            let onReport: (ColorScheme) -> Void
-            var body: some View {
-                Color.white
-                    .onAppear { onReport(colorScheme) }
-                    .onChange(of: colorScheme) { _, next in onReport(next) }
-            }
         }
         struct SheetSchemeProbe: View {
             @Environment(\.appContentColorScheme) private var appContentColorScheme
             let onReport: (ColorScheme?) -> Void
             var body: some View {
-                Color.black
-                    .ignoresSafeArea()
+                Color.black.ignoresSafeArea()
                     .onAppear { onReport(appContentColorScheme) }
                     .onChange(of: appContentColorScheme) { _, next in onReport(next) }
             }
+        }
+        struct RootToolbarProbe: UIViewRepresentable {
+            func makeUIView(context _: Context) -> UIButton {
+                let button = UIButton(type: .system)
+                button.setImage(UIImage(systemName: "house"), for: .normal)
+                return button
+            }
+            func updateUIView(_ uiView: UIButton, context _: Context) {}
         }
         struct RealRootHost: View {
             @ObservedObject var driver: StateDriver
             let toolbarModel: PortraitFeedTopToolbarModel
             let interactionStore: VideoDetailInteractionRenderStore
-            @State private var isPortraitFeedDarkChromeRequested = false
             var body: some View {
-                TabView(selection: .constant(0)) {
-                    Tab("首页", systemImage: "house", value: 0) {
-                        NavigationStack(path: $driver.path) {
-                            RootSchemeProbe { driver.observedRootScheme = $0 }
-                                .toolbarBackground(.hidden, for: .navigationBar)
-                                .toolbarColorScheme(.light, for: .navigationBar)
-                                .navigationDestination(for: Int.self) { _ in
-                                    SheetSchemeProbe { driver.observedSheetContentScheme = $0 }
-                                        .modifier(
-                                            PortraitFeedTopToolbarModifier(
-                                                model: toolbarModel, interactionStore: interactionStore)
-                                        )
-                                        .toolbarBackground(.hidden, for: .navigationBar)
-                                        .toolbarBackground(.hidden, for: .bottomBar)
-                                        .toolbarVisibility(.visible, for: .navigationBar)
-                                        .toolbarVisibility(.visible, for: .bottomBar)
-                                        .toolbarColorScheme(.dark, for: .navigationBar)
-                                        .toolbarColorScheme(.dark, for: .bottomBar)
-                                        .environment(\.colorScheme, driver.isPortraitDarkChromeActive ? .dark : .light)
-                                        .preference(
-                                            key: PortraitFeedDarkNavigationChromePreferenceKey.self,
-                                            value: driver.isPortraitDarkChromeActive)
-                                }
+                NavigationStack(path: $driver.path) {
+                    Color.white.ignoresSafeArea()
+                        .toolbar {
+                            ToolbarItem(placement: .bottomBar) {
+                                RootToolbarProbe().frame(width: 44, height: 44)
+                            }
                         }
-                    }
+                        .navigationTitle("首页")
+                        .toolbarTitleDisplayMode(.inline)
+                        .toolbarVisibility(.visible, for: .navigationBar)
+                        .toolbarVisibility(.visible, for: .bottomBar)
+                        .toolbarColorScheme(.light, for: .bottomBar)
+                        .toolbarColorScheme(.light, for: .navigationBar)
+                        .navigationDestination(for: Int.self) { _ in
+                            PlaybackDetailPageHost(
+                                hidesSystemChrome: .constant(false),
+                                allowsDuoVerticalBarWhileChromeHidden: true,
+                                forcesDarkToolbarAppearance: true,
+                                background: .black,
+                                navigationBarVisibility: .visible,
+                                navigationBarBackgroundVisibility: .hidden,
+                                hidesBackButton: true,
+                                statusBarStyle: .lightContent
+                            ) {
+                                SheetSchemeProbe { driver.observedSheetContentScheme = $0 }
+                                    .modifier(
+                                        PortraitFeedTopToolbarModifier(
+                                            model: toolbarModel, interactionStore: interactionStore))
+                            }
+                            .toolbarBackground(.hidden, for: .bottomBar)
+                            .toolbarVisibility(.visible, for: .bottomBar)
+                            .toolbarColorScheme(.dark, for: .bottomBar)
+                            .environment(\.colorScheme, .dark)
+                        }
                 }
                 .environment(\.visibleHomePageOptions, [.recommend, .popular, .live, .portraitStream])
                 .environment(\.defaultHomePageOption, .recommend)
-                .environment(\.colorScheme, isPortraitFeedDarkChromeRequested ? .dark : .light)
-                .preferredColorScheme(.dark)
-                .onPreferenceChange(PortraitFeedDarkNavigationChromePreferenceKey.self) { requested in
-                    if isPortraitFeedDarkChromeRequested != requested {
-                        isPortraitFeedDarkChromeRequested = requested
-                    }
-                }
+                .environment(\.disablesDuoVerticalBar, true)
                 .environment(\.appContentColorScheme, .light)
+                .preferredColorScheme(.light)
+                .adaptiveDuoFullscreenChrome(isHidden: true, statusBarHidden: false, persistentOverlaysHidden: false)
             }
         }
-
-        let toolbarModel = PortraitFeedTopToolbarModel()
-        toolbarModel.update(
-            isPortraitFeedActive: true, isSwipeFeedMode: true, showsHomePageSwitcher: false, isVisible: true,
-            interactionCounts: nil)
-        let interactionStore = VideoDetailInteractionRenderStore()
-        let driver = StateDriver()
-
-        let host = UIHostingController(
-            rootView: RealRootHost(driver: driver, toolbarModel: toolbarModel, interactionStore: interactionStore))
-        let frame = CGRect(x: 0, y: 0, width: 393, height: 852)
-        let window: UIWindow
-        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
-            window = UIWindow(windowScene: scene)
-            window.frame = frame
-        } else {
-            window = UIWindow(frame: frame)
-        }
-        window.overrideUserInterfaceStyle = .light
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        defer {
-            window.isHidden = true
-            window.rootViewController = nil
-        }
-
         func findNavigationController(in vc: UIViewController) -> UINavigationController? {
             if let nav = vc as? UINavigationController { return nav }
             for child in vc.children {
@@ -1435,97 +1410,110 @@ final class PortraitPlaybackModeTests: XCTestCase {
             return nil
         }
 
-        func collectPlatformGlassViews(in view: UIView, into result: inout [UIView]) {
-            if String(describing: type(of: view)).contains("UIPlatformGlassInteractionView") {
-                result.append(view)
+        func renderedToolbarViews(in nav: UINavigationController, window: UIWindow) -> [UIView] {
+            (nav.topViewController?.toolbarItems ?? []).compactMap(\.customView).filter {
+                $0.window === window && !$0.isHidden && $0.alpha > 0.01 && $0.bounds.width >= 20 && $0.bounds.height >= 20
             }
-            for sub in view.subviews { collectPlatformGlassViews(in: sub, into: &result) }
         }
-
-        func sampleGlassMedianRGB(in window: UIWindow, rect: CGRect) -> (r: Int, g: Int, b: Int, luma: Double, count: Int) {
-            let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
-            let snapshot = renderer.image { _ in
-                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-            }
-            guard let cgImage = snapshot.cgImage else { return (0, 0, 0, 0, 0) }
-            let width = cgImage.width
-            let height = cgImage.height
-            let bytesPerRow = width * 4
-            var rgba = [UInt8](repeating: 0, count: height * bytesPerRow)
-            guard let ctx = CGContext(
-                data: &rgba, width: width, height: height, bitsPerComponent: 8, bytesPerRow: bytesPerRow,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ) else { return (0, 0, 0, 0, 0) }
-            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
-
-            let scale = snapshot.scale
-            let minX = max(0, Int((rect.minX * scale).rounded()))
-            let maxX = min(width - 1, Int((rect.maxX * scale).rounded()))
-            let minY = max(0, Int((rect.minY * scale).rounded()))
-            let maxY = min(height - 1, Int((rect.maxY * scale).rounded()))
-            var samples: [(Int, Int, Int, Double)] = []
-            for y in stride(from: minY, through: maxY, by: 2) {
-                for x in stride(from: minX, through: maxX, by: 2) {
-                    let offset = y * bytesPerRow + x * 4
-                    let r = Int(rgba[offset])
-                    let g = Int(rgba[offset + 1])
-                    let b = Int(rgba[offset + 2])
-                    let luma = (0.2126 * Double(r) + 0.7152 * Double(g) + 0.0722 * Double(b)) / 255.0
-                    if luma > 0.06 && luma < 0.75 {
-                        samples.append((r, g, b, luma))
-                    }
-                }
-            }
-            guard !samples.isEmpty else { return (0, 0, 0, 0, 0) }
-            samples.sort { $0.3 < $1.3 }
-            let m = samples[samples.count / 2]
-            return (m.0, m.1, m.2, m.3, samples.count)
+        let toolbarModel = PortraitFeedTopToolbarModel()
+        toolbarModel.update(
+            isPortraitFeedActive: true, isSwipeFeedMode: true, showsHomePageSwitcher: false, isVisible: true,
+            interactionCounts: nil)
+        let driver = StateDriver()
+        let host = UIHostingController(
+            rootView: RealRootHost(
+                driver: driver, toolbarModel: toolbarModel, interactionStore: VideoDetailInteractionRenderStore()))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let previousWindow = scene.windows.first { $0.isKeyWindow }
+        window.overrideUserInterfaceStyle = .light
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousWindow?.makeKey()
         }
 
         host.view.layoutIfNeeded()
-        try? await Task.sleep(for: .milliseconds(350))
+        try await Task.sleep(for: .milliseconds(350))
         let nav = try XCTUnwrap(findNavigationController(in: host))
+        XCTAssertEqual(nav.navigationBar.traitCollection.userInterfaceStyle, .light)
 
-        var glassViews: [UIView] = []
-        collectPlatformGlassViews(in: nav.view, into: &glassViews)
-        XCTAssertGreaterThanOrEqual(glassViews.count, 5, "Expected top & bottom UIPlatformGlassInteractionView platters")
-        for gv in glassViews {
-            XCTAssertEqual(
-                gv.overrideUserInterfaceStyle, .dark,
-                "Expected UIPlatformGlassInteractionView at \(gv.frame) to override to .dark in Light Mode")
-            XCTAssertEqual(
-                gv.traitCollection.userInterfaceStyle, .dark,
-                "Expected UIPlatformGlassInteractionView at \(gv.frame) to resolve .dark trait in Light Mode")
+        driver.path = [1]
+        try await Task.sleep(for: .milliseconds(450))
+        let toolbarViews = renderedToolbarViews(in: nav, window: window)
+        XCTAssertGreaterThanOrEqual(toolbarViews.count, 3, "Portrait feed must mount three bottom toolbar groups.")
+        XCTAssertTrue(nav.navigationBar.window === window)
+        XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .dark)
+        XCTAssertEqual(nav.navigationBar.traitCollection.userInterfaceStyle, .dark)
+        let toolbarRect = toolbarViews.reduce(CGRect.null) { rect, view in
+            rect.union(view.convert(view.bounds, to: window))
         }
-
-        let navRect = nav.navigationBar.convert(nav.navigationBar.bounds, to: window)
-        let botRect = CGRect(x: 0, y: window.bounds.height - 95, width: window.bounds.width, height: 95)
-        let topSample = sampleGlassMedianRGB(in: window, rect: navRect)
-        let botSample = sampleGlassMedianRGB(in: window, rect: botRect)
-        XCTAssertGreaterThan(topSample.count, 500)
-        XCTAssertGreaterThan(botSample.count, 1000)
-        XCTAssertLessThan(
-            topSample.luma, 0.25,
-            "Top glass rendered milky in Light Mode: RGB(\(topSample.r),\(topSample.g),\(topSample.b)) luma=\(topSample.luma)")
-        XCTAssertLessThan(
-            botSample.luma, 0.25,
-            "Bottom glass rendered milky in Light Mode: RGB(\(botSample.r),\(botSample.g),\(botSample.b)) luma=\(botSample.luma)")
-
-        // appContentColorScheme (used by comments & playback settings sheets) must stay .light.
+        // Sample the actual bars, which can be placed differently on Duo displays.
+        let rendererFormat = UIGraphicsImageRendererFormat()
+        rendererFormat.scale = 1
+        let renderer = UIGraphicsImageRenderer(bounds: window.bounds, format: rendererFormat)
+        var captured = false
+        let image = renderer.image { _ in
+            captured = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        XCTAssertTrue(captured)
+        let cgImage = try XCTUnwrap(image.cgImage)
+        let width = cgImage.width
+        let height = cgImage.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let context = try XCTUnwrap(CGContext(
+            data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        func assertDarkGlass(in region: CGRect, name: String) {
+            let rect = region.intersection(window.bounds).integral
+            XCTAssertFalse(rect.isNull || rect.isEmpty, "\(name) must have visible bounds")
+            guard !rect.isNull, !rect.isEmpty else { return }
+            var luminances = [Double]()
+            for y in stride(from: max(0, Int(rect.minY)), to: min(height, Int(rect.maxY)), by: 2) {
+                for x in stride(from: max(0, Int(rect.minX)), to: min(width, Int(rect.maxX)), by: 2) {
+                    let offset = (y * width + x) * 4
+                    let r = Double(pixels[offset])
+                    let g = Double(pixels[offset + 1])
+                    let b = Double(pixels[offset + 2])
+                    let luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+                    if luminance > 0.06 && luminance < 0.75 { luminances.append(luminance) }
+                }
+            }
+            XCTAssertGreaterThan(luminances.count, 200, "\(name) must contain visible glass pixels")
+            guard !luminances.isEmpty else { return }
+            luminances.sort()
+            XCTAssertLessThan(luminances[luminances.count / 2], 0.25, "\(name) glass must remain dark")
+        }
+        assertDarkGlass(in: nav.navigationBar.convert(nav.navigationBar.bounds, to: window), name: "Navigation bar")
+        assertDarkGlass(in: toolbarRect, name: "Toolbar")
+        // Sheets continue to use the app's light content appearance.
         XCTAssertEqual(driver.observedSheetContentScheme, .light)
 
-        // When leaving portrait feed dark chrome, outer TabView/NavigationStack must immediately restore Light Mode.
-        driver.isPortraitDarkChromeActive = false
-        try? await Task.sleep(for: .milliseconds(350))
-        var restoredGlassViews: [UIView] = []
-        collectPlatformGlassViews(in: nav.view, into: &restoredGlassViews)
-        XCTAssertFalse(restoredGlassViews.isEmpty)
-        for gv in restoredGlassViews {
-            XCTAssertEqual(
-                gv.traitCollection.userInterfaceStyle, .light,
-                "Expected glass platters to restore to .light after exiting portrait feed dark chrome")
+        driver.path = []
+        let deadline = ContinuousClock.now + .seconds(3)
+        while (nav.viewControllers.count != 1 || nav.transitionCoordinator != nil
+            || nav.navigationBar.window !== window
+            || nav.navigationBar.traitCollection.userInterfaceStyle != .light
+            || renderedToolbarViews(in: nav, window: window).isEmpty), ContinuousClock.now < deadline
+        {
+            try await Task.sleep(for: .milliseconds(20))
+            window.layoutIfNeeded()
+            nav.navigationBar.updateTraitsIfNeeded()
         }
+        XCTAssertEqual(nav.viewControllers.count, 1)
+        XCTAssertNil(nav.transitionCoordinator)
+        XCTAssertTrue(nav.navigationBar.window === window)
+        XCTAssertEqual(nav.navigationBar.traitCollection.userInterfaceStyle, .light)
+        let restoredToolbarViews = renderedToolbarViews(in: nav, window: window)
+        XCTAssertFalse(restoredToolbarViews.isEmpty, "The root bottom toolbar must be mounted after pop.")
+        for view in restoredToolbarViews {
+            XCTAssertEqual(view.traitCollection.userInterfaceStyle, .light)
+        }
+
     }
 
     func testPortraitFeedHasCompleteMetadataSkipsRedundantDetailRefetchForStoryItems() {
