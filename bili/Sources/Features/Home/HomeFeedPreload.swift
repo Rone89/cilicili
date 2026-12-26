@@ -272,66 +272,40 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         let video: VideoItem
         let index: Int
     }
-    private static let stableVisiblePreloadDelayNanoseconds: UInt64 = 160_000_000
-    private static let cellularStableVisiblePreloadDelayNanoseconds: UInt64 = 200_000_000
     private static let stableVisibleSecondaryStaggerNanoseconds: UInt64 = 45_000_000
-    private static let stableVisiblePreloadLimit = 64
-    private static let cellularStableVisiblePreloadLimit = 32
-    private static let stableVisibleRoutePlanLimit = 36
-    private static let cellularStableVisibleRoutePlanLimit = 28
-    private static let stableVisibleRoutePlanPerBatchLimit = 6
-    private static let cellularStableVisibleRoutePlanPerBatchLimit = 4
-    private static let stableVisibleViewportBatchLimit = 8
-    private static let cellularStableVisibleViewportBatchLimit = 4
     private static let belowFoldLookaheadSpan = 4
     private static let pressedPreloadCooldown: CFTimeInterval = 2.0
 
-    nonisolated static func stableVisiblePreloadLimit(
-        for environment: PlaybackEnvironment = .current
-    ) -> Int {
-        if !environment.shouldPreferConservativePlayback { return stableVisiblePreloadLimit }
-        if LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment) {
-            return cellularStableVisiblePreloadLimit
+    private nonisolated struct VisibleBudget: Sendable {
+        let preload, routePlans, routePlansPerBatch, viewportBatch: Int
+
+        static func resolve(_ environment: PlaybackEnvironment) -> Self {
+            if !environment.shouldPreferConservativePlayback {
+                return Self(preload: 64, routePlans: 36, routePlansPerBatch: 6, viewportBatch: 8)
+            }
+            if LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment) {
+                return Self(preload: 32, routePlans: 28, routePlansPerBatch: 4, viewportBatch: 4)
+            }
+            return Self(preload: 0, routePlans: 0, routePlansPerBatch: 0, viewportBatch: 0)
         }
-        return 0
     }
 
-    nonisolated static func stableVisibleRoutePlanLimit(
-        for environment: PlaybackEnvironment = .current
-    ) -> Int {
-        if !environment.shouldPreferConservativePlayback { return stableVisibleRoutePlanLimit }
-        if LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment) {
-            return cellularStableVisibleRoutePlanLimit
-        }
-        return 0
+    nonisolated static func stableVisiblePreloadLimit(for environment: PlaybackEnvironment = .current) -> Int {
+        VisibleBudget.resolve(environment).preload
     }
-
-    nonisolated static func stableVisibleRoutePlanPerBatchLimit(
-        for environment: PlaybackEnvironment = .current
-    ) -> Int {
-        if !environment.shouldPreferConservativePlayback { return stableVisibleRoutePlanPerBatchLimit }
-        if LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment) {
-            return cellularStableVisibleRoutePlanPerBatchLimit
-        }
-        return 0
+    nonisolated static func stableVisibleRoutePlanLimit(for environment: PlaybackEnvironment = .current) -> Int {
+        VisibleBudget.resolve(environment).routePlans
     }
-
-    nonisolated static func stableVisibleViewportBatchLimit(
-        for environment: PlaybackEnvironment = .current
-    ) -> Int {
-        if !environment.shouldPreferConservativePlayback { return stableVisibleViewportBatchLimit }
-        if LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment) {
-            return cellularStableVisibleViewportBatchLimit
-        }
-        return 0
+    nonisolated static func stableVisibleRoutePlanPerBatchLimit(for environment: PlaybackEnvironment = .current) -> Int {
+        VisibleBudget.resolve(environment).routePlansPerBatch
     }
-
+    nonisolated static func stableVisibleViewportBatchLimit(for environment: PlaybackEnvironment = .current) -> Int {
+        VisibleBudget.resolve(environment).viewportBatch
+    }
     nonisolated static func stableVisiblePreloadDelayNanoseconds(
         for environment: PlaybackEnvironment = .current
     ) -> UInt64 {
-        environment.networkClass == .cellular
-            ? cellularStableVisiblePreloadDelayNanoseconds
-            : stableVisiblePreloadDelayNanoseconds
+        environment.networkClass == .cellular ? 200_000_000 : 160_000_000
     }
     private var pressedPreloadTimestamps = [String: CFTimeInterval]()
     private var stableVisibleCandidates = [String: StableCandidate]()
@@ -422,8 +396,8 @@ struct HomeFeedImageLookaheadRequest: Equatable {
     nonisolated static func shouldWarmRoutePlanForStableVisibleCard(
         routePlanWarmedCount: Int, positionInViewportBatch: Int = 0, environment: PlaybackEnvironment = .current
     ) -> Bool {
-        positionInViewportBatch < stableVisibleRoutePlanPerBatchLimit(for: environment)
-            && routePlanWarmedCount < stableVisibleRoutePlanLimit(for: environment)
+        let budget = VisibleBudget.resolve(environment)
+        return positionInViewportBatch < budget.routePlansPerBatch && routePlanWarmedCount < budget.routePlans
     }
     private static var isActivePlaybackRunning: Bool {
         guard let player = ActivePlaybackCoordinator.shared.currentActivePlayer() else { return false }

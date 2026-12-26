@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1256`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1257`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 16 首页预加载预算，Build 1257）
+- **分支与提交**　`main`，基于 `60856d27` 的本地提交 `refactor(home): resolve visible preload limits in one nonisolated policy`，未推送。
+- **已完成**　将首页预加载、路由计划和视口批量限制合并为同一组纯值，保持网络、低电量和延迟策略，路由预热只解析一次预算。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，首页集合、视口分页与蜂窝预热共 12/12 通过，文件原 10 条主线程隔离警告消除。
+- **待办**　检查直播弹幕连接与心跳任务的所有权。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 15 Foundation 磁盘缓存复核，Build 1256）
 - **分支与提交**　`main`，基于 `6a8e8bc1` 的本地提交 `test(cache): verify URLCache removal after disk usage settles`，未推送。
