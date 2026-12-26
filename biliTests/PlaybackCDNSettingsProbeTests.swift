@@ -109,6 +109,22 @@ final class PlaybackCDNSettingsProbeTests: XCTestCase {
             XCTFail("Expected cancellation")
         } catch is CancellationError {}
     }
+    @MainActor func testCustomHostDraftNormalizesRejectsAndClearsWithoutChangingSelection() throws {
+        let suite = "PlaybackCDNSettingsProbeTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let library = LibraryStore(userDefaults: defaults)
+        XCTAssertEqual(library.applyPlaybackCustomCDNHostDraft(" https://CDN.Example.com/video "), "cdn.example.com")
+        XCTAssertEqual(library.playbackCDNPreference, .custom)
+        library.setPlaybackCDNPreference(.ali)
+        XCTAssertNil(library.applyPlaybackCustomCDNHostDraft("bad host"))
+        XCTAssertEqual(library.playbackCustomCDNHost, "cdn.example.com")
+        XCTAssertEqual(library.playbackCDNPreference, .ali)
+        XCTAssertEqual(library.applyPlaybackCustomCDNHostDraft("  "), "")
+        XCTAssertNil(library.playbackCustomCDNHost)
+        XCTAssertEqual(library.playbackCDNPreference, .ali)
+    }
+
     @MainActor func testPreviouslyRecordedVideoIsAvailableAfterStoreRestoration() throws {
         let suite = "PlaybackCDNSettingsProbeTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

@@ -267,18 +267,9 @@ struct MinePlaybackSettingsView: View {
                     "音频不跟随手动 CDN", info: "优先采用纯净备用镜像，可减少部分视频无声。", get: { libraryStore.prefersBackupAudioURL },
                     set: { libraryStore.setPrefersBackupAudioURL($0) })
                 if libraryStore.playbackCDNPreference == .custom {
-                    let trimmedHost = playbackCustomCDNHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let normalizedHost = PlaybackCDNPreference.normalizedCustomHost(playbackCustomCDNHostDraft)
-                    TextField("upos-sz-mirrorali.bilivideo.com", text: $playbackCustomCDNHostDraft)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).onSubmit(
-                            commitPlaybackCustomCDNHost)
-                    if let normalizedHost {
-                        LabeledContent("自定义 Host", value: normalizedHost).font(.caption).foregroundStyle(.secondary)
-                    } else if !trimmedHost.isEmpty {
-                        MineSettingsLabel("Host 格式无效").font(.caption).foregroundStyle(.orange)
-                    }
-                    Button(action: commitPlaybackCustomCDNHost) { MineSettingsLabel("应用自定义 CDN") }.disabled(
-                        !trimmedHost.isEmpty && normalizedHost == nil)
+                    PlaybackCustomCDNHostFields(
+                        draft: $playbackCustomCDNHostDraft, libraryStore: libraryStore, hostLabel: "自定义 Host",
+                        saveTitle: "应用自定义 CDN", clearTitle: "应用自定义 CDN")
                 }
                 MineSettingsMenuPicker(
                     "CDN 自动测速",
@@ -595,17 +586,29 @@ struct MinePlaybackSettingsView: View {
     private func refreshPlaybackURLPreferenceSnapshots() {
         playbackURLPreferenceSnapshots = PlaybackURLPreferenceStore.shared.rankedSnapshots(limit: 8)
     }
-    private func commitPlaybackCustomCDNHost() {
-        let trimmedHost = playbackCustomCDNHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedHost.isEmpty else {
-            playbackCustomCDNHostDraft = ""
-            libraryStore.setPlaybackCustomCDNHost(nil)
-            return
+}
+
+private struct PlaybackCustomCDNHostFields: View {
+    @Binding var draft: String
+    let libraryStore: LibraryStore
+    let hostLabel, saveTitle, clearTitle: String
+
+    var body: some View {
+        let isEmpty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let normalized = PlaybackCDNPreference.normalizedCustomHost(draft)
+        TextField("upos-sz-mirrorali.bilivideo.com", text: $draft)
+            .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).onSubmit(commit)
+        if let normalized {
+            LabeledContent(hostLabel, value: normalized).font(.caption).foregroundStyle(.secondary)
+        } else if !isEmpty {
+            MineSettingsLabel("Host 格式无效").font(.caption).foregroundStyle(.orange)
         }
-        guard let normalizedHost = PlaybackCDNPreference.normalizedCustomHost(trimmedHost) else { return }
-        playbackCustomCDNHostDraft = normalizedHost
-        libraryStore.setPlaybackCustomCDNHost(normalizedHost)
-        libraryStore.setPlaybackCDNPreference(.custom)
+        Button(action: commit) { MineSettingsLabel(isEmpty ? clearTitle : saveTitle) }
+            .disabled(!isEmpty && normalized == nil)
+    }
+
+    private func commit() {
+        if let accepted = libraryStore.applyPlaybackCustomCDNHostDraft(draft) { draft = accepted }
     }
 }
 
@@ -687,18 +690,6 @@ struct MinePlaybackSettingsView: View {
             isProbing = false
             probeMessage = "已停止测速（已完成 \(completedCount)/\(totalCount)）"
         }
-    }
-    func commitCustomHost(libraryStore: LibraryStore) {
-        let trimmed = customHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            customHostDraft = ""
-            libraryStore.setPlaybackCustomCDNHost(nil)
-            return
-        }
-        guard let normalized = PlaybackCDNPreference.normalizedCustomHost(trimmed) else { return }
-        customHostDraft = normalized
-        libraryStore.setPlaybackCustomCDNHost(normalized)
-        libraryStore.setPlaybackCDNPreference(.custom)
     }
     func result(for preference: PlaybackCDNPreference, libraryStore: LibraryStore) -> PlaybackCDNProbeResult? {
         liveResultsByPreference[preference]
@@ -825,25 +816,11 @@ struct PlaybackCDNSelectionSettingsView: View {
         }
     }
     private var customSection: some View {
-        let trimmed = viewModel.customHostDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalized = PlaybackCDNPreference.normalizedCustomHost(viewModel.customHostDraft)
-        return Section {
+        Section {
             if PlaybackCDNPreference.custom.isManualHost { cdnRow(for: .custom) }
-            TextField("upos-sz-mirrorali.bilivideo.com", text: $viewModel.customHostDraft).textInputAutocapitalization(
-                .never
-            ).autocorrectionDisabled().keyboardType(.URL).onSubmit {
-                viewModel.commitCustomHost(libraryStore: libraryStore)
-            }
-            if let normalized {
-                LabeledContent("规范 Host", value: normalized).font(.caption).foregroundStyle(.secondary)
-            } else if !trimmed.isEmpty {
-                MineSettingsLabel("Host 格式无效").font(.caption).foregroundStyle(.orange)
-            }
-            Button {
-                viewModel.commitCustomHost(libraryStore: libraryStore)
-            } label: {
-                MineSettingsLabel(trimmed.isEmpty ? "清除自定义 CDN" : "保存并启用自定义 CDN")
-            }.disabled(!trimmed.isEmpty && normalized == nil)
+            PlaybackCustomCDNHostFields(
+                draft: $viewModel.customHostDraft, libraryStore: libraryStore, hostLabel: "规范 Host",
+                saveTitle: "保存并启用自定义 CDN", clearTitle: "清除自定义 CDN")
         } header: {
             MineSettingsSectionHeader(PlaybackCDNGroup.custom.title, info: PlaybackCDNGroup.custom.footer)
         }

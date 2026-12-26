@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1207`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1208`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第四轮 06 自定义 CDN 表单，Build 1208）
+- **分支与提交**　`main`，基于 `b275a9a9` 的本地提交 `refactor(settings): share CDN host editing and validation`，未推送。
+- **已完成**　两个设置页共用输入、校验和保存逻辑，保留各自文案。非法输入不覆盖有效配置，清空不改变所选线路。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 提取规范化及保存方法，使用独立 UserDefaults 和简化存储验证有效地址、非法输入与清除。
+- **待办**　待检查表单键盘提交及按钮交互。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第四轮 05 测速结果合并，Build 1207）
 - **分支与提交**　`main`，基于 `750ddde2` 的本地提交 `refactor(cdn): share ranked result merging across probes and settings`，未推送。

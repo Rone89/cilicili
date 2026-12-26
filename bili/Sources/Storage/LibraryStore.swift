@@ -1073,8 +1073,15 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         clearTemporaryPlaybackCDNAvoidance()
         userDefaults.set(preference.rawValue, forKey: Self.playbackCDNPreferenceKey)
     }
-    func setPlaybackCustomCDNHost(_ host: String?) {
-        let normalizedHost = PlaybackCDNPreference.normalizedCustomHost(host)
+    /// Invalid drafts stay editable. Clearing the host keeps the current selection.
+    func applyPlaybackCustomCDNHostDraft(_ draft: String) -> String? {
+        let normalized = PlaybackCDNPreference.normalizedCustomHost(draft)
+        guard normalized != nil || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        storePlaybackCustomCDNHost(normalized)
+        if normalized != nil { setPlaybackCDNPreference(.custom) }
+        return normalized ?? ""
+    }
+    private func storePlaybackCustomCDNHost(_ normalizedHost: String?) {
         guard playbackCustomCDNHost != normalizedHost else { return }
         playbackCustomCDNHost = normalizedHost
         clearTemporaryPlaybackCDNAvoidance()
