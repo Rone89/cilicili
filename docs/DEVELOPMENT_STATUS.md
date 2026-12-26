@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1189`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1190`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第二轮 03 选流与播放器创建，Build 1190）
+- **分支与提交**　`main`，基于 `7f1932aa` 的本地提交 `refactor(player): unify variant selection and player creation`，未推送。
+- **已完成**　复用选流、空结果清理、续播消费、预热和播放器创建流程。缓存快启仍同步完成，保留非零预算分支的等待和过期检查。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，静态检查选流与首帧后调度只有一份实现。
+- **待办**　继续合并首页菜单。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第二轮 02 本地续播判断，Build 1189）
 - **分支与提交**　`main`，基于 `b6732560` 的本地提交 `refactor(player): share local history decisions across startup paths`，未推送。
