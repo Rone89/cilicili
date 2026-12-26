@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1201`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1202`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第三轮 10 空降助手重试决策，Build 1202）
+- **分支与提交**　`main`，基于 `f702057f` 的本地提交 `refactor(sponsorblock): centralize retry and failover decisions`，未推送。
+- **已完成**　用单一决策代替两组布尔标记，保持单服务三次、多服务各两次上限和 502 特例。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 三项策略用例通过，覆盖取消、超时、客户端错误、解码失败、502 及 503。
+- **待办**　待 URLProtocol 端到端测试。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第三轮 09 播放竞速候选评分，Build 1201）
 - **分支与提交**　`main`，基于 `7695ba38` 的本地提交 `perf(playback): score each fallback once per startup race`，未推送。

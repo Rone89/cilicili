@@ -47,6 +47,24 @@ nonisolated final class SponsorBlockSegmentCache: Sendable {
     }
 }
 
+nonisolated enum SponsorBlockRecovery: Equatable {
+    case retry, nextServer, stop
+
+    static func action(for error: Error, serverIndex: Int, serverCount: Int, attempt: Int) -> Self {
+        let failover: Self = serverIndex + 1 < serverCount ? .nextServer : .stop
+        if let urlError = error as? URLError {
+            if urlError.code == .cancelled { return .stop }
+        } else if let apiError = error as? BiliAPIError, case .api(let code, _) = apiError {
+            guard (500...599).contains(code) else { return .stop }
+            if code == 502 && serverCount > 1 { return failover }
+        } else {
+            return error is DecodingError ? failover : .stop
+        }
+        let maxAttempts = serverCount == 1 ? 3 : 2
+        return attempt < maxAttempts ? .retry : failover
+    }
+}
+
 nonisolated final class SponsorBlockService: Sendable {
     static let shared = SponsorBlockService(cache: .shared)
     private let baseURL: URL
@@ -95,11 +113,9 @@ nonisolated final class SponsorBlockService: Sendable {
         } else {
             serverChain = [primaryServer]
         }
-        var lastError: Error = URLError(.unknown)
-        for (index, server) in serverChain.enumerated() {
-            let isLastServer = index == serverChain.count - 1
-            let maxAttempts = (serverChain.count == 1) ? 3 : (isLastServer ? 2 : 2)
-            for attempt in 0..<maxAttempts {
+        servers: for (index, server) in serverChain.enumerated() {
+            var attempt = 1
+            while true {
                 try Task.checkCancellation()
                 do {
                     let segments = try await fetchSkipSegmentsOnce(
@@ -108,33 +124,20 @@ nonisolated final class SponsorBlockService: Sendable {
                     return segments
                 } catch {
                     try Task.checkCancellation()
-                    lastError = error
-                    let shouldRetrySameServer: Bool
-                    let shouldFailover: Bool
-                    if let urlError = error as? URLError {
-                        let nonCancel = urlError.code != .cancelled
-                        shouldRetrySameServer = nonCancel
-                        shouldFailover = nonCancel
-                    } else if let apiError = error as? BiliAPIError, case .api(let code, _) = apiError {
-                        shouldRetrySameServer = (500...599).contains(code) && !(code == 502 && serverChain.count > 1)
-                        shouldFailover = (500...599).contains(code)
-                    } else if error is DecodingError {
-                        shouldRetrySameServer = false
-                        shouldFailover = serverChain.count > 1
-                    } else {
-                        shouldRetrySameServer = false
-                        shouldFailover = false
-                    }
-                    if shouldRetrySameServer, attempt + 1 < maxAttempts {
+                    switch SponsorBlockRecovery.action(
+                        for: error, serverIndex: index, serverCount: serverChain.count, attempt: attempt) {
+                    case .retry:
+                        attempt += 1
                         if retryDelay > .zero { try await Task.sleep(for: retryDelay) }
-                        continue
+                    case .nextServer:
+                        continue servers
+                    case .stop:
+                        throw error
                     }
-                    if !isLastServer && shouldFailover { break }
-                    throw error
                 }
             }
         }
-        throw lastError
+        throw BiliAPIError.invalidURL
     }
     private func fetchSkipSegmentsOnce(
         serverBaseURL: URL, bvid: String, cid: Int, categories: [String]
