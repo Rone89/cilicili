@@ -2,6 +2,35 @@ import Combine
 import SwiftUI
 import UIKit
 
+@MainActor final class RelatedImagePrefetchTasks {
+    private var tasks: [String: (token: UUID, task: Task<Void, Never>)] = [:]
+
+    func contains(_ id: String) -> Bool { tasks[id] != nil }
+
+    @discardableResult
+    func start(_ id: String, load: @escaping @MainActor () async -> Void) -> Task<Void, Never>? {
+        guard !contains(id) else { return nil }
+        let token = UUID()
+        let task = Task(priority: .utility) { [weak self] in
+            defer {
+                // Cancellation can already have released this ID for a new load.
+                if self?.tasks[id]?.token == token { self?.tasks[id] = nil }
+            }
+            guard !Task.isCancelled else { return }
+            await load()
+        }
+        tasks[id] = (token, task)
+        return task
+    }
+
+    func cancel(_ id: String) { tasks.removeValue(forKey: id)?.task.cancel() }
+
+    func cancelAll() {
+        for entry in tasks.values { entry.task.cancel() }
+        tasks.removeAll()
+    }
+}
+
 @MainActor struct VideoDetailDetailCollectionViewHost: UIViewRepresentable {
     let store: VideoDetailRelatedRenderStore
     let detailBVID: String
@@ -145,7 +174,7 @@ import UIKit
         private var cachedNativeExpandedDescriptionLayout: VideoDetailNativeExpandedDescriptionLayout?
         private var cachedNativeCompactEntryLayouts: [VideoDetailSummaryBlockID: VideoDetailNativeCompactEntryLayout] = [:]
         private var lastConfiguredSummarySignatures: [VideoDetailSummaryBlockID: String] = [:]
-        private var prefetchTasksByID: [String: Task<Void, Never>] = [:]
+        private let prefetchTasks = RelatedImagePrefetchTasks()
         private var deferredPrepareTask: Task<Void, Never>?
         private var preparedRowsConfigKey: String = ""
         private var preloadTask: Task<Void, Never>?
@@ -1569,8 +1598,7 @@ import UIKit
         // MARK: - Prefetching
 
         private func cancelAllPrefetchTasks() {
-            for task in prefetchTasksByID.values { task.cancel() }
-            prefetchTasksByID.removeAll()
+            prefetchTasks.cancelAll()
         }
 
         func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
@@ -1582,7 +1610,7 @@ import UIKit
             let relatedLayout = currentRelatedLayout(forWidth: collectionView.bounds.width)
             for indexPath in indexPaths {
                 guard case .relatedVideo(let id) = dataSource.itemIdentifier(for: indexPath),
-                    prefetchTasksByID[id] == nil,
+                    !prefetchTasks.contains(id),
                     let prepared = preparedRow(for: id, layout: relatedLayout, displayScale: displayScale)
                 else { continue }
                 if let primaryURL = prepared.primaryURL,
@@ -1594,10 +1622,7 @@ import UIKit
                 guard let url = prepared.primaryURL ?? prepared.fallbackURL else { continue }
                 let targetPixelSize = prepared.targetPixelSize
 
-                prefetchTasksByID[id] = Task(priority: .utility) { [weak self] in
-                    defer {
-                        Task { @MainActor [weak self] in self?.prefetchTasksByID[id] = nil }
-                    }
+                prefetchTasks.start(id) {
                     _ = await RemoteImageCache.shared.load(
                         url: url, scale: displayScale, targetPixelSize: targetPixelSize, priority: .prefetch)
                 }
@@ -1608,7 +1633,7 @@ import UIKit
             guard let dataSource else { return }
             for indexPath in indexPaths {
                 guard case .relatedVideo(let id) = dataSource.itemIdentifier(for: indexPath) else { continue }
-                prefetchTasksByID.removeValue(forKey: id)?.cancel()
+                prefetchTasks.cancel(id)
             }
         }
 
