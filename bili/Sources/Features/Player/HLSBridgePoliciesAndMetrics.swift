@@ -241,7 +241,7 @@ enum HLSRangeStreamError: LocalizedError {
     }
 }
 
-enum HLSByteRangeFetchStrategy: Sendable {
+nonisolated enum HLSByteRangeFetchStrategy: Sendable {
     case sequential, fastFallback
     nonisolated var isFastFallback: Bool { self == .fastFallback }
     nonisolated var logLabel: String { self == .sequential ? "sequential" : "fastFallback" }

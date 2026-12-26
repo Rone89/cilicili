@@ -623,7 +623,7 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
     }
 }
 
-enum PlaybackDetailContentMetrics {
+nonisolated enum PlaybackDetailContentMetrics {
     static let horizontalPadding: CGFloat = 20
     static let spacing: CGFloat = 10
     static let topPadding: CGFloat = 20

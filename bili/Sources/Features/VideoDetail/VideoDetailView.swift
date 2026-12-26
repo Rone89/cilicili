@@ -10,7 +10,7 @@ enum VideoDetailTheme {
     static let secondarySurface = Color(.tertiarySystemGroupedBackground)
 }
 
-enum VideoDetailSkeletonStyle {
+nonisolated enum VideoDetailSkeletonStyle {
     static let actionStripFillOpacity = 0.92
     static let commentAvatarSize: CGFloat = 38
     static let commentRowVerticalPadding: CGFloat = 9
