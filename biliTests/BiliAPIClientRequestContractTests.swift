@@ -126,10 +126,14 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
             viewModel: model, initialVideo: seed, runtimeSettings: runtime,
             rotationCoordinator: PlaybackRotationCoordinator(), initialContentTab: .detail)
         var summaryHeight: CGFloat = 0
+        var renderedCID: Int?
         let controller = UIHostingController(
             rootView: PgcSummaryRefreshHarness(
                 viewModel: model, gate: container.contentUpdateGate, runtimeSettings: runtime.snapshot,
-                onHeight: { summaryHeight = $0 }
+                onHeight: { height, cid in
+                    summaryHeight = height
+                    renderedCID = cid
+                }
             ).environmentObject(AppDependencies()).environmentObject(api.libraryStore).environmentObject(
                 api.sessionStore))
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -147,13 +151,18 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         for _ in 0..<200 where summaryHeight == 0 { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertGreaterThan(summaryHeight, 0)
         let skeletonHeight = summaryHeight
+        XCTAssertNil(renderedCID)
         XCTAssertTrue(recorder.requests.isEmpty, "The unresolved seed must not race the foreground query")
         let resolved = try await model.fetchFullDetail(identity: model.detailLoadIdentity, priority: .userInitiated)
         // Keep the same parent and model identity, as the production shell does.
         model.detail = seed.mergingFilledValues(from: resolved)
-        for _ in 0..<200 where summaryHeight <= skeletonHeight + 80 { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertGreaterThan(
-            summaryHeight, skeletonHeight + 80, "Season information and actions must replace the skeleton")
+        // Check the mounted view's resolved episode and layout transition. The exact
+        // height delta depends on typography and the compact episode selector.
+        for _ in 0..<200 where renderedCID != 1001 || summaryHeight <= skeletonHeight {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(renderedCID, 1001)
+        XCTAssertGreaterThan(summaryHeight, skeletonHeight, "Season information must replace the skeleton")
         XCTAssertEqual(recorder.requests.count, 1, "The section must reuse the resolved season response")
         XCTAssertEqual(model.detail.cid, 1001)
     }
@@ -5735,16 +5744,17 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
     let viewModel: VideoDetailViewModel
     @ObservedObject var gate: VideoDetailContentUpdateGate
     let runtimeSettings: VideoDetailRuntimeSettingsSnapshot
-    let onHeight: (CGFloat) -> Void
+    let onHeight: (CGFloat, Int?) -> Void
     var body: some View {
         let _ = gate.revision
+        let renderedCID = viewModel.detail.cid
         VideoDetailLoadedDetailContentPage(
             viewModel: viewModel, detail: viewModel.detail, layoutWidth: 390, mountsSecondaryContent: false,
             runtimeSettings: runtimeSettings, onShowNetworkDiagnostics: {}, onShowFavoriteFolders: {},
             onShowCoinPicker: {}, showsRecommendations: false
         ).fixedSize(horizontal: false, vertical: true).onGeometryChange(for: CGFloat.self) {
             $0.size.height
-        } action: { onHeight($0) }
+        } action: { onHeight($0, renderedCID) }
     }
 }
 

@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1242`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1243`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 06 番剧摘要与完整契约回归，Build 1243）
+- **分支与提交**　`main`，基于 `beb0176c` 的本地提交 `test(pgc): verify the mounted episode and skeleton transition`，未推送。
+- **已完成**　检查同一已挂载视图从无 CID 到解析为 1001 的布局变化，保留仅一次请求断言，去掉固定增高 80 pt 的假设。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，BiliAPIClientRequestContractTests 全部 184/184 通过，原 8 项异常均已消除，xcodebuild 正常生成结果包并退出。
+- **待办**　收敛 HLS 值类型与代理闭包并发警告。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 05 起播兜底截止时间，Build 1242）
 - **分支与提交**　`main`，基于 `92681d24` 的本地提交 `test(playback): exercise the deadline with one unverified route`，未推送。
