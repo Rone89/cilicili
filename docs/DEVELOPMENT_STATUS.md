@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1240`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1242`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 05 起播兜底截止时间，Build 1242）
+- **分支与提交**　`main`，基于 `92681d24` 的本地提交 `test(playback): exercise the deadline with one unverified route`，未推送。
+- **已完成**　保留双路确认清晰度上限的提前返回策略。测试改用网页单路可播放候选，读取当前 280 ms 预算，并在解包前释放挂起的共享阶段。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，起播竞速和截止时间 2/2 通过，覆盖 deadlineFallback 诊断和共享阶段持续运行。
+- **待办**　更新番剧骨架切换验证并复跑整个请求契约套件。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 04 评论接口与 WBI 重试契约，Build 1240）
 - **分支与提交**　`main`，基于 `7cf82ddd` 的本地提交 `test(api): isolate dialog HTTP failures and verify WBI retry attempts`，未推送。

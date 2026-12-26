@@ -3224,9 +3224,9 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
             guard request.url?.path == "/x/player/wbi/playurl" else {
                 return Self.response(for: request, body: #"{"code":-404,"message":"unexpected"}"#)
             }
-            guard playURLRequestCounter.increment() > 2 else {
-                return Self.response(for: request, body: lowerQualityResponse)
-            }
+            // Only the webpage may offer 80. Two matching candidates would verify the
+            // quality ceiling and correctly skip the full fallback and its deadline.
+            _ = playURLRequestCounter.increment()
             return Self.response(for: request, body: #"{"code":-404,"message":"full fallback unavailable"}"#)
         }
         defer { RequestContractURLProtocol.reset() }
@@ -3250,8 +3250,9 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         let elapsed = CFAbsoluteTimeGetCurrent() - start
         XCTAssertEqual(data.quality, 80)
         XCTAssertEqual(data.dash?.video?.first?.id, 80)
-        XCTAssertGreaterThanOrEqual(elapsed, 0.55)
-        XCTAssertGreaterThanOrEqual(playURLRequestCounter.currentValue, 3)
+        let grace = PlayableFallbackDeadlineExperiment.fullFallbackGraceNanoseconds
+        XCTAssertGreaterThanOrEqual(elapsed, Double(grace) / 1_000_000_000)
+        XCTAssertGreaterThanOrEqual(playURLRequestCounter.currentValue, 1)
         XCTAssertGreaterThanOrEqual(webpageRequestCounter.currentValue, 2)
         let sharedStageRemainedInFlight = await slowWebpageGate.isWaiting
         let context = await api.playbackAPIRequestContext()
@@ -3260,8 +3261,8 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
             cookieMode: "auth-webpage-\(context.playbackStreamSourcePreference.cachePlatform)",
             credentialVersion: context.playbackCredentialVersion)
         let pendingSharedStageTask = await api.state.playURLStageTask(for: sharedStageKey)?.task
-        let sharedStageTask = try XCTUnwrap(pendingSharedStageTask)
         await slowWebpageGate.release()
+        let sharedStageTask = try XCTUnwrap(pendingSharedStageTask)
         XCTAssertTrue(sharedStageRemainedInFlight)
         guard case .failure(let sharedStageError) = await sharedStageTask.result else {
             return XCTFail("Expected the released shared webpage stage to fail")
@@ -3277,7 +3278,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         let diagnostics = try await startupSchedulerDiagnostics(for: bvid, containing: "outcome=deadlineFallback")
         XCTAssertTrue(diagnostics.contains("fullFallbackResult=deadline"))
         XCTAssertTrue(diagnostics.contains("fallbackDeadline=on"))
-        XCTAssertTrue(diagnostics.contains("fallbackDeadlineBudget=650ms"))
+        XCTAssertTrue(diagnostics.contains("fallbackDeadlineBudget=\(grace / 1_000_000)ms"))
     }
     @MainActor func testFetchWebPagePlayInfoRejectsNonzeroStreamWithoutValidFullPage() async throws {
         RequestContractURLProtocol.install { request in Self.response(for: request, body: "<html>no playinfo</html>") }
