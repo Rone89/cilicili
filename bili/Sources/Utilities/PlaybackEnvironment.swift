@@ -1119,6 +1119,10 @@ nonisolated struct StartupPlayURLRoutingPlan: Equatable, Sendable {
             piliPlusStyleEnabled: piliPlusStyleEnabled)
     }
     var usesStaggeredFallback: Bool { schedulingDecision.usesStaggeredFallback }
+    var parallelRoutes: [StartupPlayURLRoute] {
+        guard !usesStaggeredFallback else { return [] }
+        return shouldRaceWBI ? [.webpage, .wbi] : [.webpage]
+    }
     var startsWebpageHedge: Bool { defersWebpageFallbackUntilWBIFailure }
     func deferredFallbackRoute(forUnacceptableResultFrom route: StartupPlayURLRoute?) -> StartupPlayURLRoute? {
         defersWebpageFallbackUntilWBIFailure && route == .wbi ? schedulingDecision.fallbackRoute : nil

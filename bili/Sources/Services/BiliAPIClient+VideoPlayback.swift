@@ -1332,6 +1332,7 @@ extension BiliAPIClient {
         lastError: Error?) async -> StartupPlayURLRaceResult? {
         let start = CACurrentMediaTime()
         let context = await playbackAPIRequestContext()
+        guard !Task.isCancelled else { return nil }
         guard let accessKey = context.appAccessKey, !accessKey.isEmpty else {
             await recordStartupSchedulerMessage(
                 "startupAppEndpointRescue skipped reason=noAccessKey bvid=\(bvid)", bvid: bvid)
@@ -1807,6 +1808,7 @@ extension BiliAPIClient {
     func fetchRacedStartupPlayURL(bvid: String, cid: Int, page: Int?, requestedQuality: Int,
         requestLease: StartupPlayURLRequestLease?, requestSource: StartupPlayURLRequestSource
     ) async throws -> StartupPlayURLRaceResult? {
+        try Task.checkCancellation()
         let raceStart = CACurrentMediaTime()
         let suppressionStatus = await startupWBISuppressionStatus()
         let piliPlusStyleEnabled = PiliPlusStylePlayURLSelectionExperiment.stored()
@@ -1840,10 +1842,13 @@ extension BiliAPIClient {
         var lastError: Error?
         let fallbackTracker = routingPlan.usesStaggeredFallback ? StartupPlayURLFallbackTracker(
                 initialStatus: routingPlan.defersWebpageFallbackUntilWBIFailure ? .deferred : .waiting) : nil
+        try Task.checkCancellation()
         let webpageHedge = routingPlan.startsWebpageHedge ? makePiliPlusWebpageHedge(bvid: bvid, page: page,
                 delayNanoseconds: PiliPlusStylePlayURLSelectionExperiment.webpageHedgeDelayNanoseconds) : nil
         defer { webpageHedge?.task.cancel() }
-        return await withTaskGroup(of: StartupPlayURLAttempt.self, returning: StartupPlayURLRaceResult?.self) { group in
+        let result = await withTaskGroup(of: StartupPlayURLAttempt.self, returning: StartupPlayURLRaceResult?.self) { group in
+            let parallelRoutes = routingPlan.parallelRoutes
+            var remaining = parallelRoutes.count
             if routingPlan.usesStaggeredFallback, let primaryRoute = schedulingDecision.primaryRoute,
                 let fallbackRoute = schedulingDecision.fallbackRoute {
                 group.addTask(priority: .userInitiated) {
@@ -1878,14 +1883,10 @@ extension BiliAPIClient {
                             data: nil, error: nil, isAuthoritativePlayURLSource: false)
                     }
                 }
-                group.addTask(priority: .userInitiated) {
-                    await self.startupPlayURLAttempt(
-                        route: .webpage, bvid: bvid, cid: cid, page: page, requestedQuality: requestedQuality)
-                }
-                if routingPlan.shouldRaceWBI {
+                for route in parallelRoutes {
                     group.addTask(priority: .userInitiated) {
                         await self.startupPlayURLAttempt(
-                            route: .wbi, bvid: bvid, cid: cid, page: page, requestedQuality: requestedQuality)
+                            route: route, bvid: bvid, cid: cid, page: page, requestedQuality: requestedQuality)
                     }
                 }
             }
@@ -1918,7 +1919,7 @@ extension BiliAPIClient {
                             networkClass: playbackEnvironment.networkClass, requestLease: requestLease)
                         if attempt.route == .wbi { await recordStartupWBISuccess(bvid: bvid) }
                     }
-                    bestStartupResult = preferredStartupRaceCandidate(
+                    bestStartupResult = Self.preferredStartupRaceCandidate(
                         bestStartupResult, result, requestedQuality: requestedQuality)
                     if acceptsRequestedQuality {
                         if routingPlan.defersWebpageFallbackUntilWBIFailure, attempt.route == .wbi {
@@ -1987,6 +1988,15 @@ extension BiliAPIClient {
                     logPlayURLStage("\(attempt.stage)Fallback", bvid: bvid, cid: cid, start: raceStart, error: error)
                     shouldStartDeferredWebpageFallback = attempt.route == .wbi
                 }
+                // A diagnostic timer must not delay fallback once all real routes have completed.
+                if remaining > 0 {
+                    remaining -= 1
+                    if remaining == 0 {
+                        group.cancelAll()
+                        break
+                    }
+                }
+                guard !Task.isCancelled else { return nil }
                 if shouldStartDeferredWebpageFallback,
                     let fallbackRoute = routingPlan.deferredFallbackRoute(forUnacceptableResultFrom: attempt.route) {
                     await fallbackTracker?.markStartedAfterWBIFailure()
@@ -1996,6 +2006,7 @@ extension BiliAPIClient {
                     }
                 }
             }
+            guard !Task.isCancelled else { return nil }
             if let bestStartupResult {
                 logPlayURLStage(
                     "startupRaceBestFallback", bvid: bvid, cid: cid, start: raceStart, data: bestStartupResult.data)
@@ -2010,6 +2021,8 @@ extension BiliAPIClient {
             }
             return bestStartupResult
         }
+        try Task.checkCancellation()
+        return result
     }
     private func startupPlayURLAttempt(route: StartupPlayURLRoute, bvid: String, cid: Int, page: Int?,
         requestedQuality: Int, webpageHedge: PiliPlusWebpageHedge? = nil) async -> StartupPlayURLAttempt {
@@ -2109,7 +2122,7 @@ extension BiliAPIClient {
         guard let tracker else { return "\(route.rawValue):unknown" }
         return "\(route.rawValue):\(await tracker.currentStatus().rawValue)"
     }
-    private func preferredStartupRaceCandidate(_ lhs: StartupPlayURLRaceResult?, _ rhs: StartupPlayURLRaceResult,
+    nonisolated static func preferredStartupRaceCandidate(_ lhs: StartupPlayURLRaceResult?, _ rhs: StartupPlayURLRaceResult,
         requestedQuality: Int) -> StartupPlayURLRaceResult? {
         guard let rhsQuality = Self.startupCandidateQuality(in: rhs.data, requestedQuality: requestedQuality) else {
             return lhs

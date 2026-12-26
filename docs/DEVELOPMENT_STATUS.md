@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1195`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1196`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第三轮 04 播放竞速与取消，Build 1196）
+- **分支与提交**　`main`，基于 `e62e4e7c` 的本地提交 `fix(playback): stop waiting on the diagnostic timer after route exhaustion`，未推送。
+- **已完成**　直接竞速的所有路由耗尽后取消诊断任务，避免阻塞后备请求。保留原超时、交错发起和胜出规则。调用方取消时抛出 CancellationError。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 对照提取并简化的任务组，模拟 180ms 预算下单路全失败约 188→2 ms，双路全失败约 187→14 ms；延迟返回的第二路仍可胜出。仅为调度实验，非首帧数据。
+- **待办**　继续处理重复清晰度元数据。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第三轮 03 赞助片段缓存，Build 1195）
 - **分支与提交**　`main`，基于 `8aa8d508` 的本地提交 `fix(sponsorblock): evict one expiring entry instead of clearing the cache`，未推送。
