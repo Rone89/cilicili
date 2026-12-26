@@ -3718,7 +3718,8 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         defer { RequestContractURLProtocol.reset() }
         let api = try makeAPI(cookieHeader: "")
         let model = LiveViewModel(api: api)
-        await model.refresh()
+        await LiveFeedWarmCache.shared.store([])
+        await model.loadInitial()
         XCTAssertEqual(model.rooms.map(\.id), [701, 702])
         XCTAssertTrue(model.hasMore)
         await model.loadMore()
@@ -3758,29 +3759,26 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         model.selectCategory(LiveFeedCategory(parentID: group.id, areaID: child.id))
         XCTAssertTrue(model.rooms.isEmpty)
         await model.loadInitial()
-        await model.refresh()
         XCTAssertEqual(model.rooms.map(\.id), [987])
+        await model.refresh()
+        XCTAssertEqual(model.rooms.map(\.id), [988])
         let roomRequests = recorder.requests.filter { $0.url?.path == "/room/v1/area/getRoomList" }
         XCTAssertEqual(
             roomRequests.compactMap { Self.queryValue(named: "parent_area_id", in: $0) }, ["2", "2", "2", "2"])
         XCTAssertEqual(roomRequests.compactMap { Self.queryValue(named: "area_id", in: $0) }, ["0", "0", "86", "86"])
-        XCTAssertEqual(roomRequests.compactMap { Self.queryValue(named: "page", in: $0) }, ["1", "2", "1", "1"])
+        XCTAssertEqual(roomRequests.compactMap { Self.queryValue(named: "page", in: $0) }, ["1", "2", "1", "2"])
     }
     @MainActor func testFollowedLiveFeedSkipsOfflineRoomsAndClearsOnLogout() async throws {
         let recorder = RequestContractRecorder()
         RequestContractURLProtocol.install { request in
             recorder.record(request)
-            let isFirstPage = Self.queryValue(named: "page", in: request) == "1"
-            let rooms =
-                isFirstPage
-                ? """
-                {"roomid":801,"title":"未开播","uname":"关注甲","live_status":0}
-                """
-                : """
-                {"roomid":802,"title":"正在播","uname":"关注乙","live_status":1,"room_cover":"https://example.com/live.jpg"}
-                """
-            return Self.response(
-                for: request, body: "{\"code\":0,\"data\":{\"totalPage\":2,\"live_count\":1,\"list\":[\(rooms)]}}")
+            // The followed feed puts live rooms first. An offline tail ends pagination.
+            return Self.response(for: request, body: """
+                {"code":0,"data":{"totalPage":2,"live_count":1,"list":[
+                    {"roomid":802,"title":"正在播","uname":"关注乙","live_status":1,"room_cover":"https://example.com/live.jpg"},
+                    {"roomid":801,"title":"未开播","uname":"关注甲","live_status":0}
+                ]}}
+                """)
         }
         defer { RequestContractURLProtocol.reset() }
         let api = try makeAPI(cookieHeader: "SESSDATA=session-value; DedeUserID=1001")
@@ -3789,7 +3787,8 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         XCTAssertEqual(model.rooms.map(\.id), [802])
         XCTAssertEqual(model.rooms.first?.displayCover, "https://example.com/live.jpg")
         XCTAssertFalse(model.hasMore)
-        XCTAssertEqual(recorder.requests.compactMap { Self.queryValue(named: "page", in: $0) }, ["1", "2"])
+        await model.loadMore()
+        XCTAssertEqual(recorder.requests.compactMap { Self.queryValue(named: "page", in: $0) }, ["1"])
         XCTAssertTrue(recorder.requests.allSatisfy { $0.url?.path == "/xlive/web-ucenter/v1/xfetter/FeedList" })
         XCTAssertTrue(
             recorder.requests.allSatisfy { $0.value(forHTTPHeaderField: "Cookie")?.contains("DedeUserID=1001") == true }
@@ -3798,7 +3797,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         XCTAssertTrue(model.requiresLogin)
         XCTAssertTrue(model.rooms.isEmpty)
         await model.refresh()
-        XCTAssertEqual(recorder.requests.count, 2)
+        XCTAssertEqual(recorder.requests.count, 1)
     }
     @MainActor func testFetchLiveStreamInfoBuildsWebAndAndroidRequestsAndDecodesCandidate() async throws {
         await BiliAPIResponseMemoryCache.shared.clear()

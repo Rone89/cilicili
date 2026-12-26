@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1238`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1239`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 03 直播分页契约，Build 1239）
+- **分支与提交**　`main`，基于 `e9ee056f` 的本地提交 `test(live): distinguish initial load, refresh rotation and offline tail`，未推送。
+- **已完成**　按 35224595 引入的规则区分首次加载与刷新换页，隔离预热缓存，关注列表检查同页过滤下播房间及终止翻页。未改生产分页行为。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，直播列表、直播间与直播流 7/7 通过，含原失败的三项。
+- **待办**　核查对话回退、WBI 重试和起播截止时间。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 02 游客空间凭据隔离，Build 1238）
 - **分支与提交**　`main`，基于 `6dc5572d` 的本地提交 `fix(uploader): keep account credentials out of guest space requests`，未推送。
