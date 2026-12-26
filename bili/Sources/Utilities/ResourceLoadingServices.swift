@@ -375,8 +375,8 @@ nonisolated enum BiliURLSessionFactory {
             diskUsage: apiURLCache.currentDiskUsage + BiliAPIResponseDiskCache.shared.currentDiskUsage,
             diskCapacity: apiURLCache.diskCapacity + BiliAPIResponseDiskCache.shared.capacityBytes)
     }
-    static func clearAPIURLCache() {
-        apiURLCache.removeAllCachedResponses()
+    static func clearAPIURLCache(_ cache: URLCache = apiURLCache) {
+        cache.removeAllCachedResponses()
     }
     static func apiHeaders(referer: String, userAgent: String?, cookieHeader: String) -> [String: String] {
         ["User-Agent": userAgent ?? mobileUserAgent, "Referer": referer, "Origin": "https://www.bilibili.com",

@@ -105,27 +105,29 @@ final class StartupAndAPILoadingOptimizationTests: XCTestCase {
 
     @MainActor func testClearAPIRemovesPersistedURLResponse() async throws {
         let url = try XCTUnwrap(URL(string: "https://fixture.invalid/\(UUID().uuidString)"))
-        let cache = try XCTUnwrap(BiliURLSessionFactory.makeAPIConfiguration().urlCache)
+        // Unrelated app requests and previous asynchronous clears change shared disk usage.
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = URLCache(memoryCapacity: 0, diskCapacity: 8 * 1024 * 1024, directory: directory)
         let request = URLRequest(url: url)
         let response = try XCTUnwrap(HTTPURLResponse(
             url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Cache-Control": "public, max-age=600"]))
         let payload = Data(repeating: 19, count: 128 * 1024)
-        await ResourceCacheCenter.clearAPI()
-        let initialBytes = cache.currentDiskUsage
         cache.storeCachedResponse(CachedURLResponse(response: response, data: payload), for: request)
-        // The first memory hit can precede URLCache's disk write.
+        // Wait for persistence before measuring removal.
         let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-        while cache.currentDiskUsage < initialBytes + payload.count, ContinuousClock.now < deadline {
+        while cache.currentDiskUsage < payload.count, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertGreaterThanOrEqual(cache.currentDiskUsage, initialBytes + payload.count)
+        XCTAssertGreaterThanOrEqual(cache.currentDiskUsage, payload.count)
         XCTAssertEqual(cache.cachedResponse(for: request)?.data, payload)
-        await ResourceCacheCenter.clearAPI()
+        BiliURLSessionFactory.clearAPIURLCache(cache)
         let removalDeadline = ContinuousClock.now.advanced(by: .seconds(2))
-        while cache.currentDiskUsage >= initialBytes + payload.count, ContinuousClock.now < removalDeadline {
+        // URLCache may retain allocated disk space after the entry itself has disappeared.
+        while cache.cachedResponse(for: request) != nil, ContinuousClock.now < removalDeadline {
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertLessThan(cache.currentDiskUsage, initialBytes + payload.count)
         XCTAssertNil(cache.cachedResponse(for: request))
     }
 

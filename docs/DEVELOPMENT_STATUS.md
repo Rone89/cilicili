@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1259`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1261`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 18 URLCache 测试隔离与 468 项回归，Build 1261）
+- **分支与提交**　`main`，基于 `3cd7feed` 的本地提交 `test(cache): isolate disk eviction checks from shared URL traffic`，未推送。
+- **已完成**　真实 URLCache 磁盘测试改用独立临时目录、禁用内存层，以目标响应是否仍可读判定删除结果。默认清理仍使用原共享实例。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，混跑时原用例被并发占用变化干扰，隔离后启动套件连续四次 24/24，再合并回归 468/468 通过。
+- **待办**　继续消除评论媒体预取闭包捕获告警。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 17 直播弹幕连接生命周期，Build 1259）
 - **分支与提交**　`main`，基于 `7c4b03e2` 的本地提交 `fix(live): serialize heartbeat ownership and make shutdown idempotent`，未推送。
