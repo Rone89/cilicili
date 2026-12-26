@@ -217,6 +217,38 @@ struct StartupPlayURLRaceResult: Sendable {
     let isVerifiedUnavailablePreferredFallback: Bool
 }
 
+nonisolated struct StartupPlayURLFallbackSelection {
+    let requestedQuality: Int
+    private(set) var best: StartupPlayURLRaceResult?
+    private var bestQuality: Int?
+    private var routeQualities: [StartupPlayURLRoute: Int] = [:]
+
+    init(requestedQuality: Int) {
+        self.requestedQuality = requestedQuality
+    }
+
+    mutating func observe(_ result: StartupPlayURLRaceResult, route: StartupPlayURLRoute?) {
+        guard let quality = BiliAPIClient.startupCandidateQuality(in: result.data, requestedQuality: requestedQuality)
+        else { return }
+        if let route { routeQualities[route] = max(routeQualities[route] ?? 0, quality) }
+        if let bestQuality {
+            if quality < bestQuality || (quality == bestQuality && !result.isVerifiedUnavailablePreferredFallback) {
+                return
+            }
+        }
+        best = result
+        bestQuality = quality
+    }
+
+    var crossVerifiedFallback: StartupPlayURLRaceResult? {
+        guard let wbi = routeQualities[.wbi], let web = routeQualities[.webpage], let best else { return nil }
+        let ceiling = max(wbi, web)
+        guard ceiling > 0, ceiling < requestedQuality, best.data.hasNonProgressivePlayableVariant else { return nil }
+        return StartupPlayURLRaceResult(data: best.data.withVerifiedUnavailableAboveQuality(ceiling),
+            isVerifiedUnavailablePreferredFallback: true)
+    }
+}
+
 actor PiliPlusWebpageHedgeDelayGate {
     private var triggered = false
     private var cancelled = false
@@ -769,7 +801,7 @@ extension BiliAPIClient {
         return !hasPlayableDASHMedia(in: data, quality: fallbackQuality, codecFamily: requestedCodecFamily)
     }
     nonisolated static func startupCandidateQuality(in data: PlayURLData, requestedQuality: Int) -> Int? {
-        data.playVariants.filter { variant in
+        data.playVariants.lazy.filter { variant in
             variant.isPlayable && variant.quality <= requestedQuality
                 && (variant.quality < requestedQuality || variant.satisfiesPreferredQuality(requestedQuality))
         }.map(\.quality).max()
@@ -1683,7 +1715,7 @@ extension BiliAPIClient {
                     guard var bestStartupData else { throw BiliAPIError.emptyPlayURL }
                     if let ceiling = Self.startupCandidateQuality(in: bestStartupData, requestedQuality: requestedQuality),
                         ceiling < requestedQuality,
-                        !bestStartupData.playVariants.filter(\.isPlayable).allSatisfy(\.isProgressiveFastStart)
+                        bestStartupData.hasNonProgressivePlayableVariant
                     {
                         bestStartupData = bestStartupData.withVerifiedUnavailableAboveQuality(ceiling)
                     }
@@ -1720,7 +1752,7 @@ extension BiliAPIClient {
         }
         if let ceiling = Self.startupCandidateQuality(in: bestStartupData, requestedQuality: requestedQuality),
             ceiling < requestedQuality,
-            !bestStartupData.playVariants.filter(\.isPlayable).allSatisfy(\.isProgressiveFastStart)
+            bestStartupData.hasNonProgressivePlayableVariant
         {
             bestStartupData = bestStartupData.withVerifiedUnavailableAboveQuality(ceiling)
         }
@@ -1837,8 +1869,7 @@ extension BiliAPIClient {
         let recordsFeedback =
             requestSource.recordsSchedulerFeedback && StartupPlayURLFeedbackEligibility.allows(requestLease)
         if recordsFeedback { await recordStartupSchedulerMessage(schedulerMessage, bvid: bvid) }
-        var bestStartupResult: StartupPlayURLRaceResult?
-        var observedRouteMaxQualities: [StartupPlayURLRoute: Int] = [:]
+        var selection = StartupPlayURLFallbackSelection(requestedQuality: requestedQuality)
         var lastError: Error?
         let fallbackTracker = routingPlan.usesStaggeredFallback ? StartupPlayURLFallbackTracker(
                 initialStatus: routingPlan.defersWebpageFallbackUntilWBIFailure ? .deferred : .waiting) : nil
@@ -1902,11 +1933,6 @@ extension BiliAPIClient {
                 if attempt.stage == "startupFallbackCancelled" { continue }
                 var shouldStartDeferredWebpageFallback = false
                 if let data = attempt.data {
-                    if let route = attempt.route,
-                        let candidateQ = Self.startupCandidateQuality(in: data, requestedQuality: requestedQuality)
-                    {
-                        observedRouteMaxQualities[route] = max(observedRouteMaxQualities[route] ?? 0, candidateQ)
-                    }
                     let result = StartupPlayURLRaceResult(
                         data: data,
                         isVerifiedUnavailablePreferredFallback: Self.canUseUnavailablePreferredStartupFallback(
@@ -1919,8 +1945,6 @@ extension BiliAPIClient {
                             networkClass: playbackEnvironment.networkClass, requestLease: requestLease)
                         if attempt.route == .wbi { await recordStartupWBISuccess(bvid: bvid) }
                     }
-                    bestStartupResult = Self.preferredStartupRaceCandidate(
-                        bestStartupResult, result, requestedQuality: requestedQuality)
                     if acceptsRequestedQuality {
                         if routingPlan.defersWebpageFallbackUntilWBIFailure, attempt.route == .wbi {
                             await fallbackTracker?.markNotNeeded()
@@ -1944,26 +1968,14 @@ extension BiliAPIClient {
                             "\(stagePrefix).\(attempt.stage)", bvid: bvid, cid: cid, start: raceStart, data: data)
                         return result
                     }
-                    if let wbiQ = observedRouteMaxQualities[.wbi],
-                        let webQ = observedRouteMaxQualities[.webpage],
-                        let best = bestStartupResult
-                    {
-                        let crossVerifiedCeiling = max(wbiQ, webQ)
-                        let hasNonProgressivePlayable = !best.data.playVariants
-                            .filter(\.isPlayable)
-                            .allSatisfy(\.isProgressiveFastStart)
-                        if crossVerifiedCeiling > 0, crossVerifiedCeiling < requestedQuality, hasNonProgressivePlayable {
-                            let stamped = StartupPlayURLRaceResult(
-                                data: best.data.withVerifiedUnavailableAboveQuality(crossVerifiedCeiling),
-                                isVerifiedUnavailablePreferredFallback: true)
-                            bestStartupResult = stamped
-                            group.cancelAll()
-                            await group.waitForAll()
-                            logPlayURLStage(
-                                "startupRaceCrossVerifiedFallback.\(attempt.stage)",
-                                bvid: bvid, cid: cid, start: raceStart, data: stamped.data)
-                            return stamped
-                        }
+                    selection.observe(result, route: attempt.route)
+                    if let stamped = selection.crossVerifiedFallback {
+                        group.cancelAll()
+                        await group.waitForAll()
+                        logPlayURLStage(
+                            "startupRaceCrossVerifiedFallback.\(attempt.stage)",
+                            bvid: bvid, cid: cid, start: raceStart, data: stamped.data)
+                        return stamped
                     }
                     logPreferredQualityMiss(
                         stage: attempt.stage, bvid: bvid, cid: cid, requestedQuality: requestedQuality, data: data)
@@ -2007,19 +2019,20 @@ extension BiliAPIClient {
                 }
             }
             guard !Task.isCancelled else { return nil }
-            if let bestStartupResult {
+            if let bestStartupResult = selection.best {
                 logPlayURLStage(
                     "startupRaceBestFallback", bvid: bvid, cid: cid, start: raceStart, data: bestStartupResult.data)
+                return bestStartupResult
             } else if let lastError {
                 logPlayURLStage("startupRaceFailed", bvid: bvid, cid: cid, start: raceStart, error: lastError)
             }
-            if bestStartupResult == nil, let rescueResult = await appEndpointPlayURLRescue(
+            if let rescueResult = await appEndpointPlayURLRescue(
                 bvid: bvid, cid: cid, requestedQuality: requestedQuality, raceStart: raceStart, lastError: lastError) {
                 logPlayURLStage("startupAppEndpointRescueAccepted", bvid: bvid, cid: cid, start: raceStart,
                     data: rescueResult.data)
-                bestStartupResult = rescueResult
+                return rescueResult
             }
-            return bestStartupResult
+            return nil
         }
         try Task.checkCancellation()
         return result
@@ -2121,16 +2134,6 @@ extension BiliAPIClient {
         guard let route else { return "notScheduled" }
         guard let tracker else { return "\(route.rawValue):unknown" }
         return "\(route.rawValue):\(await tracker.currentStatus().rawValue)"
-    }
-    nonisolated static func preferredStartupRaceCandidate(_ lhs: StartupPlayURLRaceResult?, _ rhs: StartupPlayURLRaceResult,
-        requestedQuality: Int) -> StartupPlayURLRaceResult? {
-        guard let rhsQuality = Self.startupCandidateQuality(in: rhs.data, requestedQuality: requestedQuality) else {
-            return lhs
-        }
-        guard let lhs, let lhsQuality = Self.startupCandidateQuality(in: lhs.data, requestedQuality: requestedQuality)
-        else { return rhs }
-        if rhsQuality != lhsQuality { return rhsQuality > lhsQuality ? rhs : lhs }
-        return rhs.isVerifiedUnavailablePreferredFallback ? rhs : lhs
     }
     // MARK: - PiliPlus Selection
     func fetchPiliPlusStyleStartupPlayURL(bvid: String, cid: Int, requestedQuality: Int) async throws -> PlayURLData {

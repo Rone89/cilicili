@@ -118,6 +118,9 @@ nonisolated struct PlayURLData: Decodable, Sendable {
             + " aac=\(a.filter(\.isAACAudioCodec).count)"
             + " dolbyAudio=\(a.filter(\.isDolbyCompatibleAudioCodec).count) durl=\(durl?.count ?? 0)"
     }
+    nonisolated var hasNonProgressivePlayableVariant: Bool {
+        playVariants.contains { $0.isPlayable && !$0.isProgressiveFastStart }
+    }
     nonisolated var highestPlayableQuality: Int { playVariants.filter(\.isPlayable).map(\.quality).max() ?? 0 }
     nonisolated func hasPlayableQuality(_ quality: Int) -> Bool {
         playVariants.contains { $0.satisfiesPreferredQuality(quality) }

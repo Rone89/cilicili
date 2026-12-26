@@ -54,10 +54,16 @@ final class BiliAPIClientPlaybackStartupRaceTests: XCTestCase {
         }
         let low = candidate(32), high = candidate(80), verified = candidate(80, verified: true)
         for (lhs, rhs) in [(low, high), (high, low)] {
-            let winner = BiliAPIClient.preferredStartupRaceCandidate(lhs, rhs, requestedQuality: 116)
-            XCTAssertEqual(winner?.data.quality, 80)
+            var selection = StartupPlayURLFallbackSelection(requestedQuality: 116)
+            selection.observe(lhs, route: .webpage)
+            selection.observe(rhs, route: .wbi)
+            XCTAssertEqual(selection.best?.data.quality, 80)
+            XCTAssertNil(selection.crossVerifiedFallback, "Progressive URLs cannot verify a DASH ceiling")
         }
-        let tie = BiliAPIClient.preferredStartupRaceCandidate(high, verified, requestedQuality: 116)
-        XCTAssertEqual(tie?.isVerifiedUnavailablePreferredFallback, true)
+        var selection = StartupPlayURLFallbackSelection(requestedQuality: 116)
+        selection.observe(high, route: .wbi)
+        selection.observe(verified, route: .webpage)
+        selection.observe(high, route: .wbi)
+        XCTAssertEqual(selection.best?.isVerifiedUnavailablePreferredFallback, true)
     }
 }

@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1200`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1201`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第三轮 09 播放竞速候选评分，Build 1201）
+- **分支与提交**　`main`，基于 `7695ba38` 的本地提交 `perf(playback): score each fallback once per startup race`，未推送。
+- **已完成**　直接胜出跳过候选评分，回退结果只记录一次清晰度，统一非渐进式可播放判断。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 使用简化媒体模型对照新旧选择算法的 1024 对结果，胜出和交叉验证一致，每对只做两次候选评分。
+- **待办**　待真实 DASH 流和首帧测试。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第三轮 08 跳过区间数值边界，Build 1200）
 - **分支与提交**　`main`，基于 `af0d4d66` 的本地提交 `fix(sponsorblock): discard unsafe segment bounds before deduplication`，未推送。
