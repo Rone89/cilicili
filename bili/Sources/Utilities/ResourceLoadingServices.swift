@@ -864,12 +864,10 @@ actor BiliReadRequestCoalescer {
                         continuation.resume(throwing: CancellationError())
                         return
                     }
-                    if var existing = entries[key] {
-                        existing.waiters[waiterID] = Waiter(priority: priority, continuation: continuation)
-                        if let maxPriority = existing.waiters.values.map(\.priority).max() {
-                            existing.priorityHandle.promote(to: maxPriority)
-                        }
-                        entries[key] = existing
+                    if let handle = entries[key]?.priorityHandle {
+                        entries[key]?.waiters[waiterID] = Waiter(priority: priority, continuation: continuation)
+                        // promote only raises the current priority. Joining never requires a full scan.
+                        handle.promote(to: priority)
                     } else {
                         let priorityHandle = BiliNetworkTaskPriorityHandle(priority: priority)
                         let entryID = UUID()
@@ -903,15 +901,12 @@ actor BiliReadRequestCoalescer {
         for waiter in entry.waiters.values { waiter.continuation.resume(with: result) }
     }
     private func cancelWaiter(_ waiterID: UUID, for key: String) {
-        guard var entry = entries[key], let waiter = entry.waiters.removeValue(forKey: waiterID) else { return }
+        guard let waiter = entries[key]?.waiters.removeValue(forKey: waiterID), let entry = entries[key] else { return }
         if entry.waiters.isEmpty {
             entries[key] = nil
             entry.task.cancel()
-        } else {
-            if let maxPriority = entry.waiters.values.map(\.priority).max() {
-                entry.priorityHandle.setPriority(maxPriority)
-            }
-            entries[key] = entry
+        } else if let maxPriority = entry.waiters.values.lazy.map(\.priority).max() {
+            entry.priorityHandle.setPriority(maxPriority)
         }
         waiter.continuation.resume(throwing: CancellationError())
     }

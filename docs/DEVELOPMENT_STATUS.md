@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1221`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1222`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第六轮 03 合并请求等待者，Build 1222）
+- **分支与提交**　`main`，基于 `dfca5f54` 的本地提交 `perf(network): update shared request waiters in place`，未推送。
+- **已完成**　等待者就地增删，新增只提升优先级，取消时避免创建中间数组。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 提取调度器与三项测试通过，覆盖共享、三级优先级、中间取消及末位取消。
+- **待办**　待整应用并发请求验证。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第六轮 02 JSON 对象边界，Build 1221）
 - **分支与提交**　`main`，基于 `d3d50111` 的本地提交 `fix(network): share byte-level JSON boundaries across streaming and full pages`，未推送。

@@ -104,6 +104,39 @@ final class ResourceLoadingExperimentTests: XCTestCase {
         let cancelledAfterLast = await eventually { await probe.cancelled }
         XCTAssertTrue(cancelledAfterLast)
     }
+    func testReadRequestCoalescerKeepsHighestRemainingWaiterAfterMiddleCancels() async {
+        let coalescer = BiliReadRequestCoalescer()
+        let probe = CoalescerProbe()
+        func join(_ priority: Float) -> Task<Data, Error> {
+            Task {
+                try await coalescer.data(for: "three-priorities", priority: priority) { handle in
+                    await probe.recordStart(handle: handle)
+                    try await Task.sleep(for: .seconds(5))
+                    return Data()
+                }
+            }
+        }
+        let low = join(URLSessionTask.lowPriority)
+        let started = await eventually { await probe.started }
+        XCTAssertTrue(started)
+        let middle = join(URLSessionTask.defaultPriority)
+        let raised = await eventually { await probe.currentPriority() == URLSessionTask.defaultPriority }
+        XCTAssertTrue(raised)
+        let high = join(URLSessionTask.highPriority)
+        let highest = await eventually { await probe.currentPriority() == URLSessionTask.highPriority }
+        XCTAssertTrue(highest)
+        middle.cancel()
+        _ = await middle.result
+        let afterMiddle = await probe.currentPriority()
+        XCTAssertEqual(afterMiddle, URLSessionTask.highPriority)
+        high.cancel()
+        _ = await high.result
+        let afterHigh = await probe.currentPriority()
+        XCTAssertEqual(afterHigh, URLSessionTask.lowPriority)
+        low.cancel()
+        _ = await low.result
+    }
+
     func testURLSessionFactoryCompressionHeadersAndSharedMediaDownloadSession() {
         let apiHeaders = BiliURLSessionFactory.apiHeaders(
             referer: "https://www.bilibili.com", userAgent: nil, cookieHeader: "")
