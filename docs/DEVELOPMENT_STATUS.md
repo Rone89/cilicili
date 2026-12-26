@@ -17,6 +17,12 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
 
+### 本轮更新（2026-12-26：第七轮 Build 1262 回归汇总，Build 1262）
+- **分支与提交**　`main`，基于 `140ba50e` 的本地提交 `docs: record Build 1262 Release and 501 passing simulator tests`，未推送。
+- **已完成**　更新优化计划第七轮 11 至 19 项结果，列出 URLCache 及设备验证边界。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，iPhone Duo 结果包确认 501/501 通过，通用模拟器 arm64 Release 构建成功。
+- **待办**　验证后台音频激活迟到完成后的状态。尚未真机验收。
+
 ### 本轮更新（2026-12-26：第七轮 19 评论媒体预取，Build 1262）
 - **分支与提交**　`main`，基于 `af17f813` 的本地提交 `perf(comments): freeze prefetch batches and skip empty image work`，未推送。
 - **已完成**　按值捕获头像、表情和图片预取批次，表情收满立即结束循环，空图片批次和取消任务在等待抑制门之前返回。
