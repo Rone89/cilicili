@@ -7,6 +7,46 @@ import XCTest
 @testable import bili
 
 final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
+    @MainActor func testClearDuringStaleDecodeDoesNotStartRefresh() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+        let api = try makeAPI(cookieHeader: "")
+        let base = try XCTUnwrap(URL(string: "https://api.bilibili.com"))
+        let path = "/test/cache-epoch-\(UUID().uuidString)"
+        let request = try await api.makeRequest(base: base, path: path, query: [:], cookieHeader: "")
+        let key = try XCTUnwrap(BiliAPIClient.responseCacheKey(for: request))
+        let policy = BiliAPIResponseCachePolicy(freshTTL: 1, staleTTL: 300)
+        await BiliAPIResponseMemoryCache.shared.store(
+            Data(#""stale""#.utf8), for: key, policy: policy, now: Date().addingTimeInterval(-10))
+        let epoch = BiliAPIResponseCacheEpoch.current
+        let requests = RequestContractCounter()
+        RequestContractURLProtocol.install { request in
+            _ = requests.increment()
+            return Self.response(for: request, body: #""fresh""#)
+        }
+        defer { RequestContractURLProtocol.reset() }
+
+        let pending = Task {
+            let result: GatedStaleResponse = try await api.get(
+                base: base, path: path, query: [:], cookieHeader: "", responseCachePolicy: policy)
+            return result.value
+        }
+        let entered = await Task.detached {
+            StaleResponseDecodeGate.entered.wait(timeout: .now() + 5) == .success
+        }.value
+        XCTAssertTrue(entered)
+        await BiliAPIResponseMemoryCache.shared.clear()
+        StaleResponseDecodeGate.release.signal()
+        let value = try await pending.value
+        XCTAssertEqual(value, "stale")
+        XCTAssertEqual(requests.currentValue, 0)
+        XCTAssertNil(api.refreshResponseCacheInBackground(
+            request, responseType: GatedStaleResponse.self, cacheKey: key, policy: policy,
+            cacheEpoch: epoch, priority: URLSessionTask.defaultPriority, responseDataObserver: nil))
+        let cached = await BiliAPIResponseMemoryCache.shared.freshData(for: key)
+        XCTAssertNil(cached)
+        XCTAssertNil(BiliAPIDecodedObjectCache.shared.freshValue(for: key, as: GatedStaleResponse.self))
+    }
+
     @MainActor func testCancelledHydrationCannotOwnTheReplacementBatch() async throws {
         let api = try makeAPI(cookieHeader: "", recommendSource: .app)
         let seed = try JSONDecoder.bili.decode(
@@ -5831,6 +5871,25 @@ private final class RequestContractRecorder: @unchecked Sendable {
         lock.lock()
         storedRequests.append(request)
         lock.unlock()
+    }
+}
+
+private nonisolated enum StaleResponseDecodeGate {
+    static let entered = DispatchSemaphore(value: 0)
+    static let release = DispatchSemaphore(value: 0)
+}
+
+private nonisolated struct GatedStaleResponse: Decodable, Sendable {
+    let value: String
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        value = try container.decode(String.self)
+        if value == "stale" {
+            StaleResponseDecodeGate.entered.signal()
+            guard StaleResponseDecodeGate.release.wait(timeout: .now() + 10) == .success else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Decode gate timed out")
+            }
+        }
     }
 }
 
