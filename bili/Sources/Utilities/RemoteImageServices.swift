@@ -369,18 +369,8 @@ nonisolated enum RemoteImageDecodePool {
 
 nonisolated final class RemoteImageFastDiskCache: Sendable {
     static let shared = RemoteImageFastDiskCache()
-    private struct Entry: Sendable {
-        var bytes: Int
-        var lastAccess: TimeInterval
-    }
-    private struct IndexState: Sendable {
-        var isIndexed = false
-        var entries: [String: Entry] = [:]
-        var totalBytes = 0
-        var capacityBytes: Int
-    }
     let directoryURL: URL
-    private let state: OSAllocatedUnfairLock<IndexState>
+    private let state: OSAllocatedUnfairLock<DiskCacheFileIndex>
     private let ioQueue = DispatchQueue(label: "cc.bili.remote-image-fast-disk", qos: .utility)
     private let hasPreparedDirectory = OSAllocatedUnfairLock(initialState: false)
     init(
@@ -388,7 +378,7 @@ nonisolated final class RemoteImageFastDiskCache: Sendable {
         capacityBytes: Int = 512 * 1024 * 1024
     ) {
         self.directoryURL = directoryURL
-        self.state = OSAllocatedUnfairLock(initialState: IndexState(capacityBytes: max(capacityBytes, 16 * 1024 * 1024)))
+        self.state = OSAllocatedUnfairLock(initialState: DiskCacheFileIndex(capacityBytes: max(capacityBytes, 16 * 1024 * 1024)))
         ioQueue.async { [weak self] in self?.buildInitialIndex() }
     }
     var currentDiskUsage: Int { state.withLock(\.totalBytes) }
@@ -402,24 +392,14 @@ nonisolated final class RemoteImageFastDiskCache: Sendable {
     }
     func existingFileURL(forIdentity identity: String) -> URL? {
         let fileKey = Self.fileKey(for: identity)
-        let now = CACurrentMediaTime()
-        let lookup: (indexed: Bool, found: Bool) = state.withLock { s in
-            if s.entries[fileKey] != nil {
-                s.entries[fileKey]?.lastAccess = now
-                return (s.isIndexed, true)
-            }
-            return (s.isIndexed, false)
-        }
+        let lookup = state.withLock { $0.touch(fileKey) }
         if lookup.found { return directoryURL.appending(path: fileKey) }
         if lookup.indexed { return nil }
         let candidate = directoryURL.appending(path: fileKey)
         guard FileManager.default.fileExists(atPath: candidate.path) else { return nil }
         let size = (try? candidate.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         state.withLock { s in
-            if s.entries[fileKey] == nil {
-                s.entries[fileKey] = Entry(bytes: max(size, 0), lastAccess: now)
-                s.totalBytes += max(size, 0)
-            }
+            if !s.touch(fileKey).found { s.record(fileKey, bytes: size) }
         }
         return candidate
     }
@@ -433,11 +413,8 @@ nonisolated final class RemoteImageFastDiskCache: Sendable {
             let fileURL = self.directoryURL.appending(path: fileKey)
             do {
                 try data.write(to: fileURL, options: .atomic)
-                let now = CACurrentMediaTime()
                 let trimTarget: Int? = self.state.withLock { s in
-                    if let previous = s.entries[fileKey] { s.totalBytes = max(0, s.totalBytes - previous.bytes) }
-                    s.entries[fileKey] = Entry(bytes: byteCount, lastAccess: now)
-                    s.totalBytes += byteCount
+                    s.record(fileKey, bytes: byteCount)
                     return s.totalBytes > s.capacityBytes + 32 * 1024 * 1024 ? s.capacityBytes : nil
                 }
                 if let trimTarget { self.trimIfNeededOnIOQueue(targetBytes: trimTarget) }
@@ -454,11 +431,7 @@ nonisolated final class RemoteImageFastDiskCache: Sendable {
                 if let self {
                     try? FileManager.default.removeItem(at: self.directoryURL)
                     self.hasPreparedDirectory.withLock { $0 = false }
-                    self.state.withLock { s in
-                        s.entries.removeAll()
-                        s.totalBytes = 0
-                        s.isIndexed = true
-                    }
+                    self.state.withLock { $0.clear() }
                     Self.fileKeyMemo.withLock { $0.removeAll(keepingCapacity: false) }
                 }
                 continuation.resume()
@@ -491,54 +464,16 @@ nonisolated final class RemoteImageFastDiskCache: Sendable {
         hasPreparedDirectory.withLock { $0 = true }
     }
     private func buildInitialIndex() {
-        let fm = FileManager.default
-        guard let urls = try? fm.contentsOfDirectory(
-            at: directoryURL, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
-            options: [.skipsHiddenFiles])
-        else {
-            state.withLock { $0.isIndexed = true }
-            return
-        }
-        var loaded: [String: Entry] = [:]
-        loaded.reserveCapacity(urls.count)
-        var total = 0
-        for fileURL in urls {
-            let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-            let size = max(values?.fileSize ?? 0, 0)
-            let mtime = values?.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0
-            loaded[fileURL.lastPathComponent] = Entry(bytes: size, lastAccess: mtime)
-            total += size
-        }
+        let files = DiskCacheFileIndex.scan(directoryURL)
         let trimTarget: Int? = state.withLock { s in
-            for (k, v) in loaded where s.entries[k] == nil {
-                s.entries[k] = v
-                s.totalBytes += v.bytes
-            }
-            s.isIndexed = true
+            s.mergeScannedFiles(files)
             return s.totalBytes > s.capacityBytes + 32 * 1024 * 1024 ? s.capacityBytes : nil
         }
         if let trimTarget { trimIfNeededOnIOQueue(targetBytes: trimTarget) }
     }
     private func trimIfNeededOnIOQueue(targetBytes: Int) {
-        let evictionKeys: [(key: String, bytes: Int)] = state.withLock { s in
-            guard s.totalBytes > targetBytes else { return [] }
-            let sorted = s.entries.sorted { $0.value.lastAccess < $1.value.lastAccess }
-            var remaining = s.totalBytes
-            var victims: [(String, Int)] = []
-            for (key, entry) in sorted {
-                guard remaining > targetBytes else { break }
-                victims.append((key, entry.bytes))
-                remaining -= entry.bytes
-            }
-            for (key, bytes) in victims {
-                s.entries.removeValue(forKey: key)
-                s.totalBytes = max(0, s.totalBytes - bytes)
-            }
-            return victims
-        }
-        guard !evictionKeys.isEmpty else { return }
-        let fm = FileManager.default
-        for (key, _) in evictionKeys { try? fm.removeItem(at: directoryURL.appending(path: key)) }
+        let victims = state.withLock { $0.evict(to: targetBytes) }
+        for key in victims { try? FileManager.default.removeItem(at: directoryURL.appending(path: key)) }
     }
 }
 
