@@ -973,6 +973,7 @@ actor RemoteImageCache {
         let continuation: CheckedContinuation<ImageTaskResult, Never>
     }
     private struct InFlightImageLoad {
+        let cachePolicy: RemoteImageCachePolicy
         let id: UUID
         let task: Task<Void, Never>
         let priorityHandle: BiliNetworkTaskPriorityHandle?
@@ -1266,21 +1267,28 @@ actor RemoteImageCache {
                 continuation.resume(returning: .cancelled)
                 return
             }
-            if cachePolicy == .standard, var load = inFlight[key] {
+            let waiter = ImageLoadWaiter(priority: priority, continuation: continuation)
+            if let policy = inFlight[key]?.cachePolicy, cachePolicy == .standard || policy == cachePolicy {
                 if RemoteImageDiagnosticsSettings.isRecordingEnabled { inFlightReuseCount += 1 }
-                load.waiters[waiterID] = ImageLoadWaiter(priority: priority, continuation: continuation)
-                if priority == .visible, load.priority == .prefetch {
-                    load.priority = .visible
-                    load.priorityHandle?.promote(to: priority.networkTaskPriority)
+                inFlight[key]?.waiters[waiterID] = waiter
+                if priority == .visible, inFlight[key]?.priority == .prefetch {
+                    inFlight[key]?.priority = .visible
+                    inFlight[key]?.priorityHandle?.promote(to: priority.networkTaskPriority)
                     ResourceLoadingDiagnostics.shared.record(.visibleImagePromoted)
                 }
-                inFlight[key] = load
                 diskRequests[key]?.lastAccessedAt = Date()
                 return
             }
+            // A forced reload supersedes a cache-backed read. Its old completion is
+            // ignored by finish(loadID:), so transfer every outstanding continuation.
+            let previous = inFlight.removeValue(forKey: key)
+            previous?.task.cancel()
+            var waiters = previous?.waiters ?? [:]
+            waiters[waiterID] = waiter
+            let effectivePriority: RemoteImageLoadPriority = previous?.priority == .visible ? .visible : priority
             inFlight[key] = makeLoadTask(key: key, url: url, originalURL: originalURL, scale: scale,
-                targetPixelSize: targetPixelSize, cachePolicy: cachePolicy, priority: priority,
-                decodePolicy: decodePolicy, initialWaiterID: waiterID, initialContinuation: continuation)
+                targetPixelSize: targetPixelSize, cachePolicy: cachePolicy, priority: effectivePriority,
+                decodePolicy: decodePolicy, waiters: waiters)
         }
         assertIsolated()
         return result
@@ -1333,7 +1341,7 @@ actor RemoteImageCache {
     }
     private func makeLoadTask(key: ImageCacheKey, url: URL, originalURL: URL, scale: CGFloat, targetPixelSize: Int?,
         cachePolicy: RemoteImageCachePolicy, priority: RemoteImageLoadPriority, decodePolicy: RemoteImageDecodePolicy,
-        initialWaiterID: UUID, initialContinuation: CheckedContinuation<ImageTaskResult, Never>) -> InFlightImageLoad {
+        waiters: [UUID: ImageLoadWaiter]) -> InFlightImageLoad {
         let session = session
         let fastDiskCache = fastDiskCache
         let effectiveTargetPixelSize = effectiveTargetPixelSize(
@@ -1401,6 +1409,7 @@ actor RemoteImageCache {
                         RemoteImageCDNHealthMemory.shared.recordDecodeFailure(for: url)
                         return .failed(formatUnsupported: false)
                     }
+                    guard !Task.isCancelled else { return .cancelled }
                     if cachePolicy == .standard { fastDiskCache?.store(data, forIdentity: identity) }
                     return .image(decoded.image, sourcePixelSize: decoded.sourcePixelSize)
                 } catch {
@@ -1415,8 +1424,8 @@ actor RemoteImageCache {
             }()
             await self?.finish(key: key, loadID: loadID, result: result)
         }
-        return InFlightImageLoad(id: loadID, task: task, priorityHandle: priorityHandle, priority: priority,
-            waiters: [initialWaiterID: ImageLoadWaiter(priority: priority, continuation: initialContinuation)])
+        return InFlightImageLoad(cachePolicy: cachePolicy, id: loadID, task: task, priorityHandle: priorityHandle,
+            priority: priority, waiters: waiters)
     }
     private func cacheKey(for url: URL, scale: CGFloat, targetPixelSize: Int?,
         decodePolicy: RemoteImageDecodePolicy = .standard) -> ImageCacheKey {
