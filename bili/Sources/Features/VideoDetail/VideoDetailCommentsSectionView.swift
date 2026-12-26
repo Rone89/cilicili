@@ -565,8 +565,8 @@ struct VideoDetailLoadedCommentsContentPage: View {
                 commentInlineReplyExpandThreshold: commentInlineReplyExpandThreshold,
                 commentLikeTarget: commentLikeTarget, commentTimestampJumpContext: commentTimestampJumpContext,
                 commentModerationContext: commentModerationContext, commentActionCoordinator: commentActionCoordinator,
-                openAppURL: openAppURL, openVideoOwnerRoute: openVideoOwnerRoute,
-                shouldAllowVideoRouteTap: shouldAllowVideoRouteTap), context: context
+                openAppURL: openAppURL?.closure, openVideoOwnerRoute: openVideoOwnerRoute?.closure,
+                shouldAllowVideoRouteTap: shouldAllowVideoRouteTap?.action), context: context
         ).background {
             Color.clear.allowsHitTesting(false).accessibilityHidden(true).task(
                 id: store.commentsLoadTaskID(autoLoads: true)

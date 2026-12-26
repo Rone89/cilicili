@@ -173,10 +173,10 @@ struct CommentDialogSheet: View {
             CommentDialogPageView(
                 rootComment: rootComment, focusReply: focusReply, store: store, loadDialog: loadDialog,
                 reloadDialog: reloadDialog, loadMoreDialog: loadMoreDialog)
-        }.environment(\.videoCommentReplyComposerAction) { composerTarget = .reply(root: rootComment, parent: $0) }
-            .environment(\.commentReplyChainProvider) {
+        }.environment(\.videoCommentReplyComposerAction, .init { composerTarget = .reply(root: rootComment, parent: $0) })
+            .environment(\.commentReplyChainProvider, .init {
                 dialogReplyChain(endingAt: $0, store: store, rootComment: rootComment, focusReply: focusReply)
-            }.commentActionModals(coordinator: commentActionCoordinator, libraryStore: dependencies.libraryStore)
+            }).commentActionModals(coordinator: commentActionCoordinator, libraryStore: dependencies.libraryStore)
             .commentSheetPresentation(
                 onDismiss: { if let splitSheetDismiss { splitSheetDismiss() } else { dismiss() } },
                 onRefresh: { Task { await reloadDialog(rootComment, focusReply) } }
@@ -230,10 +230,10 @@ private struct CommentDialogPageView: View {
             commentTimestampJumpContext: commentTimestampJumpContext,
             commentModerationContext: moderationContext,
             commentActionCoordinator: commentActionCoordinator,
-            openAppURL: openAppURL,
-            openVideoOwnerRoute: openVideoOwnerRoute,
-            replyToComment: replyToComment,
-            replyChainProvider: replyChainProvider,
+            openAppURL: openAppURL?.closure,
+            openVideoOwnerRoute: openVideoOwnerRoute?.closure,
+            replyToComment: replyToComment?.closure,
+            replyChainProvider: replyChainProvider?.closure,
             reduceMotion: reduceMotion)
         VideoDetailCommentThreadTableViewHost(
             mode: .dialog(
@@ -347,20 +347,20 @@ struct CommentRepliesSheet: View {
                     reloadReplies: reloadReplies, loadMoreReplies: loadMoreReplies,
                     loadFoldedReplies: loadFoldedReplies, selectReplySort: selectReplySort,
                     showDialog: { dialogPath.append($0) }, loadReplies: loadReplies
-                ).environment(\.commentReplyChainProvider) { target in
+                ).environment(\.commentReplyChainProvider, .init { target in
                     CommentReplyTreeBuilder.replyChain(
                         endingAt: target, in: store.replies(for: rootComment), rootComment: rootComment)
-                }
+                })
             },
             destinationContent: { reply in
                 CommentDialogPageView(
                     rootComment: rootComment, focusReply: reply, store: store, loadDialog: loadDialog,
                     reloadDialog: reloadDialog, loadMoreDialog: loadMoreDialog
-                ).environment(\.commentReplyChainProvider) {
+                ).environment(\.commentReplyChainProvider, .init {
                     dialogReplyChain(endingAt: $0, store: store, rootComment: rootComment, focusReply: reply)
-                }
+                })
             }
-        ).environment(\.videoCommentReplyComposerAction) { composerTarget = .reply(root: rootComment, parent: $0) }
+        ).environment(\.videoCommentReplyComposerAction, .init { composerTarget = .reply(root: rootComment, parent: $0) })
             .commentActionModals(coordinator: commentActionCoordinator, libraryStore: dependencies.libraryStore)
             .commentSheetPresentation(
                 onDismiss: dismissSheet,
@@ -466,10 +466,10 @@ private struct CommentRepliesSheetContentHost: View {
             commentTimestampJumpContext: commentTimestampJumpContext,
             commentModerationContext: moderationContext,
             commentActionCoordinator: commentActionCoordinator,
-            openAppURL: openAppURL,
-            openVideoOwnerRoute: openVideoOwnerRoute,
-            replyToComment: replyToComment,
-            replyChainProvider: replyChainProvider,
+            openAppURL: openAppURL?.closure,
+            openVideoOwnerRoute: openVideoOwnerRoute?.closure,
+            replyToComment: replyToComment?.closure,
+            replyChainProvider: replyChainProvider?.closure,
             reduceMotion: reduceMotion)
 
         VideoDetailCommentThreadTableViewHost(

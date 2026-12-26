@@ -301,14 +301,14 @@ extension Array where Element == URLQueryItem {
 }
 
 extension EnvironmentValues {
-    @Entry var openAppURLAction: ((URL) -> Void)? = nil
-    @Entry var openVideoAction: ((VideoItem) -> Void)? = nil
-    @Entry var openLiveRoomAction: ((LiveRoom) -> Void)? = nil
-    @Entry var prewarmLiveRoomAction: ((LiveRoom) -> Void)? = nil
-    @Entry var prewarmVideoRouteAction: ((VideoItem) -> Void)? = nil
-    @Entry var openPgcSeasonRouteAction: ((PgcSeasonRoute) -> Void)? = nil
-    @Entry var openVideoOwnerRouteAction: ((VideoOwner) -> Void)? = nil
-    @Entry var shouldAllowVideoRouteTap: (() -> Bool)? = nil
+    @Entry var openAppURLAction: EnvironmentAction<URL>? = nil
+    @Entry var openVideoAction: EnvironmentAction<VideoItem>? = nil
+    @Entry var openLiveRoomAction: EnvironmentAction<LiveRoom>? = nil
+    @Entry var prewarmLiveRoomAction: EnvironmentAction<LiveRoom>? = nil
+    @Entry var prewarmVideoRouteAction: EnvironmentAction<VideoItem>? = nil
+    @Entry var openPgcSeasonRouteAction: EnvironmentAction<PgcSeasonRoute>? = nil
+    @Entry var openVideoOwnerRouteAction: EnvironmentAction<VideoOwner>? = nil
+    @Entry var shouldAllowVideoRouteTap: EnvironmentQuery<Bool>? = nil
 }
 
 struct AppLinkButton<Label: View>: View {

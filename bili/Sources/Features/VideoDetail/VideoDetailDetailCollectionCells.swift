@@ -101,11 +101,11 @@ extension View {
             .environment(\.videoDetailStandardHorizontalInset, env.standardHorizontalInset)
             .environment(\.isDuoUnfoldedInnerDisplay, env.isDuoUnfoldedInnerDisplay)
             .environment(\.markRelatedVideoNavigation, env.markRelatedVideoNavigation)
-            .environment(\.openVideoAction, env.openVideo)
-            .environment(\.prewarmVideoRouteAction, env.prewarmVideoRoute)
-            .environment(\.openAppURLAction, env.openAppURL)
-            .environment(\.openVideoOwnerRouteAction, env.openVideoOwnerRoute)
-            .environment(\.shouldAllowVideoRouteTap, env.shouldAllowVideoRouteTap)
+            .environment(\.openVideoAction, EnvironmentHandler.wrapping(env.openVideo))
+            .environment(\.prewarmVideoRouteAction, EnvironmentHandler.wrapping(env.prewarmVideoRoute))
+            .environment(\.openAppURLAction, EnvironmentHandler.wrapping(env.openAppURL))
+            .environment(\.openVideoOwnerRouteAction, EnvironmentHandler.wrapping(env.openVideoOwnerRoute))
+            .environment(\.shouldAllowVideoRouteTap, EnvironmentHandler.wrapping(env.shouldAllowVideoRouteTap))
             .environment(\.commentContentOwnerMID, env.commentContentOwnerMID)
     }
 }
@@ -347,9 +347,11 @@ struct VideoDetailSummaryBlock {
             dynamicTypeSize: dynamicTypeSize, actionButtonStyle: actionButtonStyle, showsActionCounts: showsActionCounts,
             videoCoverAspectRatio: videoCoverAspectRatio, standardHorizontalInset: context.standardHorizontalInset,
             isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay,
-            markRelatedVideoNavigation: markRelatedVideoNavigation, openVideo: openVideo,
-            prewarmVideoRoute: prewarmVideoRoute, openAppURL: openAppURL, openVideoOwnerRoute: openVideoOwnerRoute,
-            shouldAllowVideoRouteTap: shouldAllowVideoRouteTap, commentContentOwnerMID: viewModel.detail.owner?.mid)
+            markRelatedVideoNavigation: markRelatedVideoNavigation, openVideo: openVideo?.closure,
+            prewarmVideoRoute: prewarmVideoRoute?.closure, openAppURL: openAppURL?.closure,
+            openVideoOwnerRoute: openVideoOwnerRoute?.closure,
+            shouldAllowVideoRouteTap: shouldAllowVideoRouteTap?.action,
+            commentContentOwnerMID: viewModel.detail.owner?.mid)
         let sheetContext = splitOverlay?.videoSheetContext ?? videoSheetContext
         VideoDetailDetailCollectionViewHost(
             store: viewModel.relatedRenderStore, detailBVID: viewModel.detail.bvid,

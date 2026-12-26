@@ -1730,9 +1730,9 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                         ToolbarItem(placement: .bottomBar) {
                             VideoDetailHistoryBackMenu(
                                 history: navigationHistory,
-                                onBack: returnToPortraitSwipeFeedAction ?? navigationHistoryBackAction)
+                                onBack: returnToPortraitSwipeFeedAction ?? navigationHistoryBackAction?.action)
                         }
-                    } else if let backAction = returnToPortraitSwipeFeedAction ?? navigationHistoryBackAction {
+                    } else if let backAction = returnToPortraitSwipeFeedAction ?? navigationHistoryBackAction?.action {
                         ToolbarItem(placement: .bottomBar) {
                             Button(action: backAction) {
                                 Image(systemName: "chevron.backward").frame(width: 38, height: 38).contentShape(
@@ -1756,7 +1756,7 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                                 systemImage: backSymbol,
                                 accessibilityLabel: backLabel)
                         }
-                    } else if let backAction = returnToPortraitSwipeFeedAction ?? navigationHistoryBackAction {
+                    } else if let backAction = returnToPortraitSwipeFeedAction ?? navigationHistoryBackAction?.action {
                         ToolbarItem(placement: .bottomBar) {
                             Button(action: backAction) {
                                 Image(systemName: backSymbol).frame(width: 38, height: 38).contentShape(

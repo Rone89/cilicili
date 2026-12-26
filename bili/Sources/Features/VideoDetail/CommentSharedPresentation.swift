@@ -746,10 +746,6 @@ enum CommentSheetPresentationPolicy {
         if shouldLimitHeight(limitsMaxHeight: limitsMaxHeight, verticalSizeClass: verticalSizeClass) {
             if let videoDetailMaxHeight, videoDetailMaxHeight > 0 {
                 let isNarrow = videoDetailMaxHeight < VideoDetailSheetHeightPolicy.narrowBelowPlayerThreshold
-                let initialHeight =
-                    isNarrow
-                    ? (containerHeight * VideoDetailSheetHeightPolicy.narrowFallbackFraction).rounded(.down)
-                    : videoDetailMaxHeight
                 let initialDetent: PresentationDetent =
                     isNarrow
                     ? .fraction(VideoDetailSheetHeightPolicy.narrowFallbackFraction) : .height(videoDetailMaxHeight)
@@ -891,9 +887,12 @@ extension View {
     func commentChildRouteEnvironment(
         openProfile: @escaping (VideoOwner) -> Void, fallbackOpenURL: ((URL) -> Void)?
     ) -> some View {
-        environment(\.openVideoOwnerRouteAction, openProfile).environment(\.openAppURLAction) { url in
-            if let owner = AppLinkRouter.userOwner(from: url) { openProfile(owner) } else { fallbackOpenURL?(url) }
-        }.environment(\.openVideoAction, nil).environment(\.openLiveRoomAction, nil).environment(
+        environment(\.openVideoOwnerRouteAction, .init(openProfile)).environment(
+            \.openAppURLAction,
+            .init { url in
+                if let owner = AppLinkRouter.userOwner(from: url) { openProfile(owner) } else { fallbackOpenURL?(url) }
+            }
+        ).environment(\.openVideoAction, nil).environment(\.openLiveRoomAction, nil).environment(
             \.openPgcSeasonRouteAction, nil)
     }
     func commentOwnerProfileSheet(route: Binding<CommentOwnerProfileRoute?>) -> some View {

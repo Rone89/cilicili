@@ -1508,7 +1508,10 @@ import UIKit
             \.appVideoSheetContext, splitColumnOverlay.videoSheetContext
         ).environment(
             \.navigationHistoryContext, model.navigationHistory
-        ).environment(\.navigationHistoryBackAction, model.navigationHistory != nil ? onNavigateBack : nil).environment(
+        ).environment(
+            \.navigationHistoryBackAction,
+            model.navigationHistory != nil ? .init(onNavigateBack) : nil
+        ).environment(
             \.videoDetailActionButtonStyle, dependencies.libraryStore.videoDetailActionButtonStyle
         ).environment(
             \.showsVideoDetailActionCounts,

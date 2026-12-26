@@ -1429,8 +1429,8 @@ struct VideoDetailShellContentView: View {
                     showsSummary: false, onComposeReply: { onOpenCommentComposer($0) },
                     onOpenCommentComposer: guardedOpenRootComposer)
             }
-        ).allowsHitTesting(!contentActionsSuppressed).environment(\.shouldAllowVideoRouteTap, { allowsContentTap })
-            .environment(\.openVideoOwnerRouteAction, openVideoOwnerRoute).environment(
+        ).allowsHitTesting(!contentActionsSuppressed).environment(\.shouldAllowVideoRouteTap, .init { allowsContentTap })
+            .environment(\.openVideoOwnerRouteAction, EnvironmentHandler.wrapping(openVideoOwnerRoute)).environment(
                 \.commentContentOwnerMID, viewModel.detail.owner?.mid
             ).onChange(of: selectedContentTab) { _, tab in
                 if tab == .comments { viewModel.beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: false) }
@@ -1486,7 +1486,7 @@ struct VideoDetailShellRepresentable: UIViewControllerRepresentable {
         }
         let controller = VideoDetailRotationBridgeViewController(
             initialVideo: seedVideo, viewModel: viewModel, runtimeSettings: runtimeSettings, dependencies: dependencies,
-            openVideoOwnerRoute: openVideoOwnerRoute, selectedContentTab: $selectedContentTab, sheetRoute: $sheetRoute,
+            openVideoOwnerRoute: openVideoOwnerRoute?.closure, selectedContentTab: $selectedContentTab, sheetRoute: $sheetRoute,
             splitColumnOverlay: splitColumnOverlay, submitReply: submitReply,
             onShowNetworkDiagnostics: { isShowingNetworkDiagnostics = true },
             onShowFavoriteFolders: { favoriteFolders.wrappedValue = true },
@@ -1683,8 +1683,8 @@ struct VideoDetailSplitDetailPane: View {
             .environment(\.openAppURLAction, openAppURL)
             .environment(\.videoDetailStandardHorizontalInset, standardHorizontalInset)
             .environment(\.videoCoverAspectRatio, dependencies.libraryStore.videoCoverAspectRatio)
-            .environment(\.shouldAllowVideoRouteTap, { allowsContentTap })
-            .environment(\.openVideoOwnerRouteAction, openVideoOwnerRoute)
+            .environment(\.shouldAllowVideoRouteTap, .init { allowsContentTap })
+            .environment(\.openVideoOwnerRouteAction, EnvironmentHandler.wrapping(openVideoOwnerRoute))
             .environment(\.commentContentOwnerMID, viewModel.detail.owner?.mid)
         .background(VideoDetailTheme.background)
         .allowsHitTesting(!state.suppressesInteractiveContentActions)
@@ -1779,9 +1779,9 @@ struct VideoDetailSplitCommentsPane: View {
         .environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext)
         .environment(\.commentModerationContext, viewModel.makeCommentModerationContext())
         .environment(\.commentActionCoordinator, viewModel.commentActionCoordinator)
-        .environment(\.openVideoOwnerRouteAction, openVideoOwnerRoute)
+        .environment(\.openVideoOwnerRouteAction, EnvironmentHandler.wrapping(openVideoOwnerRoute))
         .environment(\.commentContentOwnerMID, viewModel.detail.owner?.mid)
-        .environment(\.shouldAllowVideoRouteTap, { allowsContentTap })
+        .environment(\.shouldAllowVideoRouteTap, .init { allowsContentTap })
         .accessibilityIdentifier("video.detail.split.commentsPane")
     }
 }
@@ -2131,7 +2131,7 @@ struct VideoDetailSplitUtilitySheetPayload: Identifiable {
 
 extension EnvironmentValues {
     @Entry var videoDetailSplitColumnOverlay: VideoDetailSplitColumnOverlayController? = nil
-    @Entry var videoDetailSplitSheetDismiss: (() -> Void)? = nil
+    @Entry var videoDetailSplitSheetDismiss: EnvironmentVoidAction? = nil
 }
 
 @MainActor final class VideoDetailSplitColumnSheetContainerController: UIViewController {
@@ -2227,7 +2227,7 @@ extension EnvironmentValues {
             ).environment(\.videoDetailSplitColumnOverlay, overlay).environment(
                 \.appVideoSheetContext, overlay.videoSheetContext
             ).environment(
-                \.videoDetailSplitSheetDismiss, onDismiss
+                \.videoDetailSplitSheetDismiss, .init(onDismiss)
             ).environment(\.videoDetailStandardHorizontalInset, dependencies.libraryStore.standardPageHorizontalInset)
                 .environment(\.videoCoverAspectRatio, dependencies.libraryStore.videoCoverAspectRatio)
                 .environment(\.commentContentOwnerMID, viewModel.detail.owner?.mid).commentLikeTarget(

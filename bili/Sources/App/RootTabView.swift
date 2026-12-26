@@ -131,6 +131,7 @@ struct RootTabView: View {
     @State var mineSearchQuery = ""
     @FocusState var isMineSearchFocused: Bool
     @State var homeActionStore = HomeFeedScreenActionStore()
+    @State private var routingActions = RootRoutingActionRegistry()
     @State var didConsumeStartupVideo = false
     @State var didConsumeStartupLiveRoom = false
     @State var didConsumeStartupUploader = false
@@ -217,6 +218,15 @@ struct RootTabView: View {
             isPadDisplay: isPadDisplay, hidesPlaybackStatusBar: hidesPlaybackStatusBar)
         let hidesGlobalHomeIndicator = AdaptiveLayoutPolicy.shouldHideRootBrowsingHomeIndicator(
             hidesPlaybackStatusBar: hidesPlaybackStatusBar)
+        routingActions.update(
+            openVideo: openVideo,
+            openLiveRoom: openLiveRoom,
+            prewarmLiveRoom: beginLiveRoomPreload,
+            prewarmVideoRoute: beginPlaybackPreload,
+            openPgcSeasonRoute: openPgcSeasonRoute,
+            openVideoOwnerRoute: openVideoOwnerRoute,
+            openAppURL: openAppURL
+        )
         return rootTabBar.nativeBottomScrollEdgeBlur().overlay {
             if showsColdLaunchPortraitCurtain {
                 PortraitFeedColdLaunchCurtain()
@@ -280,13 +290,17 @@ struct RootTabView: View {
                     hidesHomeIndicator: hidesGlobalHomeIndicator
                 ).frame(width: 0, height: 0).allowsHitTesting(false)
             }
-        }.environment(\.openVideoAction, openVideo).environment(\.openLiveRoomAction, openLiveRoom).environment(
-            \.prewarmLiveRoomAction, beginLiveRoomPreload
+        }.environment(\.openVideoAction, routingActions.openVideo).environment(
+            \.openLiveRoomAction, routingActions.openLiveRoom
         ).environment(
-            \.prewarmVideoRouteAction, beginPlaybackPreload
-        ).environment(\.openPgcSeasonRouteAction, openPgcSeasonRoute).environment(
-            \.openVideoOwnerRouteAction, openVideoOwnerRoute
-        ).environment(\.openAppURLAction, openAppURL).environment(\.appThemeTintColor, rootSettings.appTintColor)
+            \.prewarmLiveRoomAction, routingActions.prewarmLiveRoom
+        ).environment(
+            \.prewarmVideoRouteAction, routingActions.prewarmVideoRoute
+        ).environment(\.openPgcSeasonRouteAction, routingActions.openPgcSeasonRoute).environment(
+            \.openVideoOwnerRouteAction, routingActions.openVideoOwnerRoute
+        ).environment(\.openAppURLAction, routingActions.openAppURL).environment(
+            \.appThemeTintColor, rootSettings.appTintColor
+        )
             .environment(\.appThemeTintFillColor, rootSettings.appTintFillColor).environment(
                 \.appThemeSoftBadgeTextColor, rootSettings.appSoftBadgeTextColor
             )
@@ -348,7 +362,9 @@ struct RootTabView: View {
                     .appSynchronizedSheetAppearance(colorScheme: resolvedContentScheme)
             }.presentsAppUpdateSheet(updateStore: dependencies.appUpdateStore).onAppear {
                 refreshSystemColorScheme()
-                runtimeSettings.bind(dependencies.libraryStore)
+                let libraryStore = dependencies.libraryStore
+                let settingsStore = runtimeSettings
+                DispatchQueue.main.async { settingsStore.bind(libraryStore) }
                 if AppOrientationLock.supportedOrientations == .portrait {
                     AppOrientationLock.reconcileDisplayOrientation(
                         in: UIApplication.shared.playbackDetailForegroundKeyWindow?.windowScene)

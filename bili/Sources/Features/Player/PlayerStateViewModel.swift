@@ -636,7 +636,7 @@ import UIKit
         lastUsablePlaybackSnapshotImage = image
     }
     func attachSurface(_ view: VideoSurfaceContainerView, prefersNativePlaybackControls: Bool = true,
-        preservesReadinessDuringSurfaceHandoff: Bool = false) {
+        preservesReadinessDuringSurfaceHandoff: Bool = false, defersPublishedStateUpdates: Bool = false) {
         guard !isTerminated else {
             view.setNativePlaybackControllerEnabled(false)
             return }
@@ -660,8 +660,20 @@ import UIKit
             #endif
             cancelUserSeekRevealDeadline(reason: "surfaceChanged")
             surfaceAttachmentGeneration &+= 1
-            isCurrentPlaybackSurfaceReadyForDisplay =
-                shouldPreservePlaybackReadinessDuringSurfaceHandoff(preservesReadinessDuringSurfaceHandoff)
+            let generation = surfaceAttachmentGeneration
+            let nextReady = shouldPreservePlaybackReadinessDuringSurfaceHandoff(preservesReadinessDuringSurfaceHandoff)
+            if isCurrentPlaybackSurfaceReadyForDisplay != nextReady {
+                if defersPublishedStateUpdates {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, !self.isTerminated, self.surfaceAttachmentGeneration == generation,
+                            self.isCurrentPlaybackSurfaceReadyForDisplay != nextReady
+                        else { return }
+                        self.isCurrentPlaybackSurfaceReadyForDisplay = nextReady
+                    }
+                } else {
+                    isCurrentPlaybackSurfaceReadyForDisplay = nextReady
+                }
+            }
         }
         surfaceView = view
         view.setVideoGravity(currentVideoGravity)
@@ -685,15 +697,28 @@ import UIKit
             engine.detachNativePlaybackController(view.nativePlayerViewController)
         }
         if isNewSurface || shouldAttachDirectSurface { engine.attachSurface(view.drawableView) }
-        view.setPictureInPictureEnabled(isPictureInPictureEnabled)
+        if !defersPublishedStateUpdates {
+            view.setPictureInPictureEnabled(isPictureInPictureEnabled)
+        }
         configurePictureInPictureIfNeeded()
         if isNewSurface || shouldAttachDirectSurface, engine.hasMedia { engine.refreshSurfaceLayout() }
         markSurfaceLayoutRefreshed()
         if isNewSurface || shouldAttachDirectSurface {
-            scheduleCurrentSurfaceReadinessConfirmationIfNeeded(generation: surfaceAttachmentGeneration)
-            schedulePendingEngineFirstFrameConsumptionIfNeeded(generation: surfaceAttachmentGeneration)
-            schedulePlaybackActivationAfterSurfaceAttachIfNeeded(generation: surfaceAttachmentGeneration)
-            stabilizeSurfaceLayoutAfterGeometryChange()
+            if defersPublishedStateUpdates {
+                let generation = surfaceAttachmentGeneration
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.isTerminated, self.hasCurrentSurface(generation: generation) else { return }
+                    self.scheduleCurrentSurfaceReadinessConfirmationIfNeeded(generation: generation)
+                    self.schedulePendingEngineFirstFrameConsumptionIfNeeded(generation: generation)
+                    self.schedulePlaybackActivationAfterSurfaceAttachIfNeeded(generation: generation)
+                    self.stabilizeSurfaceLayoutAfterGeometryChange()
+                }
+            } else {
+                scheduleCurrentSurfaceReadinessConfirmationIfNeeded(generation: surfaceAttachmentGeneration)
+                schedulePendingEngineFirstFrameConsumptionIfNeeded(generation: surfaceAttachmentGeneration)
+                schedulePlaybackActivationAfterSurfaceAttachIfNeeded(generation: surfaceAttachmentGeneration)
+                stabilizeSurfaceLayoutAfterGeometryChange()
+            }
         }
     }
     func attachNativePlaybackController(_ controller: AVPlayerViewController) {

@@ -9,9 +9,9 @@ extension EnvironmentValues {
     @Entry var commentLikeTarget: CommentLikeTarget? = nil
     @Entry var commentModerationContext: CommentModerationContext? = nil
     @Entry var commentActionCoordinator: CommentActionCoordinator? = nil
-    @Entry var commentReplyChainProvider: (@MainActor (Comment) -> [Comment])? = nil
+    @Entry var commentReplyChainProvider: EnvironmentHandler<Comment, [Comment]>? = nil
     @Entry var commentInlineReplyExpandThreshold: Int = CommentInlineReplyExpandPolicy.defaultThreshold
-    @Entry var videoCommentReplyComposerAction: ((Comment) -> Void)? = nil
+    @Entry var videoCommentReplyComposerAction: EnvironmentAction<Comment>? = nil
     @Entry var appContentColorScheme: ColorScheme? = nil
     @Entry var commentSheetToolbarConfiguration = CommentSheetToolbarConfiguration(onDismiss: {}, onRefresh: {})
     @Entry var videoDetailBelowPlayerSheetMaxHeight: CGFloat? = nil
@@ -669,9 +669,10 @@ struct CommentActionModalsModifier: ViewModifier {
             appContentColorScheme: appContentColorScheme,
             inheritedColorScheme: inheritedColorScheme
         )
-        content.environment(\.commentActionCoordinator, coordinator).environment(\.commentEmoteTapHandler) { item in
-            coordinator.presentEmotePreview(item)
-        }.sheet(item: $coordinator.activeModal) { route in
+        content.environment(\.commentActionCoordinator, coordinator).environment(
+            \.commentEmoteTapHandler,
+            .init { item in coordinator.presentEmotePreview(item) }
+        ).sheet(item: $coordinator.activeModal) { route in
             Group {
                 switch route {
                 case .freeCopy(let payload):

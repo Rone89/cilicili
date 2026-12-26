@@ -745,11 +745,12 @@ struct DynamicFeedTextContent: View {
     }
     private func updateExpansionVisibility(fittingWidth width: CGFloat) {
         guard allowsCollapsing, width.isFinite, width > 1 else {
-            measuredShowsExpandButton = nil
+            if measuredShowsExpandButton != nil { measuredShowsExpandButton = nil }
             return
         }
-        measuredShowsExpandButton = collapsedInput.resolvingTypography(
+        let next = collapsedInput.resolvingTypography(
             contentSizeCategory: dynamicTypeSize.uiContentSizeCategory
         ).exceedsMaximumLineCount(fittingWidth: width)
+        if measuredShowsExpandButton != next { measuredShowsExpandButton = next }
     }
 }

@@ -121,7 +121,7 @@ struct UITestFixtureRootView: View {
             onGeometryChange(for: CGFloat.self) {
                 $0.size.height
             } action: { _, v in
-                height.wrappedValue = v
+                if height.wrappedValue != v { height.wrappedValue = v }
             }
         }
     }
@@ -303,7 +303,7 @@ struct UITestFixtureRootView: View {
                         }
                     }.padding(20)
                 }
-            }.environment(\.openPgcSeasonRouteAction, { selectedEpisodeID = $0.episodeID })
+            }.environment(\.openPgcSeasonRouteAction, .init { selectedEpisodeID = $0.episodeID })
         }
         private static let items: [DynamicFeedItem] = FixtureSupport.decode(
             #"""
@@ -607,7 +607,7 @@ struct UITestFixtureRootView: View {
                     }
                     .navigationTitle(
                     favorites ? "收藏夹" : "稍后再看"
-                ).environment(\.openVideoAction, { openedTitle = $0.title }).toolbar {
+                ).environment(\.openVideoAction, .init { openedTitle = $0.title }).toolbar {
                     if showsDetailMenu {
                         ToolbarItem(placement: .topBarTrailing) {
                             VideoDetailMoreMenu(
@@ -1178,7 +1178,7 @@ struct UITestFixtureRootView: View {
                     ).onChange(of: viewModel.query) { _, query in searchText = query }.onChange(of: isSearchFocused) {
                         _, isFocused in accessoryStore.isSearchFocused = isFocused
                     }.onChange(of: path.count) { _, count in if count > 0 { isSearchFocused = false } }.environment(
-                        \.openVideoAction, { path.append($0.bvid) }
+                        \.openVideoAction, .init { path.append($0.bvid) }
                     ).navigationDestination(for: String.self) { id in
                         VStack(spacing: 20) {
                             Text(id).accessibilityIdentifier("fixture.search.detail")
@@ -1476,7 +1476,7 @@ struct UITestFixtureRootView: View {
                             onCoin: {}, onFavorite: {}
                         ).equatable().environment(
                             \.videoDetailActionButtonStyle, usesGlassButtons ? .liquidGlass : .plain
-                        ).environment(\.openVideoOwnerRouteAction, { _ in showsSpace = true })
+                        ).environment(\.openVideoOwnerRouteAction, .init { _ in showsSpace = true })
                         Spacer()
                     }.padding(20)
                 }.navigationDestination(isPresented: $showsSpace) {

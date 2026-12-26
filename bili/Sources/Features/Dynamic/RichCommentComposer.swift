@@ -1022,7 +1022,7 @@ struct RichCommentTextView: UIViewRepresentable {
             guard !missing.isEmpty else { return }
             imageTask = Task { @MainActor [weak self, weak textView] in
                 for (token, url) in missing {
-                    guard !Task.isCancelled, let image = await BiliEmoteImageStore.shared.image(for: url), let self,
+                    guard !Task.isCancelled, let image = await BiliEmoteImageStore.shared.image(for: url), self != nil,
                         let textView
                     else { return }
                     let range = NSRange(location: 0, length: textView.attributedText.length)

@@ -311,6 +311,11 @@ struct NavigationHistoryEntry: Identifiable, Equatable {
         navigationController = navigation
         titles[ObjectIdentifier(controller)] = title
     }
+    func scheduleRefresh(pathDepth: Int, rootTitle: String) {
+        DispatchQueue.main.async { [weak self] in
+            self?.refresh(pathDepth: pathDepth, rootTitle: rootTitle)
+        }
+    }
     func refresh(pathDepth: Int, rootTitle: String) {
         guard let controllers = navigationController?.viewControllers, controllers.count == pathDepth + 1 else {
             if !entries.isEmpty { entries = [] }
@@ -359,7 +364,7 @@ struct NavigationHistoryContext {
 }
 
 extension EnvironmentValues {
-    @Entry var navigationHistoryBackAction: (() -> Void)? = nil
+    @Entry var navigationHistoryBackAction: EnvironmentVoidAction? = nil
     @Entry var navigationHistoryContext: NavigationHistoryContext? = nil
 }
 
@@ -378,9 +383,9 @@ private struct NavigationHistoryStackModifier: ViewModifier {
         content.environment(
             \.navigationHistoryContext,
             NavigationHistoryContext(controller: controller, path: path, rootTitle: rootTitle)
-        ).onChange(of: path.wrappedValue.count) { _, _ in
-            controller.refresh(pathDepth: path.wrappedValue.count, rootTitle: rootTitle)
-        }.onAppear { controller.refresh(pathDepth: path.wrappedValue.count, rootTitle: rootTitle) }
+        ).onChange(of: path.wrappedValue.count) { _, newCount in
+            controller.scheduleRefresh(pathDepth: newCount, rootTitle: rootTitle)
+        }.onAppear { controller.scheduleRefresh(pathDepth: path.wrappedValue.count, rootTitle: rootTitle) }
     }
 }
 
@@ -417,7 +422,7 @@ private struct NavigationHistoryTitleProbe: UIViewControllerRepresentable {
         }
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
-            refresh()
+            scheduleRefresh()
         }
         func scheduleRefresh() {
             guard history != nil else { return }

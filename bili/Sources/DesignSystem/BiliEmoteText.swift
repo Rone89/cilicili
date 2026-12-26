@@ -24,7 +24,7 @@ nonisolated struct BiliEmotePreviewItem: Identifiable, Hashable, Sendable {
 extension EnvironmentValues {
     @Entry var commentTimestampJumpContext: CommentTimestampJumpContext? = nil
     @Entry var commentBodyCollapseLineLimit: Int = 6
-    @Entry var commentEmoteTapHandler: ((BiliEmotePreviewItem) -> Void)? = nil
+    @Entry var commentEmoteTapHandler: EnvironmentAction<BiliEmotePreviewItem>? = nil
     @Entry var isOffscreenCommentHeightMeasurement = false
 }
 
@@ -284,7 +284,7 @@ struct BiliEmoteText: View {
                 } else {
                     openAppURL?(Self.normalizedActionURL(url))
                 }
-            }, onEmoteTap: onEmoteTap ?? commentEmoteTapHandler, onNonLinkTap: onNonLinkTap, onExpand: onExpand
+            }, onEmoteTap: onEmoteTap ?? commentEmoteTapHandler?.closure, onNonLinkTap: onNonLinkTap, onExpand: onExpand
         ).frame(maxWidth: fillsAvailableWidth ? .infinity : nil, alignment: .leading)
     }
     static func normalizedActionURL(_ url: URL) -> URL {

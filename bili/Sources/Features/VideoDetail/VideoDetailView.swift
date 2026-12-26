@@ -846,11 +846,11 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
     @ViewBuilder
     private func inspectorActiveContent(maxHeight _: CGFloat?) -> some View {
         if let utility = splitColumnOverlay.utilitySheet {
-            utility.content.environment(\.videoDetailSplitSheetDismiss) {
+            utility.content.environment(\.videoDetailSplitSheetDismiss, .init {
                 let current = splitColumnOverlay.utilitySheet
                 splitColumnOverlay.utilitySheet = nil
                 current?.onDismiss()
-            }
+            })
         }
     }
 
@@ -1462,7 +1462,7 @@ struct VideoDetailView: View {
                     onExpandFromCollapsedToolbar: { collapsedHeaderBridge.onExpandPausedPlayer?() },
                     returnToPortraitSwipeFeedAction: portraitReturnAction,
                     allowsSplitToolbarBackWhenImmersive: isSplitToolbarBackVisible && !hidesBottomToolbarForInlineOverlay)
-            ).environment(\.navigationHistoryBackAction, popOneVideoLevel).environment(\.markRelatedVideoNavigation) {
+            ).environment(\.navigationHistoryBackAction, .init(popOneVideoLevel)).environment(\.markRelatedVideoNavigation) {
                 video in
                 #if DEBUG
                     if let cid = video.cid { PlayerMetricsLog.markRelatedCandidateClicked(bvid: video.bvid, cid: cid) }
@@ -1486,10 +1486,12 @@ struct VideoDetailView: View {
             key: PortraitFeedDarkNavigationChromePreferenceKey.self,
             value: isPortraitFeedDarkChromeActive
         ).navigationHistoryTitle(historyTitle)
-            .environment(\.navigationHistoryBackAction, popOneVideoLevel)
+            .environment(\.navigationHistoryBackAction, .init(popOneVideoLevel))
     }
     private func configureInitial() {
-        runtimeSettings.bind(dependencies.libraryStore)
+        let libraryStore = dependencies.libraryStore
+        let settingsStore = runtimeSettings
+        DispatchQueue.main.async { settingsStore.bind(libraryStore) }
         if !hasAppliedInitialDefaultTab {
             hasAppliedInitialDefaultTab = true
             let resolvedTab = VideoDetailViewPresentationState.resolveInitialContentTab(

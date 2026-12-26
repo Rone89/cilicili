@@ -711,7 +711,9 @@ struct DailyPicksView: View {
         .background(effectiveLayout.homeFeedBackground)
         .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: effectiveLayout)
         .onAppear {
-            runtimeSettings.bind(dependencies.libraryStore)
+            let libraryStore = dependencies.libraryStore
+            let settingsStore = runtimeSettings
+            DispatchQueue.main.async { settingsStore.bind(libraryStore) }
             viewModel.syncLocalWatchedState()
         }
         .task(

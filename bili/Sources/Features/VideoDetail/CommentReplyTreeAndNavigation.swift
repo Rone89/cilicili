@@ -45,7 +45,7 @@ struct CommentOwnerProfileNavigationContainer<Content: View>: View {
         .commentOwnerProfileSheet(route: $profileRoute)
     }
     private var commentContent: some View {
-        content().commentChildRouteEnvironment(openProfile: openProfile, fallbackOpenURL: openAppURL)
+        content().commentChildRouteEnvironment(openProfile: openProfile, fallbackOpenURL: openAppURL?.closure)
     }
     private func openProfile(_ owner: VideoOwner) {
         if owner.mid > 0 { profileRoute = CommentOwnerProfileRoute(owner: owner) }
@@ -112,7 +112,7 @@ struct CommentThreadNavigationContainer<Destination: Hashable, RootContent: View
     }
     @ViewBuilder
     private func wrappedContent<Page: View>(_ page: Page) -> some View {
-        let base = page.commentChildRouteEnvironment(openProfile: openProfile, fallbackOpenURL: openAppURL)
+        let base = page.commentChildRouteEnvironment(openProfile: openProfile, fallbackOpenURL: openAppURL?.closure)
         if usesSplitCommentsTopBarChrome {
             base.ignoresSafeArea(.container, edges: .trailing)
         } else {

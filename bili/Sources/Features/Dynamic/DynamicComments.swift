@@ -403,8 +403,8 @@ struct DynamicCommentsSheetNativeHost: View {
             commentTimestampJumpContext: commentTimestampJumpContext,
             commentModerationContext: commentModerationContext,
             commentActionCoordinator: commentActionCoordinator,
-            openAppURL: openAppURL,
-            openVideoOwnerRoute: openVideoOwnerRoute)
+            openAppURL: openAppURL?.closure,
+            openVideoOwnerRoute: openVideoOwnerRoute?.closure)
         let context = VideoDetailCommentsPageContext(
             tab: .comments,
             topInset: 0,
@@ -801,21 +801,28 @@ struct DynamicCommentRepliesSheet: View {
                     defaultViewMode: api.libraryStore.defaultCommentReplySheetViewMode,
                     showDialog: { dialogPath.append($0) },
                     replyToComment: { composerTarget = .reply(root: rootComment, parent: $0) }
-                ).environment(\.commentReplyChainProvider) { target in
-                    CommentReplyTreeBuilder.replyChain(
-                        endingAt: target, in: replyStore.replies(for: rootComment), rootComment: rootComment)
-                }
+                ).environment(
+                    \.commentReplyChainProvider,
+                    .init { target in
+                        CommentReplyTreeBuilder.replyChain(
+                            endingAt: target, in: replyStore.replies(for: rootComment), rootComment: rootComment)
+                    }
+                )
             },
             destinationContent: { reply in
                 DynamicCommentDialogPageView(
                     rootComment: rootComment, focusReply: reply, replyStore: replyStore,
                     replyToComment: { composerTarget = .reply(root: rootComment, parent: $0) }
-                ).environment(\.commentReplyChainProvider) { target in
-                    let combined =
-                        replyStore.dialogItems(for: rootComment, reply: reply).map(\.reply)
-                        + replyStore.replies(for: rootComment)
-                    return CommentReplyTreeBuilder.replyChain(endingAt: target, in: combined, rootComment: rootComment)
-                }
+                ).environment(
+                    \.commentReplyChainProvider,
+                    .init { target in
+                        let combined =
+                            replyStore.dialogItems(for: rootComment, reply: reply).map(\.reply)
+                            + replyStore.replies(for: rootComment)
+                        return CommentReplyTreeBuilder.replyChain(
+                            endingAt: target, in: combined, rootComment: rootComment)
+                    }
+                )
             }
         ).commentActionModals(coordinator: commentActionCoordinator, libraryStore: api.libraryStore)
             .commentSheetPresentation(
@@ -916,10 +923,10 @@ private struct DynamicCommentRepliesRootHost: View {
             commentTimestampJumpContext: commentTimestampJumpContext,
             commentModerationContext: moderationContext,
             commentActionCoordinator: commentActionCoordinator,
-            openAppURL: openAppURL,
-            openVideoOwnerRoute: openVideoOwnerRoute,
+            openAppURL: openAppURL?.closure,
+            openVideoOwnerRoute: openVideoOwnerRoute?.closure,
             replyToComment: replyToComment,
-            replyChainProvider: replyChainProvider,
+            replyChainProvider: replyChainProvider?.closure,
             reduceMotion: reduceMotion)
 
         VideoDetailCommentThreadTableViewHost(
@@ -1029,10 +1036,10 @@ private struct DynamicCommentDialogPageView: View {
             commentTimestampJumpContext: commentTimestampJumpContext,
             commentModerationContext: moderationContext,
             commentActionCoordinator: commentActionCoordinator,
-            openAppURL: openAppURL,
-            openVideoOwnerRoute: openVideoOwnerRoute,
+            openAppURL: openAppURL?.closure,
+            openVideoOwnerRoute: openVideoOwnerRoute?.closure,
             replyToComment: replyToComment,
-            replyChainProvider: replyChainProvider,
+            replyChainProvider: replyChainProvider?.closure,
             reduceMotion: reduceMotion)
 
         VideoDetailCommentThreadTableViewHost(

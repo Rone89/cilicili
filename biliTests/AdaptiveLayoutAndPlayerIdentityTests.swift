@@ -1769,7 +1769,7 @@ import XCTest
         let inlineQualityHost = UIHostingController(
             rootView: AnyView(
                 VideoDetailQuickQualitySelectionSheet(store: qualityStore, selectPlayVariant: { _ in }, close: {})
-                    .environment(\.videoDetailSplitSheetDismiss, {})))
+                    .environment(\.videoDetailSplitSheetDismiss, .init {})))
         destinationVC.addChild(inlineQualityHost)
         inlineQualityHost.view.frame = CGRect(x: 0, y: 400, width: 669, height: 551)
         destinationVC.view.addSubview(inlineQualityHost.view)
@@ -1784,7 +1784,7 @@ import XCTest
         let inlineSubtitleHost = UIHostingController(
             rootView: AnyView(
                 VideoDetailSubtitleSelectionSheet(store: subtitleStore, onSelect: { _ in }, close: {}).environment(
-                    \.videoDetailSplitSheetDismiss, {})))
+                    \.videoDetailSplitSheetDismiss, .init {})))
         destinationVC.addChild(inlineSubtitleHost)
         inlineSubtitleHost.view.frame = CGRect(x: 0, y: 400, width: 669, height: 551)
         destinationVC.view.addSubview(inlineSubtitleHost.view)

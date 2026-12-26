@@ -444,9 +444,9 @@ private struct AppAdaptiveVideoSheetPresentedModifier<SheetContent: View>: ViewM
                             .environment(\.colorScheme, resolvedSheetColorScheme)
                             .environment(\.appAdaptiveVideoSheetManagedDetents, true)
                             .environment(\.usesSplitCommentsTopBarChrome, true)
-                            .environment(\.videoDetailSplitSheetDismiss) {
+                            .environment(\.videoDetailSplitSheetDismiss, .init {
                                 isPresented = false
-                            }
+                            })
                             .frame(width: panelWidth)
                             .frame(maxHeight: .infinity)
                             .background(Color(.systemGroupedBackground))
@@ -574,9 +574,9 @@ private struct AppAdaptiveVideoSheetItemModifier<Item: Identifiable, SheetConten
                             .environment(\.colorScheme, resolvedSheetColorScheme)
                             .environment(\.appAdaptiveVideoSheetManagedDetents, true)
                             .environment(\.usesSplitCommentsTopBarChrome, true)
-                            .environment(\.videoDetailSplitSheetDismiss) {
+                            .environment(\.videoDetailSplitSheetDismiss, .init {
                                 item = nil
-                            }
+                            })
                             .frame(width: panelWidth)
                             .frame(maxHeight: .infinity)
                             .background(Color(.systemGroupedBackground))

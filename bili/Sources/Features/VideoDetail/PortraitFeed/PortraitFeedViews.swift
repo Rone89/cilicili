@@ -1503,11 +1503,13 @@ struct PortraitFeedExpandableTitle: View {
     private var measurement: some View {
         ZStack(alignment: .topLeading) {
             titleText(lineLimit: nil).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                guard abs(fullHeight - height) > 0.5 else { return }
                 fullHeight = height
                 expansion.updateMeasurement(fullHeight: fullHeight, collapsedHeight: collapsedHeight)
             }
             titleText(lineLimit: PortraitFeedTitleExpansion.collapsedLineLimit)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    guard abs(collapsedHeight - height) > 0.5 else { return }
                     collapsedHeight = height
                     expansion.updateMeasurement(fullHeight: fullHeight, collapsedHeight: collapsedHeight)
                 }
