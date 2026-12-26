@@ -1,6 +1,6 @@
 # 开发接续状态
 
-更新于 2026-12-26（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
+更新于 2026-12-27（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
 
 ## 当前基线与环境
 
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-27：Build 1273 优化复查）
+- **分支与提交**　`main`，审查基线 `6f353695`，本地文档提交 `docs: record Build 1273 code review findings`，未推送。
+- **已完成**　统计 225 个 Swift 源文件，抽查每日必看、API 缓存、弹幕限流、评论预取与详情页更新逻辑，核对相关测试源码。未修改应用或测试代码。
+- **验证范围**　仅静态审查，未构建、运行测试或安装真机。下列时序风险均待复现，上一轮真机验收仍待完成。
+- **待办**　优先补测刷新中切账号且新账号命中本地快照、刷新中修改偏好、旧缓存解码期间清空后启动后台刷新，以及弹幕排队取消与并发上限。再统一主评论和楼中楼预取去重与宽度失效规则，拆出详情页切视频状态重置逻辑。
 
 ### 本轮更新（2026-12-26：第七轮 26 全仓尾部并发告警清零与收口回归，Build 1273）
 - **分支与提交**　`main`，基于 `adc6ae1d` 的本地提交 `fix(concurrency): clear final 15 Swift 6 isolation warnings and record Round 7 closeout`，未推送。
