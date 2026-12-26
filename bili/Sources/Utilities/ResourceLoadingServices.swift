@@ -404,6 +404,30 @@ nonisolated struct BiliWebPagePlayInfoStreamResult: Sendable {
     let elapsedMilliseconds: Int
 }
 
+/// The opening brace has already been consumed. JSON structural bytes cannot
+/// occur inside a multibyte UTF-8 code point.
+nonisolated struct JSONObjectBoundaryScanner: Sendable {
+    private var depth = 1
+    private var isInsideString = false
+    private var isEscaped = false
+
+    mutating func closesObject(_ byte: UInt8) -> Bool {
+        if isInsideString {
+            if isEscaped { isEscaped = false }
+            else if byte == UInt8(ascii: "\\") { isEscaped = true }
+            else if byte == UInt8(ascii: "\"") { isInsideString = false }
+        } else if byte == UInt8(ascii: "\"") {
+            isInsideString = true
+        } else if byte == UInt8(ascii: "{") {
+            depth += 1
+        } else if byte == UInt8(ascii: "}") {
+            depth -= 1
+            return depth == 0
+        }
+        return false
+    }
+}
+
 nonisolated struct BiliWebPagePlayInfoStreamParser: Sendable {
     static let markerStrings = ["window.__playinfo__=", "window.__playinfo__ =", "__playinfo__="]
     private static let markers = markerStrings.map { Data($0.utf8) }
@@ -411,8 +435,7 @@ nonisolated struct BiliWebPagePlayInfoStreamParser: Sendable {
     private(set) var buffer = Data()
     private var markerSearchStart = 0
     private var scanIndex, objectStartIndex: Int?
-    private var depth = 0
-    private var isInsideString = false, isEscaped = false
+    private var scanner = JSONObjectBoundaryScanner()
     private(set) var extractedJSON: String?
     mutating func append(_ chunk: Data) -> String? {
         if !chunk.isEmpty { buffer.append(chunk) }
@@ -423,7 +446,6 @@ nonisolated struct BiliWebPagePlayInfoStreamParser: Sendable {
             while index < buffer.count {
                 if buffer[index] == UInt8(ascii: "{") {
                     objectStartIndex = index
-                    depth = 1
                     index += 1
                     break
                 }
@@ -433,26 +455,11 @@ nonisolated struct BiliWebPagePlayInfoStreamParser: Sendable {
             guard objectStartIndex != nil else { return nil }
         }
         while index < buffer.count {
-            let byte = buffer[index]
-            if isInsideString {
-                if isEscaped {
-                    isEscaped = false
-                } else if byte == UInt8(ascii: "\\") {
-                    isEscaped = true
-                } else if byte == UInt8(ascii: "\"") { isInsideString = false }
-            } else if byte == UInt8(ascii: "\"") {
-                isInsideString = true
-            } else if byte == UInt8(ascii: "{") {
-                depth += 1
-            } else if byte == UInt8(ascii: "}") {
-                depth -= 1
-                if depth == 0, let objectStartIndex {
-                    guard let json = String(data: buffer.subdata(in: objectStartIndex..<(index + 1)), encoding: .utf8)
-                    else { return nil }
-                    extractedJSON = json
-                    scanIndex = index + 1
-                    return json
-                }
+            if scanner.closesObject(buffer[index]), let objectStartIndex {
+                guard let json = String(data: buffer[objectStartIndex...index], encoding: .utf8) else { return nil }
+                extractedJSON = json
+                scanIndex = index + 1
+                return json
             }
             index += 1
         }

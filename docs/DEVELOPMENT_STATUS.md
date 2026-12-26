@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1220`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1221`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第六轮 02 JSON 对象边界，Build 1221）
+- **分支与提交**　`main`，基于 `d3d50111` 的本地提交 `fix(network): share byte-level JSON boundaries across streaming and full pages`，未推送。
+- **已完成**　两种解析共用字节状态机，修复引号后紧跟 Unicode 组合符导致误截断，去掉流式 subdata 拷贝。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 六项解析测试通过，含分块、组合符、转义、嵌套和截断。96021 字节样本整页提取约 1.08 毫秒降到 0.20 毫秒。
+- **待办**　待真实网页回退测试。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第六轮 01 分块标记查找，Build 1220）
 - **分支与提交**　`main`，基于 `a589de98` 的本地提交 `perf(network): use Data range search for streaming play info markers`，未推送。

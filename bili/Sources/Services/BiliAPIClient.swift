@@ -575,6 +575,19 @@ nonisolated extension BiliAPIClient {
         body.append(contentsOf: "\r\n--\(boundary)--\r\n".utf8)
         return body
     }
+    nonisolated static func extractBalancedJSONObject(from source: Substring) -> String? {
+        let bytes = source.utf8
+        guard let start = bytes.firstIndex(of: UInt8(ascii: "{")) else { return nil }
+        var scanner = JSONObjectBoundaryScanner()
+        var index = bytes.index(after: start)
+        while index != bytes.endIndex {
+            if scanner.closesObject(bytes[index]) {
+                return String(decoding: bytes[start...index], as: UTF8.self)
+            }
+            bytes.formIndex(after: &index)
+        }
+        return nil
+    }
     static func extractMarkedJSONObject(from html: String, markers: [String]) -> Data? {
         markers.lazy.compactMap { marker in
             html.range(of: marker).flatMap { extractBalancedJSONObject(from: html[$0.upperBound...]) }?.data(using: .utf8)

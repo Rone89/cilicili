@@ -2464,29 +2464,6 @@ extension BiliAPIClient {
         }
         return nil
     }
-    static func extractBalancedJSONObject(from source: Substring) -> String? {
-        guard let start = source.firstIndex(of: "{") else { return nil }
-        var depth = 0
-        var inString = false
-        var isEscaped = false
-        for index in source[start...].indices {
-            let ch = source[index]
-            if inString {
-                if isEscaped { isEscaped = false } else if ch == "\\" { isEscaped = true }
-                else if ch == "\"" { inString = false }
-                continue
-            }
-            if ch == "\"" {
-                inString = true
-            } else if ch == "{" {
-                depth += 1
-            } else if ch == "}" {
-                depth -= 1
-                if depth == 0 { return String(source[start...index]) }
-            }
-        }
-        return nil
-    }
     func makePiliPlusWebpageHedge(bvid: String, page: Int?, delayNanoseconds: UInt64) -> PiliPlusWebpageHedge {
         let scheduledAt = CACurrentMediaTime()
         let delayMilliseconds = Double(delayNanoseconds) / 1_000_000
