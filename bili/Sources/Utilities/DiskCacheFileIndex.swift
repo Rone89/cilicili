@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Owned by each cache's lock. File discovery and deletion stay on its I/O queue.
 nonisolated struct DiskCacheFileIndex: Sendable {
@@ -69,5 +70,40 @@ nonisolated struct DiskCacheFileIndex: Sendable {
             victims.append(key)
         }
         return victims
+    }
+}
+
+/// Each cache calls write and reset only on its own serial I/O queue.
+nonisolated final class DiskCacheDirectory: Sendable {
+    private let prepared = OSAllocatedUnfairLock(initialState: false)
+
+    func reset() {
+        prepared.withLock { $0 = false }
+    }
+
+    func write(_ data: Data, to url: URL, onDirectoryLoss: () -> Void) throws {
+        if !prepared.withLock({ $0 }) {
+            try prepare(url.deletingLastPathComponent(), onDirectoryLoss: onDirectoryLoss)
+        }
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+            // Caches may disappear while the app is running. Retry once after recreation.
+            reset()
+            try prepare(url.deletingLastPathComponent(), onDirectoryLoss: onDirectoryLoss)
+            try data.write(to: url, options: .atomic)
+        }
+    }
+
+    private func prepare(_ directory: URL, onDirectoryLoss: () -> Void) throws {
+        if !FileManager.default.fileExists(atPath: directory.path) {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            onDirectoryLoss()
+        }
+        var url = directory
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+        prepared.withLock { $0 = true }
     }
 }

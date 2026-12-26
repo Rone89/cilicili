@@ -372,7 +372,7 @@ nonisolated final class RemoteImageFastDiskCache: Sendable {
     let directoryURL: URL
     private let state: OSAllocatedUnfairLock<DiskCacheFileIndex>
     private let ioQueue = DispatchQueue(label: "cc.bili.remote-image-fast-disk", qos: .utility)
-    private let hasPreparedDirectory = OSAllocatedUnfairLock(initialState: false)
+    private let directory = DiskCacheDirectory()
     init(
         directoryURL: URL = URL.cachesDirectory.appending(path: "BiliRemoteImageFastDisk", directoryHint: .isDirectory),
         capacityBytes: Int = 512 * 1024 * 1024
@@ -399,7 +399,7 @@ nonisolated final class RemoteImageFastDiskCache: Sendable {
         guard FileManager.default.fileExists(atPath: candidate.path) else { return nil }
         let size = (try? candidate.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         state.withLock { s in
-            if !s.touch(fileKey).found { s.record(fileKey, bytes: size) }
+            if !s.isIndexed, !s.touch(fileKey).found { s.record(fileKey, bytes: size) }
         }
         return candidate
     }
@@ -409,10 +409,11 @@ nonisolated final class RemoteImageFastDiskCache: Sendable {
         let byteCount = data.count
         ioQueue.async { [weak self] in
             guard let self else { return }
-            self.ensureDirectoryOnIOQueue()
             let fileURL = self.directoryURL.appending(path: fileKey)
             do {
-                try data.write(to: fileURL, options: .atomic)
+                try self.directory.write(data, to: fileURL) {
+                    self.state.withLock { $0.clear() }
+                }
                 let trimTarget: Int? = self.state.withLock { s in
                     s.record(fileKey, bytes: byteCount)
                     return s.totalBytes > s.capacityBytes + 32 * 1024 * 1024 ? s.capacityBytes : nil
@@ -430,7 +431,7 @@ nonisolated final class RemoteImageFastDiskCache: Sendable {
             ioQueue.async { [weak self] in
                 if let self {
                     try? FileManager.default.removeItem(at: self.directoryURL)
-                    self.hasPreparedDirectory.withLock { $0 = false }
+                    self.directory.reset()
                     self.state.withLock { $0.clear() }
                     Self.fileKeyMemo.withLock { $0.removeAll(keepingCapacity: false) }
                 }
@@ -450,18 +451,6 @@ nonisolated final class RemoteImageFastDiskCache: Sendable {
             cache[identity] = computed
         }
         return computed
-    }
-    private func ensureDirectoryOnIOQueue() {
-        guard !hasPreparedDirectory.withLock({ $0 }) else { return }
-        let fm = FileManager.default
-        if !fm.fileExists(atPath: directoryURL.path) {
-            try? fm.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-        }
-        var url = directoryURL
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? url.setResourceValues(values)
-        hasPreparedDirectory.withLock { $0 = true }
     }
     private func buildInitialIndex() {
         let files = DiskCacheFileIndex.scan(directoryURL)

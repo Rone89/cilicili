@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1226`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1227`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第六轮 07 缓存目录恢复，Build 1227）
+- **分支与提交**　`main`，基于 `8d8596fb` 的本地提交 `fix(cache): recover image and response writes after directory purge`，未推送。
+- **已完成**　两类缓存共享目录准备逻辑，目录被清除后重建并重试一次，清掉失效索引，避免启动期迟到的读取重新登记已清理的文件。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 删除真实临时目录，两项新增测试修复前共五处失败，修复后连同其余五项磁盘测试全部通过。
+- **待办**　优化共享图片请求的取消路径。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第六轮 06 接口缓存过期清理，Build 1226）
 - **分支与提交**　`main`，基于 `71464c16` 的本地提交 `fix(cache): recheck expired responses on the serial writer queue`，未推送。

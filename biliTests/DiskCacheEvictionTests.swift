@@ -42,6 +42,34 @@ final class DiskCacheEvictionTests: XCTestCase {
         XCTAssertEqual(cache.currentDiskUsage, 3)
     }
 
+    func testImageCacheRecoversAfterDirectoryPurge() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = RemoteImageFastDiskCache(directoryURL: directory)
+        cache.store(Data([1]), forIdentity: "old")
+        await cache.waitForPendingWrites()
+        try FileManager.default.removeItem(at: directory)
+        cache.store(Data([2, 3]), forIdentity: "new")
+        await cache.waitForPendingWrites()
+        XCTAssertNil(cache.existingFileURL(forIdentity: "old"))
+        XCTAssertEqual(cache.currentDiskUsage, 2)
+        let url = try XCTUnwrap(cache.existingFileURL(forIdentity: "new"))
+        XCTAssertEqual(try Data(contentsOf: url), Data([2, 3]))
+    }
+
+    func testAPICacheRecoversAfterDirectoryPurge() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = BiliAPIResponseDiskCache(directoryURL: directory)
+        cache.store(Data([1]), for: "old", policy: .detail)
+        await cache.waitForPendingWrites()
+        try FileManager.default.removeItem(at: directory)
+        cache.store(Data([2, 3]), for: "new", policy: .detail)
+        await cache.waitForPendingWrites()
+        XCTAssertEqual(cache.currentDiskUsage, 18)
+        XCTAssertEqual(cache.load(for: "new", allowingStale: false)?.data, Data([2, 3]))
+    }
+
     func testExpiredReadCannotDeleteQueuedReplacement() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -1120,7 +1120,7 @@ nonisolated final class BiliAPIResponseDiskCache: Sendable {
     let capacityBytes: Int
     private let state: OSAllocatedUnfairLock<DiskCacheFileIndex>
     private let ioQueue: DispatchQueue
-    private let hasPreparedDirectory = OSAllocatedUnfairLock(initialState: false)
+    private let directory = DiskCacheDirectory()
     init(
         directoryURL: URL = URL.cachesDirectory.appending(path: "BiliAPIResponseDiskSWR", directoryHint: .isDirectory),
         capacityBytes: Int = 32 * 1024 * 1024,
@@ -1147,7 +1147,7 @@ nonisolated final class BiliAPIResponseDiskCache: Sendable {
         }
         if !lookup.found {
             state.withLock { index in
-                if !index.touch(fileKey).found { index.record(fileKey, bytes: raw.count) }
+                if !index.isIndexed, !index.touch(fileKey).found { index.record(fileKey, bytes: raw.count) }
             }
         }
         let freshUntil = Date(timeIntervalSinceReferenceDate: Self.readDouble(from: raw, offset: 0))
@@ -1170,9 +1170,10 @@ nonisolated final class BiliAPIResponseDiskCache: Sendable {
         let byteCount = payload.count
         ioQueue.async { [weak self, payload] in
             guard let self else { return }
-            self.ensureDirectoryOnIOQueue()
             do {
-                try payload.write(to: self.directoryURL.appending(path: fileKey), options: .atomic)
+                try self.directory.write(payload, to: self.directoryURL.appending(path: fileKey)) {
+                    self.state.withLock { $0.clear() }
+                }
                 let needsTrim = self.state.withLock { s -> Bool in
                     s.record(fileKey, bytes: byteCount)
                     return s.totalBytes > self.capacityBytes + 4 * 1024 * 1024
@@ -1184,7 +1185,7 @@ nonisolated final class BiliAPIResponseDiskCache: Sendable {
     func clearSync() {
         ioQueue.sync {
             try? FileManager.default.removeItem(at: directoryURL)
-            hasPreparedDirectory.withLock { $0 = false }
+            directory.reset()
             state.withLock { $0.clear() }
         }
     }
@@ -1210,17 +1211,6 @@ nonisolated final class BiliAPIResponseDiskCache: Sendable {
             }
             self.state.withLock { $0.remove(fileKey) }
         }
-    }
-    private func ensureDirectoryOnIOQueue() {
-        guard !hasPreparedDirectory.withLock({ $0 }) else { return }
-        if !FileManager.default.fileExists(atPath: directoryURL.path) {
-            try? FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-        }
-        var url = directoryURL
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? url.setResourceValues(values)
-        hasPreparedDirectory.withLock { $0 = true }
     }
     private func buildInitialIndex() {
         let files = DiskCacheFileIndex.scan(directoryURL)
