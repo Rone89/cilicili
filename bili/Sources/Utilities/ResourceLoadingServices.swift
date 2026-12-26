@@ -1706,17 +1706,44 @@ actor ResourceRequestLimiter {
     static let shared = ResourceRequestLimiter()
     private let maxConcurrentDanmakuLoads = 3
     private var activeDanmakuLoads = 0
-    private var danmakuWaiters: [CheckedContinuation<Void, Never>] = []
+    private struct DanmakuWaiter {
+        let id: UUID
+        let continuation: CheckedContinuation<Void, any Error>
+    }
+    private var danmakuWaiters: [DanmakuWaiter] = []
+    var danmakuLoadCounts: (active: Int, waiting: Int) { (activeDanmakuLoads, danmakuWaiters.count) }
+
     func runDanmaku<T: Sendable>(_ operation: @Sendable () async throws -> T) async throws -> T {
-        if activeDanmakuLoads >= maxConcurrentDanmakuLoads {
-            await withCheckedContinuation { danmakuWaiters.append($0) }
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            if activeDanmakuLoads < maxConcurrentDanmakuLoads {
+                activeDanmakuLoads += 1
+            } else {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                    danmakuWaiters.append(DanmakuWaiter(id: id, continuation: continuation))
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelDanmakuWaiter(id: id) }
         }
-        activeDanmakuLoads += 1
-        defer {
-            activeDanmakuLoads = max(0, activeDanmakuLoads - 1)
-            if !danmakuWaiters.isEmpty { danmakuWaiters.removeFirst().resume() }
-        }
+        defer { releaseDanmakuLoad() }
+        try Task.checkCancellation()
         return try await operation()
+    }
+
+    private func cancelDanmakuWaiter(id: UUID) {
+        guard let index = danmakuWaiters.firstIndex(where: { $0.id == id }) else { return }
+        danmakuWaiters.remove(at: index).continuation.resume(throwing: CancellationError())
+    }
+
+    private func releaseDanmakuLoad() {
+        if !danmakuWaiters.isEmpty {
+            // Transfer the occupied slot before resuming the oldest waiter.
+            danmakuWaiters.removeFirst().continuation.resume()
+        } else {
+            activeDanmakuLoads -= 1
+        }
     }
 }
 

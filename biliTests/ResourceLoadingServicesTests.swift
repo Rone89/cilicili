@@ -4,6 +4,54 @@ import os
 @testable import bili
 
 final class ResourceLoadingServicesTests: XCTestCase {
+    func testDanmakuLimiterCancelsQueuedWorkAndTransfersSlotsInFIFOOrder() async throws {
+        let limiter = ResourceRequestLimiter()
+        let probe = DanmakuLimiterProbe()
+        defer { Task { await probe.releaseAll() } }
+        var tasks: [Int: Task<Void, any Error>] = [:]
+
+        for id in 0..<3 {
+            tasks[id] = Task { try await limiter.runDanmaku { await probe.hold(id) } }
+            let started = await waitForDanmakuCondition { await probe.started.count == id + 1 }
+            guard started else { XCTFail("Initial load did not start"); return }
+        }
+        for id in 3..<6 {
+            tasks[id] = Task { try await limiter.runDanmaku { await probe.hold(id) } }
+            let queued = await waitForDanmakuCondition { await limiter.danmakuLoadCounts.waiting == id - 2 }
+            guard queued else { XCTFail("Load did not enter the queue"); return }
+        }
+        let cancelled = try XCTUnwrap(tasks[4])
+        cancelled.cancel()
+        let removed = await waitForDanmakuCondition { await limiter.danmakuLoadCounts.waiting == 2 }
+        guard removed else { XCTFail("Cancelled waiter was not removed"); return }
+        switch await cancelled.result {
+        case .success: XCTFail("Cancelled waiter unexpectedly succeeded")
+        case .failure(let error): XCTAssertTrue(error is CancellationError)
+        }
+
+        await probe.release(0)
+        let firstTransfer = await waitForDanmakuCondition { await probe.started.count == 4 }
+        guard firstTransfer else { XCTFail("First waiter did not start"); return }
+        tasks[6] = Task { try await limiter.runDanmaku { await probe.hold(6) } }
+        let lastQueued = await waitForDanmakuCondition { await limiter.danmakuLoadCounts.waiting == 2 }
+        guard lastQueued else { XCTFail("New load bypassed the queue"); return }
+        await probe.release(1)
+        let secondTransfer = await waitForDanmakuCondition { await probe.started.count == 5 }
+        guard secondTransfer else { XCTFail("Second waiter did not start"); return }
+        await probe.release(2)
+        let thirdTransfer = await waitForDanmakuCondition { await probe.started.count == 6 }
+        guard thirdTransfer else { XCTFail("Third waiter did not start"); return }
+        await probe.releaseAll()
+        for (id, task) in tasks where id != 4 { try await task.value }
+        let started = await probe.started
+        let peak = await probe.peak
+        let counts = await limiter.danmakuLoadCounts
+        XCTAssertEqual(started, [0, 1, 2, 3, 5, 6])
+        XCTAssertEqual(peak, 3)
+        XCTAssertEqual(counts.active, 0)
+        XCTAssertEqual(counts.waiting, 0)
+    }
+
     private var previousCodecPreference: Any?
     override func setUp() {
         super.setUp()
@@ -900,4 +948,42 @@ final class ResourceLoadingServicesTests: XCTestCase {
         return ProgressiveMediaCacheResponse(
             data: data, contentLength: Int64(data.count), mimeType: "video/mp4", isByteRangeAccessSupported: true)
     }
+}
+
+private actor DanmakuLimiterProbe {
+    private(set) var started: [Int] = []
+    private(set) var peak = 0
+    private var active = 0
+    private var gates: [Int: CheckedContinuation<Void, Never>] = [:]
+    private var isOpen = false
+
+    func hold(_ id: Int) async {
+        started.append(id)
+        active += 1
+        peak = max(peak, active)
+        if !isOpen {
+            await withCheckedContinuation { gates[id] = $0 }
+        }
+        active -= 1
+    }
+
+    func release(_ id: Int) {
+        gates.removeValue(forKey: id)?.resume()
+    }
+
+    func releaseAll() {
+        isOpen = true
+        let pending = Array(gates.values)
+        gates.removeAll()
+        for gate in pending { gate.resume() }
+    }
+}
+
+private nonisolated func waitForDanmakuCondition(_ condition: @Sendable () async -> Bool) async -> Bool {
+    let deadline = DispatchTime.now().uptimeNanoseconds + 3_000_000_000
+    while DispatchTime.now().uptimeNanoseconds < deadline {
+        if await condition() { return true }
+        await Task.yield()
+    }
+    return false
 }
