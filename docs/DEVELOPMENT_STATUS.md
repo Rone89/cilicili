@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1208`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1209`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第四轮 07 测速上下文隔离，Build 1209）
+- **分支与提交**　`main`，基于 `8421b479` 的本地提交 `fix(cdn): discard stale probes after host or network changes`，未推送。
+- **已完成**　自动和手动测速按网络、地址族和自定义 Host 校验，缓存键格式不变。移除设置页的缓存副本，过期任务只清理自己的状态。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 提取自动刷新函数，模拟延迟返回，切换 Host、切换网络和取消均无写回，重试写入一次。
+- **待办**　待设置页面切换协议、网络及 Host 联测。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第四轮 06 自定义 CDN 表单，Build 1208）
 - **分支与提交**　`main`，基于 `b275a9a9` 的本地提交 `refactor(settings): share CDN host editing and validation`，未推送。

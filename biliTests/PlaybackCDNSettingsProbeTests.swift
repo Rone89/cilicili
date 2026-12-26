@@ -109,6 +109,30 @@ final class PlaybackCDNSettingsProbeTests: XCTestCase {
             XCTFail("Expected cancellation")
         } catch is CancellationError {}
     }
+    @MainActor func testChangingHostOrProtocolInvalidatesDisplayedProbeResults() throws {
+        let suite = "PlaybackCDNSettingsProbeTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let library = LibraryStore(userDefaults: defaults)
+        let sample = PlaybackCDNProbeResult(preference: .ali, elapsedMilliseconds: 40,
+            didSucceed: true, errorDescription: nil, probeMode: .realPlaybackURL)
+        let snapshot = PlaybackCDNProbeSnapshot(probedAt: Date(), recommendedPreference: .ali, results: [sample])
+        library.setPlaybackCDNProbeSnapshot(snapshot)
+        let model = PlaybackCDNSelectionViewModel()
+        model.syncInitialState(from: library)
+        XCTAssertEqual(model.result(for: .ali, libraryStore: library), sample)
+        let originalKey = library.playbackCDNProbeRunKey
+        _ = library.applyPlaybackCustomCDNHostDraft("cdn.example.com")
+        XCTAssertNotEqual(library.playbackCDNProbeRunKey, originalKey)
+        XCTAssertNil(model.result(for: .ali, libraryStore: library))
+        XCTAssertNil(model.fastestActionableResult(libraryStore: library))
+        library.setPlaybackCDNProbeSnapshot(snapshot)
+        let hostKey = library.playbackCDNProbeRunKey
+        library.setPlaybackNetworkAddressFamilyPreference(.ipv4Only)
+        XCTAssertNotEqual(library.playbackCDNProbeRunKey, hostKey)
+        XCTAssertNil(model.result(for: .ali, libraryStore: library))
+    }
+
     @MainActor func testCustomHostDraftNormalizesRejectsAndClearsWithoutChangingSelection() throws {
         let suite = "PlaybackCDNSettingsProbeTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

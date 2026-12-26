@@ -240,8 +240,17 @@ nonisolated struct PlaybackCDNProbeSnapshot: Codable, Equatable, Sendable {
         refreshToken = token
         refreshUsesPlaybackURLs = !playbackURLs.isEmpty
         let mode = playbackURLs.isEmpty ? "host" : "realURL"
+        let runKey = libraryStore.playbackCDNProbeRunKey
+        let addressFamilyPreference = libraryStore.playbackNetworkAddressFamilyPreference
         refreshTask = Task(priority: .utility) { [weak self, weak libraryStore] in
-            guard let libraryStore else { return nil }
+            defer {
+                if let self, self.refreshToken == token {
+                    self.refreshTask = nil
+                    self.refreshToken = nil
+                    self.refreshUsesPlaybackURLs = false
+                }
+            }
+            guard let libraryStore, !Task.isCancelled, runKey == libraryStore.playbackCDNProbeRunKey else { return nil }
             let signpostState = PlayerMetricsLog.beginSignpostedInterval(
                 "PlaybackCDNRefresh",
                 message: "mode=\(mode) preference=\(libraryStore.playbackCDNPreference.rawValue)")
@@ -249,16 +258,13 @@ nonisolated struct PlaybackCDNProbeSnapshot: Codable, Equatable, Sendable {
             defer {
                 PlayerMetricsLog.endSignpostedInterval("PlaybackCDNRefresh", signpostState, message: signpostMessage)
             }
-            let addressFamilyPreference = await MainActor.run { libraryStore.playbackNetworkAddressFamilyPreference }
             let snapshot = await PlaybackCDNProbeService.recommendedSnapshot(
                 addressFamilyPreference: addressFamilyPreference, playbackURLs: playbackURLs)
-            await MainActor.run {
-                guard let self, self.refreshToken == token, !Task.isCancelled else { return }
-                libraryStore.setPlaybackCDNProbeSnapshot(snapshot)
-                self.refreshTask = nil
-                self.refreshToken = nil
-                self.refreshUsesPlaybackURLs = false
+            guard self?.refreshToken == token, !Task.isCancelled, runKey == libraryStore.playbackCDNProbeRunKey else {
+                signpostMessage = "mode=\(mode) discarded"
+                return nil
             }
+            libraryStore.setPlaybackCDNProbeSnapshot(snapshot)
             signpostMessage = "mode=\(mode) result=\(snapshot.recommendedPreference?.rawValue ?? "-")"
             return snapshot
         }

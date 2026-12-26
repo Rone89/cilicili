@@ -1181,6 +1181,10 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         temporarilyAvoidedPlaybackCDNPreferences.removeAll()
         objectWillChange.send()
     }
+    // Keep the persisted context key stable. In-flight probes also depend on the custom host.
+    var playbackCDNProbeRunKey: String {
+        "\(currentPlaybackCDNProbeContextKey)|\(playbackCustomCDNHost ?? "")"
+    }
     var currentPlaybackCDNProbeContextKey: String {
         "\(PlaybackEnvironment.current.networkClass.rawValue)|\(playbackNetworkAddressFamilyPreference.rawValue)"
     }
