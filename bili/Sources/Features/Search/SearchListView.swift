@@ -534,8 +534,9 @@ struct SearchLoadingList: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     var body: some View {
         GeometryReader { proxy in
-            let safeSize = AdaptiveLayoutPolicy.gridViewportSize(for: proxy)
-            let trailingChromeClearance = AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy)
+            let viewport = AdaptiveLayoutPolicy.viewport(for: proxy, kind: .grid)
+            let safeSize = viewport.safeSize
+            let trailingChromeClearance = viewport.trailingChromeClearance
             let horizontalInset =
                 safeSize.width > 0
                 ? AdaptiveLayoutPolicy.horizontalInset(

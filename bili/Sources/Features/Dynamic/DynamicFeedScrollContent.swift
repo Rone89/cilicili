@@ -55,8 +55,9 @@ struct DynamicFeedScreenContent: View {
     var embeddedHeader: AnyView? = nil
     var body: some View {
         GeometryReader { proxy in
-            let viewportSize = AdaptiveLayoutPolicy.gridViewportSize(for: proxy)
-            let trailingChromeClearance = AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy)
+            let viewport = AdaptiveLayoutPolicy.viewport(for: proxy, kind: .grid)
+            let viewportSize = viewport.safeSize
+            let trailingChromeClearance = viewport.trailingChromeClearance
             let metrics = DynamicFeedLayoutGeometry.resolve(
                 containerSize: viewportSize, horizontalSizeClass: horizontalSizeClass, layoutMode: layoutMode,
                 padGridColumnDensity: padGridColumnDensity, userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
@@ -445,8 +446,9 @@ struct DynamicFeedSkeletonScrollContent: View {
     var layoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode
     var body: some View {
         GeometryReader { proxy in
-            let viewportSize = AdaptiveLayoutPolicy.gridViewportSize(for: proxy)
-            let trailingChromeClearance = AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy)
+            let viewport = AdaptiveLayoutPolicy.viewport(for: proxy, kind: .grid)
+            let viewportSize = viewport.safeSize
+            let trailingChromeClearance = viewport.trailingChromeClearance
             let metrics = DynamicFeedLayoutGeometry.resolve(
                 containerSize: viewportSize, horizontalSizeClass: horizontalSizeClass, layoutMode: layoutMode,
                 padGridColumnDensity: padGridColumnDensity, userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)

@@ -769,8 +769,9 @@ private struct DynamicUPHubWorkbenchView: View {
     var body: some View {
         let sections = hubModel.sections
         GeometryReader { proxy in
-            let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: proxy)
-            let trailingChromeClearance = AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy)
+            let viewport = AdaptiveLayoutPolicy.viewport(for: proxy, kind: .content)
+            let safeSize = viewport.safeSize
+            let trailingChromeClearance = viewport.trailingChromeClearance
             let horizontalInset = AdaptiveLayoutPolicy.horizontalInset(
                 for: safeSize.width, horizontalSizeClass: horizontalSizeClass,
                 containerHeight: safeSize.height, adaptiveEnabled: true)

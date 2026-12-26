@@ -500,6 +500,12 @@ nonisolated enum AdaptiveLayoutPolicy {
         }
         return max(containerSize.width - max(safeAreaInsets.leading, 0) - max(safeAreaInsets.trailing, 0), 0)
     }
+    @MainActor static func viewport(for proxy: GeometryProxy, kind: AdaptiveViewportGeometry.Kind)
+        -> AdaptiveViewportGeometry
+    {
+        viewport(for: AdaptiveGeometryInput(size: proxy.size, safeAreaInsets: proxy.safeAreaInsets), kind: kind)
+    }
+
     @MainActor static func viewport(for input: AdaptiveGeometryInput, kind: AdaptiveViewportGeometry.Kind)
         -> AdaptiveViewportGeometry
     {
@@ -528,26 +534,12 @@ nonisolated enum AdaptiveLayoutPolicy {
         return AdaptiveViewportGeometry(safeSize: size, trailingChromeClearance: clearance)
     }
 
-    @MainActor static func safeContentWidth(for geometry: GeometryProxy) -> CGFloat {
-        let context = foregroundWindowContext()
-        return safeContentWidth(
-            containerSize: geometry.size, safeAreaInsets: geometry.safeAreaInsets, windowBoundsSize: context.size,
-            windowSafeAreaInsets: context.insets, userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
-    }
-    @MainActor static func safeContentSize(for geometry: GeometryProxy) -> CGSize {
-        CGSize(width: safeContentWidth(for: geometry).rounded(.down), height: geometry.size.height)
-    }
     static func gridViewportSize(
         containerSize: CGSize, safeAreaInsets: EdgeInsets, safeWidth: CGFloat
     ) -> CGSize {
         let totalHeight =
             (containerSize.height + max(safeAreaInsets.top, 0) + max(safeAreaInsets.bottom, 0)).rounded(.down)
         return CGSize(width: safeWidth.rounded(.down), height: max(totalHeight, containerSize.height.rounded(.down)))
-    }
-    @MainActor static func gridViewportSize(for geometry: GeometryProxy) -> CGSize {
-        gridViewportSize(
-            containerSize: geometry.size, safeAreaInsets: geometry.safeAreaInsets,
-            safeWidth: safeContentWidth(for: geometry))
     }
     static func duoTrailingSafeAreaAdditionalInset(
         hostSafeAreaRight: CGFloat, hostAdditionalRight: CGFloat, parentSafeAreaRight: CGFloat
@@ -577,18 +569,6 @@ nonisolated enum AdaptiveLayoutPolicy {
             } ?? false)
         guard hasVerticalRail, safeAreaInsets.trailing > 0 else { return 0 }
         return max(safeAreaInsets.trailing, windowSafeAreaInsets?.trailing ?? 0, 0)
-    }
-    @MainActor static func duoFoldedContentMarginsTrailingClearance(for geometry: GeometryProxy) -> CGFloat {
-        let context = foregroundWindowContext()
-        return duoFoldedContentMarginsTrailingClearance(
-            containerSize: geometry.size, safeAreaInsets: geometry.safeAreaInsets, windowBoundsSize: context.size,
-            windowSafeAreaInsets: context.insets)
-    }
-    @MainActor static func duoFoldedTrailingChromeClearance(for geometry: GeometryProxy) -> CGFloat {
-        let context = foregroundWindowContext()
-        return duoFoldedTrailingChromeClearance(
-            containerSize: geometry.size, safeAreaInsets: geometry.safeAreaInsets, windowBoundsSize: context.size,
-            windowSafeAreaInsets: context.insets)
     }
     static func isDuoUnfoldedInnerDisplay(containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom) -> Bool {
         userInterfaceIdiom == .phone && min(containerSize.width, containerSize.height) >= 540

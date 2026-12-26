@@ -63,15 +63,16 @@ struct LiveFeedScreenContent: View {
                 followedViewModel: holder.followedViewModel, refreshAction: holder.refresh)
         } else {
             GeometryReader { proxy in
+                let viewport = AdaptiveLayoutPolicy.viewport(for: proxy, kind: .grid)
                 let metrics = liveFeedGridMetrics(
-                    size: AdaptiveLayoutPolicy.gridViewportSize(for: proxy), horizontalSizeClass: horizontalSizeClass,
+                    size: viewport.safeSize, horizontalSizeClass: horizontalSizeClass,
                     padGridColumnDensity: padGridColumnDensity, userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
                 let columnCount = LiveFeedCategoryPresentation.effectiveColumnCount(
                     baseColumnCount: metrics.columnCount, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
                 ScrollView {
                     LiveFeedSkeletonList(columnCount: columnCount).adaptiveCenteredFeedContainer(
                         maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth, horizontalInset: metrics.inset,
-                        trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy))
+                        trailingChromeClearance: viewport.trailingChromeClearance)
                 }.rootFloatingTabBarContentPadding().nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
                     .background(Color(.systemGroupedBackground))
             }.duoCoverFullWidthContainer().task { holder.configure(api: dependencies.api) }

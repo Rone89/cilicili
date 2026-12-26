@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1210`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1211`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第五轮 02 同步布局复用，Build 1211）
+- **分支与提交**　`main`，基于 `e24abfe4` 的本地提交 `refactor(layout): reuse one window snapshot per feed measurement`，未推送。
+- **已完成**　五处同步布局由两次查找窗口改为一次，删除五个旧几何入口，保留独立宽度与边距算法。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，重新执行 6912 组视口计算结果一致，旧代理入口无剩余引用。
+- **待办**　待设备验证加载骨架、搜索和动态页面。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第五轮 01 视口测量隔离，Build 1210）
 - **分支与提交**　`main`，基于 `54ae2666` 的本地提交 `refactor(layout): resolve shared viewport metrics on the main actor`，未推送。

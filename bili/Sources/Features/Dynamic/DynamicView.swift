@@ -60,7 +60,7 @@ struct DynamicContentRoot: View {
         Group {
             if selectedFeed == .up {
                 GeometryReader { proxy in
-                    let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: proxy)
+                    let safeSize = AdaptiveLayoutPolicy.viewport(for: proxy, kind: .content).safeSize
                     let usesSplitTwoColumn = DynamicUPHubLayoutPolicy.usesSplitTwoColumn(
                         containerSize: safeSize,
                         horizontalSizeClass: horizontalSizeClass,
