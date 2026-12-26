@@ -473,6 +473,19 @@ import XCTest
         XCTAssertFalse(primaryStatus.reachable)
     }
     // MARK: - 11. 空降助手：本地多源识别、跨源印证与合并去重
+    func testSegmentMergeIgnoresUnrepresentableTimesBeforeReservingIDs() {
+        func segment(_ start: Double, _ end: Double) -> SponsorBlockSegment {
+            SponsorBlockSegment(uuid: "same", category: "sponsor", actionType: "skip",
+                startTime: start, endTime: end, source: .remote)
+        }
+        let valid = segment(2.3, 8.9)
+        let merged = LocalSponsorBlockDetector.mergeSegments(
+            remote: [segment(-1e30, 0), segment(0, 1e30), segment(1, .infinity), valid],
+            local: [], enabledCategories: [.sponsor])
+        XCTAssertEqual(merged.map(\.startTime), [valid.startTime])
+        XCTAssertEqual(merged.map(\.endTime), [valid.endTime])
+    }
+
     func testLocalSponsorBlockDetectorMultiSignalFusionAndZeroFalsePositives() {
         let viewPoints = [
             VideoViewPoint(from: 0, to: 60, content: "正片内容"),

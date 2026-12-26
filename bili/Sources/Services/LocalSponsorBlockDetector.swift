@@ -454,9 +454,15 @@ nonisolated enum LocalSponsorBlockDetector {
         }
         var accepted: [SponsorBlockSegment] = []
         var seenUUIDs = Set<String>()
-        var seenBuckets = Set<String>()
+        struct Bucket: Hashable {
+            let category: String
+            let start, end: Int
+        }
+        var seenBuckets = Set<Bucket>()
         for candidate in sortedCandidates {
-            let bucketKey = "\(candidate.category.lowercased())|\(Int(candidate.startTime.rounded()))|\(Int(candidate.endTime.rounded()))"
+            guard let start = Int(exactly: candidate.startTime.rounded()),
+                let end = Int(exactly: candidate.endTime.rounded()) else { continue }
+            let bucketKey = Bucket(category: candidate.category.lowercased(), start: start, end: end)
             guard seenUUIDs.insert(candidate.uuid).inserted, seenBuckets.insert(bucketKey).inserted else { continue }
             let candidateLen = candidate.endTime - candidate.startTime
             let overlaps = accepted.contains { existing in

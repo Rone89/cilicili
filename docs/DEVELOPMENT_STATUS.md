@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1199`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1200`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第三轮 08 跳过区间数值边界，Build 1200）
+- **分支与提交**　`main`，基于 `af0d4d66` 的本地提交 `fix(sponsorblock): discard unsafe segment bounds before deduplication`，未推送。
+- **已完成**　用安全整数转换和结构化键去重，异常时间不会抢占合法区间的 UUID。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 运行提取的合并测试通过，覆盖极大正负值、无穷和同 ID 合法区间。
+- **待办**　待用真实视频检查跳过结果。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第三轮 07 私信消息序号去重，Build 1199）
 - **分支与提交**　`main`，基于 `932395db` 的本地提交 `fix(messages): preserve withdrawals when merging duplicate sequences`，未推送。
