@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1239`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1240`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 04 评论接口与 WBI 重试契约，Build 1240）
+- **分支与提交**　`main`，基于 `7cf82ddd` 的本地提交 `test(api): isolate dialog HTTP failures and verify WBI retry attempts`，未推送。
+- **已完成**　显式选择 HTTP 对话接口并检查单次请求与原始错误。WBI 限流只阻塞首次尝试，验证一次重试和网页兜底的返回顺序。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，对话和 WBI 相关三项通过，未出现重复 fulfill。
+- **待办**　验证单路可播放候选的截止时间与共享阶段生命周期。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 03 直播分页契约，Build 1239）
 - **分支与提交**　`main`，基于 `e9ee056f` 的本地提交 `test(live): distinguish initial load, refresh rotation and offline tail`，未推送。

@@ -996,11 +996,9 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
     }
     @MainActor func testCommentDialogPropagatesAPIError() async throws {
         await BiliAPIResponseMemoryCache.shared.clear()
-        let requestExpectation = expectation(description: "comment dialog error captured")
         let recorder = RequestContractRecorder()
         RequestContractURLProtocol.install { request in
             recorder.record(request)
-            requestExpectation.fulfill()
             return Self.response(
                 for: request,
                 body: """
@@ -1010,14 +1008,16 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         defer { RequestContractURLProtocol.reset() }
         let api = try makeAPI(cookieHeader: "SESSDATA=session-value")
         do {
-            _ = try await api.fetchCommentDialog(oid: "999", type: 1, root: 1000, dialog: 1001)
+            // Pin this error-propagation contract to the HTTP cursor endpoint.
+            _ = try await api.fetchCommentDialog(
+                oid: "999", type: 1, root: 1000, dialog: 1001, cookieHeader: "SESSDATA=session-value")
             XCTFail("Expected the API error to be propagated")
         } catch let error as BiliAPIError {
             guard case .api(let code, let message) = error else { return XCTFail("Unexpected API error: \(error)") }
             XCTAssertEqual(code, -404)
             XCTAssertEqual(message, "评论不存在")
         }
-        await fulfillment(of: [requestExpectation], timeout: 2)
+        XCTAssertEqual(recorder.requests.count, 1)
         XCTAssertEqual(recorder.request?.url?.path, "/x/v2/reply/dialog/cursor")
     }
     @MainActor func testDynamicFeedBuildsFirstPageAndOffsetPaginationRequests() async throws {
@@ -3149,6 +3149,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         await BiliAPIResponseMemoryCache.shared.clear()
         let wbiStarted = expectation(description: "WBI request started")
         let webpageFinished = expectation(description: "webpage hedge finished")
+        let attempts = RequestContractCounter()
         let releaseWBI = DispatchSemaphore(value: 0)
         let completion = RequestContractCompletionFlag()
         let recorder = RequestContractRecorder()
@@ -3163,8 +3164,10 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
                 )
             }
             if request.url?.path == "/x/player/wbi/playurl" {
-                wbiStarted.fulfill()
-                _ = releaseWBI.wait(timeout: .now() + 3)
+                if attempts.increment() == 1 {
+                    wbiStarted.fulfill()
+                    _ = releaseWBI.wait(timeout: .now() + 3)
+                }
                 return Self.response(for: request, body: #"{"code":-352,"message":"risk control","data":null}"#)
             }
             return Self.response(for: request, body: #"{"code":-404,"message":"unexpected"}"#)
@@ -3201,7 +3204,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         XCTAssertEqual(result?.data.quality, 80)
         let completedAfterWBIFailure = await completion.didComplete
         XCTAssertTrue(completedAfterWBIFailure)
-        XCTAssertEqual(recorder.requests.filter { $0.url?.path == "/x/player/wbi/playurl" }.count, 1)
+        XCTAssertEqual(recorder.requests.filter { $0.url?.path == "/x/player/wbi/playurl" }.count, 2)
     }
     @MainActor func testStartupPlayableFallbackDeadlineReturnsRaceCandidateWithoutCancellingSharedStage() async throws {
         await BiliAPIResponseMemoryCache.shared.clear()
