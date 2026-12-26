@@ -69,4 +69,38 @@ final class BiliAPIResponseMemoryCacheTests: XCTestCase {
         XCTAssertEqual(statistics.evictions, 0)
         XCTAssertEqual(stale, payload)
     }
+
+    func testPromotionPreservesOriginalDeadlines() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = BiliAPIResponseDiskCache(directoryURL: directory)
+        let memory = BiliAPIResponseMemoryCache()
+        let objects = BiliAPIDecodedObjectCache()
+        let start = Date(timeIntervalSince1970: 1_000)
+        let payload = Data([7])
+        disk.store(payload, for: "key", policy: .detail, now: start)
+        await disk.waitForPendingWrites()
+        let promotion = start.addingTimeInterval(299)
+        let hit = try XCTUnwrap(disk.load(for: "key", allowingStale: false, now: promotion))
+        let remaining = hit.remainingPolicy(cappedBy: .detail, at: promotion)
+        XCTAssertEqual(remaining.freshTTL, 1)
+        XCTAssertEqual(remaining.staleTTL, 3301)
+        await memory.store(hit.data, for: "key", policy: remaining, now: promotion)
+        let cached = await memory.freshEntry(for: "key", now: promotion)
+        let entry = try XCTUnwrap(cached)
+        XCTAssertEqual(entry.data, payload)
+        let decodedAt = promotion.addingTimeInterval(0.5)
+        objects.store(7, for: "key", policy: entry.remainingPolicy(cappedBy: .detail, at: decodedAt), now: decodedAt)
+        XCTAssertEqual(objects.freshValue(for: "key", as: Int.self, now: start.addingTimeInterval(300)), 7)
+
+        let stale = start.addingTimeInterval(301)
+        let expired = start.addingTimeInterval(3601)
+        let freshBytes = await memory.freshData(for: "key", now: stale)
+        let staleBytes = await memory.staleData(for: "key", now: expired)
+        XCTAssertNil(freshBytes)
+        XCTAssertNil(staleBytes)
+        XCTAssertNil(objects.freshValue(for: "key", as: Int.self, now: stale))
+        XCTAssertEqual(objects.staleValue(for: "key", as: Int.self, now: stale), 7)
+        XCTAssertNil(objects.staleValue(for: "key", as: Int.self, now: expired))
+    }
 }

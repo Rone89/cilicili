@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1236`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1237`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 01 保留响应截止时间，Build 1237）
+- **分支与提交**　`main`，基于 `c3b4ca7c` 的本地提交 `fix(cache): preserve response deadlines across cache tiers`，未推送。
+- **已完成**　磁盘和内存命中传递原始期限，转存使用解码后剩余时长并受当前策略上限约束。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，内存、磁盘与启动接口优化 18/18 通过。新增用例覆盖第 299 秒转存、第 300 秒边界、第 301 秒和第 3601 秒过期。
+- **待办**　核查游客空间身份与其他契约异常。尚未真机验收。
 
 ### 本轮更新（2026-12-26：iPhone Duo 模拟器第 2～6 轮回归验证，Build 1236）
 - **分支与提交**　`main`，基于 `863c4879` 的本地文档提交 `docs: record iPhone Duo simulator regression results for Build 1236`，未推送。未改动源码，构建号维持 `1236`。

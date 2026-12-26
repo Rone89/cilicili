@@ -827,10 +827,12 @@ nonisolated extension BiliAPIClient {
             if let freshObject = BiliAPIDecodedObjectCache.shared.freshValue(for: responseCacheKey, as: T.self) {
                 return freshObject
             }
-            if let cachedData = await BiliAPIResponseMemoryCache.shared.freshData(for: responseCacheKey) {
-                guard !cachedData.isEmpty else { throw BiliAPIError.emptyData }
-                let decoded: T = try await Self.decode(cachedData, priority: priority)
-                BiliAPIDecodedObjectCache.shared.store(decoded, for: responseCacheKey, policy: responseCachePolicy)
+            if let hit = await BiliAPIResponseMemoryCache.shared.freshEntry(for: responseCacheKey) {
+                guard !hit.data.isEmpty else { throw BiliAPIError.emptyData }
+                let decoded: T = try await Self.decode(hit.data, priority: priority)
+                let now = Date()
+                let remaining = hit.remainingPolicy(cappedBy: responseCachePolicy, at: now)
+                BiliAPIDecodedObjectCache.shared.store(decoded, for: responseCacheKey, policy: remaining, now: now)
                 return decoded
             }
         }
@@ -850,10 +852,12 @@ nonisolated extension BiliAPIClient {
             if usesPersistentDiskCache, BiliAPIResponseDiskCache.shouldPersist(policy: responseCachePolicy),
                 let diskEntry = BiliAPIResponseDiskCache.shared.load(for: responseCacheKey, allowingStale: true),
                 let decoded: T = try? await Self.decode(diskEntry.data, priority: priority) {
-                if diskEntry.isFresh {
+                let now = Date()
+                let remaining = diskEntry.remainingPolicy(cappedBy: responseCachePolicy, at: now)
+                if remaining.freshTTL > 0 {
                     await BiliAPIResponseMemoryCache.shared.store(
-                        diskEntry.data, for: responseCacheKey, policy: responseCachePolicy)
-                    BiliAPIDecodedObjectCache.shared.store(decoded, for: responseCacheKey, policy: responseCachePolicy)
+                        diskEntry.data, for: responseCacheKey, policy: remaining, now: now)
+                    BiliAPIDecodedObjectCache.shared.store(decoded, for: responseCacheKey, policy: remaining, now: now)
                 } else {
                     refreshResponseCacheInBackground(request, responseType: T.self, cacheKey: responseCacheKey,
                         policy: responseCachePolicy, priority: priority, responseDataObserver: responseDataObserver)

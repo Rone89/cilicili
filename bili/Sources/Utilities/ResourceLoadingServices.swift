@@ -968,6 +968,19 @@ nonisolated struct BiliAPIResponseCachePolicy: Sendable {
     static let long = BiliAPIResponseCachePolicy(freshTTL: 30 * 60, staleTTL: 6 * 60 * 60)
 }
 
+nonisolated struct BiliAPIResponseCacheHit: Sendable {
+    let data: Data
+    let freshUntil, staleUntil: Date
+    let isFresh: Bool
+
+    // Promotion between cache tiers must not restart either deadline.
+    func remainingPolicy(cappedBy policy: BiliAPIResponseCachePolicy, at now: Date) -> BiliAPIResponseCachePolicy {
+        BiliAPIResponseCachePolicy(
+            freshTTL: min(policy.freshTTL, freshUntil.timeIntervalSince(now)),
+            staleTTL: min(policy.staleTTL, staleUntil.timeIntervalSince(now)))
+    }
+}
+
 nonisolated struct BiliAPIResponseMemoryCacheStatistics: Sendable {
     let count, estimatedBytes, byteCapacity, freshCount, staleCount, hits, staleHits, misses, stores, evictions: Int
 }
@@ -1136,7 +1149,7 @@ nonisolated final class BiliAPIResponseDiskCache: Sendable {
     static func shouldPersist(policy: BiliAPIResponseCachePolicy) -> Bool {
         policy.freshTTL >= minimumPersistableFreshTTL && policy.staleTTL >= 300
     }
-    func load(for key: String, allowingStale: Bool, now: Date = Date()) -> (data: Data, isFresh: Bool)? {
+    func load(for key: String, allowingStale: Bool, now: Date = Date()) -> BiliAPIResponseCacheHit? {
         let fileKey = Self.fileKey(for: key)
         let lookup = state.withLock { $0.touch(fileKey) }
         if lookup.indexed && !lookup.found { return nil }
@@ -1158,7 +1171,8 @@ nonisolated final class BiliAPIResponseDiskCache: Sendable {
         }
         let isFresh = freshUntil >= now
         guard isFresh || allowingStale else { return nil }
-        return (raw.subdata(in: Self.headerSize..<raw.count), isFresh)
+        return BiliAPIResponseCacheHit(data: raw.subdata(in: Self.headerSize..<raw.count),
+            freshUntil: freshUntil, staleUntil: staleUntil, isFresh: isFresh)
     }
     func store(_ data: Data, for key: String, policy: BiliAPIResponseCachePolicy, now: Date = Date()) {
         guard Self.shouldPersist(policy: policy), !data.isEmpty, data.count <= 2 * 1024 * 1024 else { return }
@@ -1249,8 +1263,11 @@ actor BiliAPIResponseMemoryCache {
     private let maxBytes = 8 * 1024 * 1024
     private var entries: [String: Entry] = [:]
     private var estimatedBytes = 0, hits = 0, staleHits = 0, misses = 0, stores = 0, evictions = 0
-    func freshData(for key: String, now: Date = Date()) -> Data? { data(for: key, allowingStale: false, now: now) }
-    func staleData(for key: String, now: Date = Date()) -> Data? { data(for: key, allowingStale: true, now: now) }
+    func freshEntry(for key: String, now: Date = Date()) -> BiliAPIResponseCacheHit? {
+        lookup(for: key, allowingStale: false, now: now)
+    }
+    func freshData(for key: String, now: Date = Date()) -> Data? { freshEntry(for: key, now: now)?.data }
+    func staleData(for key: String, now: Date = Date()) -> Data? { lookup(for: key, allowingStale: true, now: now)?.data }
     func store(_ data: Data, for key: String, policy: BiliAPIResponseCachePolicy, now: Date = Date()) {
         guard policy.freshTTL > 0, !data.isEmpty, data.count <= maxBytes / 2 else { return }
         if self === Self.shared { BiliAPIDecodedObjectCache.shared.invalidate(baseKey: key) }
@@ -1297,7 +1314,7 @@ actor BiliAPIResponseMemoryCache {
             byteCapacity: maxBytes, freshCount: freshCount, staleCount: staleCount, hits: hits, staleHits: staleHits,
             misses: misses, stores: stores, evictions: evictions)
     }
-    private func data(for key: String, allowingStale: Bool, now: Date) -> Data? {
+    private func lookup(for key: String, allowingStale: Bool, now: Date) -> BiliAPIResponseCacheHit? {
         guard var entry = entries[key] else {
             misses += 1
             return nil
@@ -1316,7 +1333,8 @@ actor BiliAPIResponseMemoryCache {
         entry.lastAccessedAt = now
         entries[key] = entry
         if allowingStale, entry.freshUntil < now { staleHits += 1 } else { hits += 1 }
-        return entry.data
+        return BiliAPIResponseCacheHit(data: entry.data, freshUntil: entry.freshUntil,
+            staleUntil: entry.staleUntil, isFresh: entry.freshUntil >= now)
     }
     private func trimIfNeeded(now: Date) {
         trimBudgetedEntries(
