@@ -191,7 +191,7 @@ nonisolated struct PlayURLData: Decodable, Sendable {
         prefersBackupAudioURL: Bool = PlaybackAudioURLPolicy.stored()) -> [PlayVariant] {
         let bestAudio = dash?.bestAudioStream
         let videosByQuality = Dictionary(grouping: dash?.video ?? [], by: { $0.id ?? 0 })
-        let descriptions = Dictionary(uniqueKeysWithValues: zip(acceptQuality ?? [], acceptDescription ?? []))
+        let descriptions = descriptionsByQuality
         let supportByQuality = (supportFormats ?? []).reduce(into: [Int: PlaySupportFormat]()) { result, format in
             if let q = format.quality, result[q] == nil { result[q] = format }
         }
@@ -274,10 +274,14 @@ nonisolated struct PlayURLData: Decodable, Sendable {
         for q in (secondary ?? []) + (primary ?? []) where !result.contains(q) { result.append(q) }
         return result.isEmpty ? nil : result
     }
+    private var descriptionsByQuality: [Int: String] {
+        // Some responses advertise the same quality more than once. Keep the first label,
+        // as we do for support formats, and ignore unmatched trailing metadata.
+        Dictionary(zip(acceptQuality ?? [], acceptDescription ?? []), uniquingKeysWith: { first, _ in first })
+    }
     nonisolated private func mergedDescriptions(metadata: PlayURLData) -> [String]? {
-        let primary = Dictionary(uniqueKeysWithValues: zip(acceptQuality ?? [], acceptDescription ?? []))
-        let secondary = Dictionary(uniqueKeysWithValues: zip(metadata.acceptQuality ?? [],
-            metadata.acceptDescription ?? []))
+        let primary = descriptionsByQuality
+        let secondary = metadata.descriptionsByQuality
         guard let qualities = mergedQualities(primary: acceptQuality, secondary: metadata.acceptQuality) else {
             return acceptDescription ?? metadata.acceptDescription
         }

@@ -3,6 +3,18 @@ import XCTest
 @testable import bili
 
 final class VideoDefaultQualitySelectionTests: H264PlaybackTestCase {
+    func testDuplicateQualityLabelsKeepFirstValueAcrossDirectAndMergedResponses() throws {
+        let primary = try JSONDecoder().decode(PlayURLData.self, from: Data(
+            #"{"accept_quality":[80,80,64],"accept_description":["高清","重复"],"quality":80}"#.utf8))
+        let secondary = try JSONDecoder().decode(PlayURLData.self, from: Data(
+            #"{"accept_quality":[64,64,80],"accept_description":["备用","重复","次选","多余"]}"#.utf8))
+        XCTAssertEqual(primary.playVariants.map(\.quality), [80, 64])
+        XCTAssertEqual(primary.playVariants.first?.title, "高清")
+        let merged = primary.mergingPlayableStreams(from: secondary)
+        XCTAssertEqual(merged.acceptQuality, [64, 80])
+        XCTAssertEqual(merged.acceptDescription, ["备用", "高清"])
+    }
+
     func testSelectsConfiguredQualityWhenAvailable() {
         let selected = VideoDetailViewModel.preferredPlayableVariant(
             in: [variant(quality: 112), variant(quality: 80)], preferredQuality: 112)
