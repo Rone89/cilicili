@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1263`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1265`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 21 播放器跨线程回调与状态隔离，Build 1265）
+- **分支与提交**　`main`，基于 `350f55c0` 的本地提交 `fix(player): isolate cross-actor playback callbacks and state`，未推送。
+- **已完成**　`SendablePixelBufferBox` 与 `PlayerEnginePlaybackState` 标记 `nonisolated`，消除像素缓冲与状态相等性的主线程隔离告警；`configureAudioSession` 用实例代次属性替代可变局部标志的闭包捕获；通知观察者在回调内直接提取失败文案，不再跨主线程传递 `Notification`；同步调整 `DeterministicAVPlayerTransportTests` 停机断言，兼容共享回环代理端口返回 404 或拒绝连接。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，播放器传输、回环代理、音频会话、恢复诊断与重叠拖动 5 套共 41/41 通过（`Test-bili-2026.12.26_20-13-06-+0800.xcresult`）。
+- **待办**　收敛剩余 Swift 6 并发隔离告警，并排查静态缓存内存占用与响应清理时序。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 20 后台音频激活失效，Build 1263）
 - **分支与提交**　`main`，基于 `b756bba9` 的本地提交 `fix(player): ignore stale audio activation state after interruptions`，未推送。

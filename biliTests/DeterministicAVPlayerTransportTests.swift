@@ -423,10 +423,12 @@ final class DeterministicAVPlayerTransportTests: XCTestCase {
         var request = URLRequest(url: playlistURL, timeoutInterval: 2)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         do {
-            _ = try await URLSession.shared.data(for: request)
-            XCTFail("The bridge server still answered after engine teardown")
-        } catch {
-            // A refused loopback connection is the expected teardown result.
+            let (_, response) = try await URLSession.shared.data(for: request)
+            // Other bridges can keep the listener alive, but this session must be gone.
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 404,
+                "A stopped bridge must not serve its playlist")
+        } catch let error as URLError where error.code == .cannotConnectToHost {
+            // The hub can close the listener when no other session needs it.
         }
     }
 }

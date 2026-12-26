@@ -31,7 +31,7 @@ import UIKit
     var layerReadyForDisplayObserver, controllerReadyForDisplayObserver: NSKeyValueObservation?
     nonisolated(unsafe) var periodicTimeObserver: Any?
     nonisolated private static let sharedVideoFrameContext = CIContext(options: [.cacheIntermediates: false])
-    private final class SendablePixelBufferBox: @unchecked Sendable {
+    private nonisolated final class SendablePixelBufferBox: @unchecked Sendable {
         let buffer: CVPixelBuffer
         init(_ buffer: CVPixelBuffer) { self.buffer = buffer }
     }
@@ -55,6 +55,7 @@ import UIKit
     var wantsPlayback = false
     var hasObservedActivePlaybackForCurrentIntent = false
     private var audioSessionActivationGeneration = 0
+    private var synchronousActivationGeneration: Int?
     var isAwaitingAudioSessionActivation = false
     var didReportFirstFrame = false
     var lastPlaybackState: PlayerEnginePlaybackState = .idle
@@ -1690,7 +1691,9 @@ import UIKit
     private func configureAudioSession() {
         audioSessionActivationGeneration &+= 1
         let generation = audioSessionActivationGeneration
-        var isReturningSynchronously = true
+        // A synchronous completion returns to the caller that is already preparing playback.
+        synchronousActivationGeneration = generation
+        defer { synchronousActivationGeneration = nil }
         isAwaitingAudioSessionActivation = true
         #if DEBUG
             let phase = debugAudioPhase
@@ -1701,7 +1704,7 @@ import UIKit
                 guard let self, !self.isStopped, self.audioSessionActivationGeneration == generation else {
                     return false
                 }
-                if !isReturningSynchronously, let viewModel = self.viewModel {
+                if self.synchronousActivationGeneration != generation, let viewModel = self.viewModel {
                     let isActive = ActivePlaybackCoordinator.shared.isActive(viewModel)
                     if !isActive { self.isAwaitingAudioSessionActivation = false }
                     return isActive
@@ -1715,9 +1718,8 @@ import UIKit
                         fields: ["phase": phase, "succeeded": String(succeeded)])
                 #endif
                 // As before, playback can proceed if the system declines activation.
-                if !isReturningSynchronously, self.wantsPlayback { self.beginPlayback() }
+                if self.synchronousActivationGeneration != generation, self.wantsPlayback { self.beginPlayback() }
             })
-        isReturningSynchronously = false
     }
     func deactivateAudioSessionIfPossible() {
         guard let viewModel, ActivePlaybackCoordinator.shared.isActive(viewModel) else { return }
@@ -1945,15 +1947,16 @@ import UIKit
                 }
             }, ]
         func observeNotification(
-            _ name: Notification.Name, handler: @escaping @MainActor (AVPlayerHLSBridgeEngine,
-                Notification) async -> Void
+            _ name: Notification.Name, handler: @escaping @MainActor (AVPlayerHLSBridgeEngine, String?) async -> Void
         ) {
             itemNotificationObservers.append(
                 NotificationCenter.default.addObserver(forName: name, object: item, queue: .main) {
                     [weak self] notification in
+                    let failure = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+                    let message = failure?.localizedDescription
                     Task { @MainActor [weak self] in
                         guard let self, self.isCurrentPlayerItem(item) else { return }
-                        await handler(self, notification)
+                        await handler(self, message)
                     }
                 })
         }
@@ -1963,9 +1966,7 @@ import UIKit
             engine.hasObservedActivePlaybackForCurrentIntent = false
             engine.publishPlaybackState(.ended)
         }
-        observeNotification(.AVPlayerItemFailedToPlayToEndTime) { engine, notification in
-            let rawErrorMessage = (notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?
-                .localizedDescription
+        observeNotification(.AVPlayerItemFailedToPlayToEndTime) { engine, rawErrorMessage in
             engine.cancelTerminalStallWatchdog()
             engine.logPlayerItemFailure(item)
             engine.lastPlaybackFailureReason = engine.playbackFailureReason(for: item, fallback: rawErrorMessage)

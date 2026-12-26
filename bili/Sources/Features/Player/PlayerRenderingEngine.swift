@@ -170,7 +170,7 @@ struct PlayerEngineDiagnostics: Equatable, Sendable {
     }
 }
 
-enum PlayerEnginePlaybackState: Equatable, Sendable {
+nonisolated enum PlayerEnginePlaybackState: Equatable, Sendable {
     case idle, preparing, ready, buffering, playing, paused, ended
     case failed(String?)
 }
