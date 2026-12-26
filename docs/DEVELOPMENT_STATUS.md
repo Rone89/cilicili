@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1247`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1247`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮阶段汇总，Build 1247）
+- **分支与提交**　`main`，基于 `d312ff9a` 的本地提交 `docs: record Build 1247 regression results and follow-up checks`，未推送。
+- **已完成**　优化计划记录本轮十个代码检查点，修正状态页本地远端跟踪引用。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，合并回归结果包 337/337 通过，通用 iOS 模拟器 arm64 Release 构建成功。
+- **待办**　继续游客回退及首屏缓存隔离。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 10 共享代理集成验证，Build 1247）
 - **分支与提交**　`main`，基于 `bed2a284` 的本地提交 `test(hls): exercise shared listener sessions and cold segment ranges`，未推送。
