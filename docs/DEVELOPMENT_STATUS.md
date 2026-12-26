@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1175`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1176`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,29 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：P5-A 2,900～3,182 行热点大文件无损模块化拆分——将 `DanmakuSynchronizedLayerView`、`VideoDetailCommentThreadNativeTableViewHost` 与 `AppNativeSheetPresentation` 拆解为 9 个 `<= 1,672` 行模块文件，Build 1176）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1176`。
+- **已实现改动**（9,088 行核心弹幕层、楼中楼评论与原生 Sheet 源码 1:1 零行为变更无损拆分，全仓最大单体文件上限从 `3,182` 行压降至 `2,840` 行，2,900+ 行单体文件全仓清零）：
+  1. **`bili/Sources/Features/Player/DanmakuSynchronizedLayerView.swift`（3,182 行 → 3 个文件）**：
+     - `DanmakuGlyphCacheAndLaneAllocator.swift`（`417` 行）：弹幕渲染遥测快照、轨道分配器 `DanmakuSyncLaneAllocator`、子弹图层、字形光栅化策略与共享字形缓存；
+     - `DanmakuSynchronizedLayerView.swift`（`1,672` 行）：`DanmakuSynchronizedLayerView` 核心同步图层、时钟/显示同步、弹幕排布与预热调度；
+     - `DanmakuSynchronizedLayerView+SmartMaskAndDiagnostics.swift`（`1,106` 行）：智能人像防挡遮罩、布局重算、过滤收敛与诊断/缓存辅助扩展。
+  2. **`bili/Sources/Features/VideoDetail/VideoDetailCommentThreadNativeTableViewHost.swift`（2,999 行 → 3 个文件，0 处可见性放宽）**：
+     - `VideoDetailCommentThreadNativeLayoutAndCells.swift`（`1,091` 行）：楼中楼环境与行规格、确定性布局计算器 `VideoDetailCommentThreadLayoutCalculator` 及 6 个辅助原生 Cell；
+     - `VideoDetailCommentThreadItemNativeTableViewCell.swift`（`884` 行）：统一纯 UIKit 楼中楼评论/回复 Cell 及其交互与上下文菜单委托；
+     - `VideoDetailCommentThreadNativeTableViewHost.swift`（`1,030` 行）：`VideoDetailCommentThreadTableView` 与 `VideoDetailCommentThreadTableViewHost` 列表宿主与预取/抑图协调器。
+  3. **`bili/Sources/DesignSystem/AppNativeSheetPresentation.swift`（2,907 行 → 3 个文件，仅 6 处最小可见性放宽）**：
+     - `AppSheetSizingPolicy.swift`（`666` 行）：Sheet 类型/宽屏模式、`AppVideoSheetContext`、分栏/视频下方停靠规格与纯 `nonisolated` `AppSheetSizingPolicy`；
+     - `AppNativeSheetConfigurators.swift`（`1,123` 行）：全宽与双栏评论/播放器 UIKit Sheet 配置器、Duo 居中器及基础 Presentation 修饰器；
+     - `AppNativeSheetPresentation.swift`（`1,124` 行）：Sheet 顶栏 Chrome、外观同步、视频/评论自适应 Sheet 修饰器与 `extension View` 对外入口。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1176`）：
+  - **独立代码守恒脚本核验**：与拆分前 `HEAD` 逐行做非空/非 `import` 多重集合比对——域 1 归一化最小可见性后 `missing=0, added=2`（仅类闭合与 `extension` 开启行）、域 2 `missing=0, added=0`（100% 字节级行守恒）、域 3 归一化 6 处最小可见性后 `missing=0, added=0`，业务逻辑 100% 守恒；DesignSystem 域 `toolbarVisibility(.hidden, for: .tabBar)` 维持 `0` 匹配。
+  - **Release 编译**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`）：`** BUILD SUCCEEDED **`（0 error，0 条 `#MemberImportVisibility` 警告，9 个文件 0 新增 warning）。
+  - **Debug 单元测试**（经用户授权使用已启动的 `iPhone Duo` / `iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：14 套弹幕/楼中楼评论/Sheet 测试集 **131/131 全部通过**——`VideoFullscreenPresentationTests`（21/21）、`LiveDanmakuRenderStoreTests`（19/19）、`PhaseNineCommentRenderingAndTableOptimizationTests`（19/19）、`DanmakuSmartMaskAndMergeTests`（16/16）、`VideoDetailCommentDeepLinkResolutionTests`（11/11）、`CommentTypographyTests`（7/7）、`DanmakuSettingsTests`（7/7）、`DanmakuStabilityDiagnosticsTests`（6/6）、`PhaseTenImagePipelinePlayerAndDanmakuOptimizationTests`（6/6）、`AppleHIGPartThreePlayerAndSheetsTests`（5/5）、`SheetAppearanceAndTitleWrapTests`（5/5）、`DanmakuParserConcurrencyTests`（4/4）、`VideoDetailCommentAuthorIdentityTests`（4/4）、`PortraitCommentPresentationTests`（1/1）。
+- **待后续推进与待设备验收**：
+  - 待后续推进：可先安装 Build `1176` 至真机 `RCe2027` 集中验收 P4-A（详情/投屏宿主拆分）+ P4-B/C（全仓生产代码 `NSLock` 清零与并发治理）+ P5-A（弹幕层/楼中楼/Sheet 拆分）；
+  - 待设备验收：Build `1173`（P4-A）至 Build `1176`（P5-A）尚未安装至真机 `RCe2027` 实测。
 
 ### 本轮更新（2026-12-26：P4-C 全仓生产代码 `NSLock` 清零与零散 `@unchecked Sendable` 收敛——将剩余 15 个文件的 16 处 `NSLock`、13 处 `@unchecked Sendable` 与 6 处 `nonisolated(unsafe)` 收敛至 `OSAllocatedUnfairLock<State>` + `Sendable`，Build 1175）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1175`。
