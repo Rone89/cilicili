@@ -17,6 +17,12 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
 
+### 本轮更新（2026-12-26：第五轮汇总与第六轮计划，Build 1219）
+- **分支与提交**　`main`，基于 `7a667932` 的本地提交 `docs: record Build 1219 verification and parser benchmarks to pursue`，未推送。
+- **已完成**　记录 e24abfe4 至 7a667932 十项提交以及分块解析验证方案。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Release 构建成功，Mac 临时包累计 31 项检查通过，八处几何回调目标警告没有再出现。
+- **待办**　下一轮核对分块标记和 JSON 边界。未运行模拟器用例，尚未真机验收。
+
 ### 本轮更新（2026-12-26：第五轮 10 JSON 编解码器，Build 1219）
 - **分支与提交**　`main`，基于 `622435ec` 的本地提交 `refactor(network): remove unnecessary unsafe shared coder declarations`，未推送。
 - **已完成**　共享 JSON 编解码器使用不可变静态实例与系统默认键策略，去掉不必要的 unsafe 标注和转发属性。

@@ -68,11 +68,26 @@
 
 **验证范围**　通用 iOS 模拟器 arm64 Release 构建和 Debug 应用与测试目标编译通过。Mac 临时包内 12 项测速检查通过，含混合排序、合并、取消和既有推荐稳定性用例。上表的树构造与请求数字来自受控实验。设备上仍需观察 UI、网络切换和实际帧耗时。优先运行 CommentPhaseThreeEnhancementTests、PhaseNineCommentRenderingAndTableOptimizationTests、PlaybackCDNSettingsProbeTests、PlaybackCDNRoutingAndThroughputTests 与 PlaybackCDNStickyRecommendationTests。
 
-## 第五轮计划
+## 第五轮实施结果
 
-- 处理几何测量闭包跨线程传递 GeometryProxy 的编译警告。闭包只提取尺寸与安全区，涉及 UIKit 窗口的计算留在主线程。
-- 合并直播、搜索、每日精选、UP 主页面和图文详情的重复视口计算。分别对照网格高度、内容高度和滚动边距，保留现有折叠屏策略。
-- 核对警告消除数量及新增警告，按独立改动补测试。保留 Swift 并发检查和项目构建设置。
+2026-12-26 · `main` · 2.2.4（1219）· 基线 `54ae2666`
+
+| 本地检查点 | 改动及证据 |
+| --- | --- |
+| `e24abfe4`、`81978998` | [视口测量](../bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift)只在主线程取窗口信息，网格、内容和滚动边距分别计算。八处回调的 32 条目标警告消除。五处同步布局各少查一次窗口。Mac 对照 6,912 组尺寸与安全区组合一致。 |
+| `82cbfbdc` | [分页窗口](../bili/Sources/Utilities/FeedLoadAdmission.swift)只查尾部 4 或 6 项。5,454 组输入及合法索引与旧判断一致。移除仅测试调用的首页触发器，测试改为直接覆盖真实窗口。 |
+| `448998d4` | 详情工具栏传递窗口尺寸、竖栏布尔值，保留 96 点宽度容差。Mac 覆盖临界尺寸和两种竖栏来源，未改根 TabBar 显隐控制。 |
+| `cde5f63e`、`599d5ce0` | [首页推荐补全](../bili/Sources/Features/Home/HomeViewModel.swift)按批次 ID 校验写回与清理，记录分批实际变更。Mac 用延迟响应替身验证取消重试，旧请求无法清除新任务，补全后快照写入由 0 次恢复至 1 次。 |
+| `02b80131`、`7a667932` | 纯布局常量和 HLS 策略不依赖主线程，移除共享 JSON 编解码器两处多余的 unsafe 标注。Mac 500 次并发编解码往返通过。 |
+| `c52b68f5`、`622435ec` | [快照观察器](../bili/Sources/Utilities/RenderSnapshotObserver.swift)合并同轮发布，搜索、我的、直播、直播间与动态共用。动态保留 16 毫秒延迟，原有切换已取消旧任务。Mac 直接运行三项 Combine 测试，覆盖释放、无关状态与替换。 |
+
+**验证范围**　通用 iOS 模拟器 arm64 Debug 测试目标编译和 Release 构建通过。Mac 临时包累计 31 项独立检查通过，其中有生产代码提取、测试替身及纯算法对照。尚未运行本轮 iOS 单元测试、UI 测试或真机验收。优先回归 AdaptiveLayoutAndPlayerIdentityTests、VideoStartupP0OptimizationTests、BiliAPIClientRequestContractTests 的首页推荐用例、RenderSnapshotObserverTests、LiveRoomPlaybackLifecycleTests。重点检查折叠与横屏切换、快速切页、冷启动恢复和直播间工具栏状态。
+
+## 第六轮计划
+
+1. 用跨块边界和大页面样本检查网页播放信息解析，比较标记查找耗时，保留标记优先级和完整页面回退。
+2. 对照整页与分块解析的对象边界处理，覆盖嵌套、转义、组合字符、截断和空数据，合并确认等价的规则。
+3. 检查分片读取及缓存任务取消后的行为，围绕可稳定复现的问题追加测试，避免扩大重试预算。
 
 以下保留原审查依据与验收设计，历史行号对应 1177。
 
