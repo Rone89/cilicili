@@ -17,6 +17,14 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
 
+### 本轮更新（2026-12-26：iPhone Duo 模拟器第 2～6 轮回归验证，Build 1236）
+- **分支与提交**　`main`，基于 `863c4879` 的本地文档提交 `docs: record iPhone Duo simulator regression results for Build 1236`，未推送。未改动源码，构建号维持 `1236`。
+- **已验证**　经用户授权在本地 `iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）执行第 2～6 轮全部 31 套优先单元测试：
+  - 第六轮 11 套核心套件（`DiskCacheEvictionTests` 9/9、`VideoRangeCacheCancellationTests` 4/4、`VideoRangeCacheOptimizationTests` 4/4、`VideoRangeSharedFetchTests` 12/12、`LocalHLSCacheCancellationTests` 2/2、`LiveHLSLocalPrefetchProxyTests` 8/8、`HLSPlaybackTransferSchedulerTests` 24/24、`RemoteImageCDNFailoverTests` 13/13、`ResourceLoadingServicesTests` 36/36、`ResourceLoadingExperimentTests` 27/27、`BiliAPIClientPlaybackWebPageTests` 2/2）：**141/141 全部通过**（0 失败，3.17 秒）。
+  - 第 2～5 轮其余 19 套套件（`AccountMessageModelsTests` 31、`AdaptiveLayoutAndPlayerIdentityTests` 41、`BiliAPIClientPlaybackStartupRaceTests` 4、`CloudHistoryStartupGateTests` 7、`CommentPhaseThreeEnhancementTests` 23、`CommentPhaseTwoEnhancementTests` 13、`DailyPicksTests` 38、`HomeFeedNativeCollectionViewTests` 9、`LiveRoomPlaybackLifecycleTests` 11、`PhaseNineCommentRenderingAndTableOptimizationTests` 20、`PlaybackCDNRoutingAndThroughputTests` 11、`PlaybackCDNSettingsProbeTests` 10、`PlaybackCDNStickyRecommendationTests` 7、`RenderSnapshotObserverTests` 3、`SponsorBlockRecoveryTests` 3、`SponsorBlockSegmentCacheTests` 2、`VideoDefaultQualitySelectionTests` 40、`VideoDetailTripleFavoriteSyncTests` 6、`VideoStartupP0OptimizationTests` 52）：**331/331 全部通过**（0 失败）。
+  - `BiliAPIClientRequestContractTests`：第五轮新增的 2 条首页补全用例均通过（合计 176 项通过）；另检出 8 项早于第一轮优化的存量夹具/契约漂移（`testCommentDialogPropagatesAPIError` gRPC 回退双请求、`testStartupRaceWaitsForWBIFailureBeforeReturningWebpageFallback` WBI `-352` 重试双请求、`testStartupPlayableFallbackDeadlineReturnsRaceCandidateWithoutCancellingSharedStage` Build 1121 PlayURL 短路、3 条 `LiveViewModel` 旧分页用例、1 条 `UploaderViewModel` 游客态用例与 1 条 PGC 骨架高度差 7 pt），与第 1～6 轮优化无关；另观测到该批次全部用例结束后 `xcodebuild` 写结果收尾阶段存在挂起现象（已及时中止）。
+- **待办**　Build `1236` 尚未安装至真机 `RCe2027` 验收；后续可在第七轮顺手治理上述 8 条历史契约用例与存量 Swift 6 并发告警。
+
 ### 本轮更新（2026-12-26：第六轮汇总与第七轮计划，Build 1236）
 - **分支与提交**　`main`，基于 `7e510227` 的本地提交 `docs: record Build 1236 Release build and sixth-round optimization summary`，未推送。
 - **已完成**　补齐 Codex 第六轮计划第 3 项（分片缓存/共享构建/直播预取/本地代理注册表/流式取消与记账，提交 `293ffe54`～`7e510227`），并在 [CODE_OPTIMIZATION_PLAN.md](CODE_OPTIMIZATION_PLAN.md) 汇总 `d3d50111` 至 `7e510227` 共 13 项第六轮提交与第七轮后续计划。

@@ -101,12 +101,12 @@
 | `9022b894` | [LocalHLSProxyServer](../bili/Sources/Features/Player/LocalHLSProxyServer.swift) 活跃请求跟踪改为先预留后挂载的 `HLSActiveRequestRegistry`，移除取消后永久累积请求 ID 的 `finishedBeforeRegister`，并拦截启动到挂载窗口内的漏取消与快速完成残留。Mac 4/4 检查及 1,000 轮取消循环零泄漏通过。 |
 | `7e510227` | [HLSRemoteRangeStreaming](../bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift) 统一 `isCancellationError`（含包装后的 `HLSBridgeRemoteFailure(.cancelled)`），`fetchSingleParallelPiece` 取消时立即终止不重试、不误记 `stalledURLs`；提取 `flushPendingChunk` 保证所有流式路径先记账清缓冲再追加缓存，消除缓存写失败二次发送字节并阻止取消时多余刷新。Mac 3/3 场景通过。 |
 
-**验证范围**　通用 iOS 模拟器 arm64 Debug 测试目标编译和 Release 构建均成功（Build `1236`，核心改动文件 0 新增警告）。Mac 独立运行累计 63 项检查（Codex 第六轮 01–08 独立包 47 项 + 第六轮 09–13 独立校验 16 项及 1,000 轮取消循环）全部通过。尚未在 iOS 模拟器执行 XCTest（默认 `iPhone 18 Pro Max` 模拟器缺失，`iPhone Duo` 需显式授权），尚未真机验收。优先回归 `DiskCacheEvictionTests`、`VideoRangeCacheCancellationTests`、`VideoRangeCacheOptimizationTests`、`LocalHLSCacheCancellationTests`、`LiveHLSLocalPrefetchProxyTests`、`HLSPlaybackTransferSchedulerTests`、`RemoteImageCDNFailoverTests`、`ResourceLoadingServicesTests`、`ResourceLoadingExperimentTests`、`BiliAPIClientPlaybackWebPageTests`。
+**验证范围**　通用 iOS 模拟器 arm64 Debug 测试目标编译和 Release 构建均成功（Build `1236`，核心改动文件 0 新增警告）。Mac 独立运行累计 63 项检查（Codex 第六轮 01–08 独立包 47 项 + 第六轮 09–13 独立校验 16 项及 1,000 轮取消循环）全部通过。经用户授权在 `iPhone Duo`（iOS 27.1）补跑第 2～6 轮全部 31 套优先 XCTest：第六轮 11 套 **141/141 全过**，第 2～5 轮其余 19 套 **331/331 全过**，`BiliAPIClientRequestContractTests` 中第五轮新增 2 条首页补全用例全过（176 通过，另暴露 8 项早于第一轮的历史契约漂移，零新增回归）。尚未真机验收。
 
 ## 第七轮计划
 
-1. 在获准可用模拟器或重建默认 `iPhone 18 Pro Max` 模拟器后，集中补跑第 2～6 轮优先回归 XCTest 套件；并使用 `make device-install` 安装 Build `1236` 至真机 `RCe2027` 集中验收播放起播、切集/切清晰度、弱网/CDN 切换、图片快速滚动与缓存清理恢复。
-2. 清理编译期观测到的存量 Swift 6 并发隔离告警（`HLSRemoteRangeStreamer.StreamResult`、`HLSBridgeRoutePlan` 补 `nonisolated` 消除 40+ 处测试访问告警，以及 `LiveHLSLocalPrefetchProxy` / `LocalHLSProxyServer` 存量 `#SendableClosureCaptures` 与 `#ImplicitStrongCapture` 告警），保持行为零回归。
+1. 使用 `make device-install` 安装 Build `1236` 至真机 `RCe2027` 集中验收播放起播、切集/切清晰度、弱网/CDN 切换、图片快速滚动与缓存清理恢复。
+2. 清理编译期观测到的存量 Swift 6 并发隔离告警（`HLSRemoteRangeStreamer.StreamResult`、`HLSBridgeRoutePlan` 补 `nonisolated` 消除 40+ 处测试访问告警，以及 `LiveHLSLocalPrefetchProxy` / `LocalHLSProxyServer` 存量 `#SendableClosureCaptures` 与 `#ImplicitStrongCapture` 告警），并逐项核对修复 `BiliAPIClientRequestContractTests` 中的 8 条历史漂移用例，保持生产行为零回归。
 
 以下保留原审查依据与验收设计，历史行号对应 1177。
 
