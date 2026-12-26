@@ -1535,7 +1535,7 @@ import UIKit
             let env = props.cellEnvironment
             let trimmedBVID = video.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
             let shareURL = trimmedBVID.isEmpty ? nil : URL(string: "https://www.bilibili.com/video/\(trimmedBVID)")
-            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak collectionView] _ in
                 var topActions: [UIAction] = []
                 if let aid = video.aid, aid > 0, env.sessionStore.isLoggedIn {
                     topActions.append(

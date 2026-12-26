@@ -721,7 +721,8 @@ struct SurfaceOnlyPlaybackDiagnosticsAndInfoPage: View {
             }.formStyle(.grouped).navigationTitle("解码与播放信息").navigationBarTitleDisplayMode(.inline)
         }
     }
-    private func storeToggle(_ keyPath: KeyPath<LibraryStore, Bool>, _ set: @escaping (Bool) -> Void) -> Binding<Bool> {
+    private func storeToggle(_ keyPath: KeyPath<LibraryStore, Bool>, _ set: @escaping @MainActor (Bool) -> Void)
+        -> Binding<Bool> {
         Binding(get: { libraryStore[keyPath: keyPath] }, set: set)
     }
     private var forceHardwareDecodeBinding: Binding<Bool> {

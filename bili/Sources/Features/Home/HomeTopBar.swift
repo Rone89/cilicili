@@ -910,6 +910,11 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
         }
         return placement
     }
+    private nonisolated struct FloatingTitleGeometryInput: Equatable, Sendable {
+        let geometry: AdaptiveGeometryInput
+        let usesDuoVerticalBar: Bool
+        let hasAttachedTopSearchBar: Bool
+    }
     func body(content: Content) -> some View {
         let activePlacement = effectivePlacement
         let activeVerticalBar = usesDuoVerticalBar
@@ -919,18 +924,22 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
         let usesInlineSwitcher = activeSwitcher != nil && activePlacement.usesInlineTopChrome
         let usesSystemGlassCompactPill = state.isCompactPillActive
         content.safeAreaPadding(.top, isEnabled ? activePlacement.extraTopSafeAreaPadding : 0).onGeometryChange(
-            for: RootFloatingFeedTitlePlacement.self
+            for: FloatingTitleGeometryInput.self
         ) { proxy in
+            FloatingTitleGeometryInput(
+                geometry: AdaptiveGeometryInput(size: proxy.size, safeAreaInsets: proxy.safeAreaInsets),
+                usesDuoVerticalBar: activeVerticalBar, hasAttachedTopSearchBar: attachedTopSearchBar)
+        } action: { input in
             let window = UIApplication.shared.playbackDetailForegroundKeyWindow
             let windowInsets = window.map {
                 let i = $0.safeAreaInsets
                 return EdgeInsets(top: i.top, leading: i.left, bottom: i.bottom, trailing: i.right)
             }
-            return RootFloatingFeedTitleLayout.resolve(
-                containerSize: proxy.size, safeAreaInsets: proxy.safeAreaInsets, windowBoundsSize: window?.bounds.size,
-                windowSafeAreaInsets: windowInsets, usesDuoVerticalBar: activeVerticalBar,
-                hasAttachedTopSearchBar: attachedTopSearchBar)
-        } action: { next in
+            let next = RootFloatingFeedTitleLayout.resolve(
+                containerSize: input.geometry.size, safeAreaInsets: input.geometry.safeAreaInsets,
+                windowBoundsSize: window?.bounds.size, windowSafeAreaInsets: windowInsets,
+                usesDuoVerticalBar: input.usesDuoVerticalBar,
+                hasAttachedTopSearchBar: input.hasAttachedTopSearchBar)
             if next != placement {
                 placement = next
                 state.resetBaseline()

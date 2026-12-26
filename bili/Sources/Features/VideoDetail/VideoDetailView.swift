@@ -239,11 +239,11 @@ struct VideoDetailSummaryCard: View {
             VideoDetailActionStripContainer(
                 descriptionStore: viewModel.descriptionRenderStore, store: viewModel.interactionRenderStore,
                 contentWidth: contentWidth, aid: viewModel.detail.aid,
-                onFollow: {
+                onFollow: { [weak viewModel] in
                     Haptics.light()
                     Task { [weak viewModel] in if await viewModel?.toggleFollow() == true { Haptics.success() } }
                 },
-                onLike: {
+                onLike: { [weak viewModel] in
                     Haptics.light()
                     Task { [weak viewModel] in if await viewModel?.toggleLike() == true { Haptics.success() } }
                 },
@@ -255,7 +255,7 @@ struct VideoDetailSummaryCard: View {
                     Haptics.light()
                     onShowFavoriteFolders()
                 },
-                onTripleAction: {
+                onTripleAction: { [weak viewModel] in
                     Haptics.medium()
                     Task { [weak viewModel] in
                         if await viewModel?.performTripleAction() == true { Haptics.success() }
@@ -278,7 +278,7 @@ struct VideoDetailSummaryCard: View {
             VideoDetailInteractionNotice(store: viewModel.interactionRenderStore)
             VideoDetailPlayURLNotice(
                 placeholderStore: viewModel.playbackRenderStore.placeholderStore,
-                retry: { Task { [weak viewModel] in await viewModel?.retryPlayURL() } })
+                retry: { [weak viewModel] in Task { [weak viewModel] in await viewModel?.retryPlayURL() } })
         }
         .frame(width: contentWidth, alignment: .leading)
         .environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext)

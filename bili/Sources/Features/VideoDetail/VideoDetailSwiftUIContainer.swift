@@ -1199,8 +1199,8 @@ import UIKit
                     isCollapsedChromeActive: false, pageColorScheme: pageColorScheme,
                     sheetDriver: layout.adaptiveMode == .compactStacked && !layout.usesFullscreenLayout
                         ? model.contentState.sheetDriver : nil,
-                    onSurfaceHostChanged: { host in
-                        model.activeSurfaceHost = host
+                    onSurfaceHostChanged: { [weak model] host in
+                        model?.activeSurfaceHost = host
                         host?.onSurfaceHostDismantled = { [weak model] in
                             if let host {
                                 model?.onActiveSurfaceHostDismantled?(host)

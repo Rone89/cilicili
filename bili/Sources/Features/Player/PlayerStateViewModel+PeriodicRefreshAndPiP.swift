@@ -1309,14 +1309,18 @@ extension PlayerStateViewModel {
                 if activeController.isPictureInPicturePossible {
                     attemptIssueStart("afterCommit")
                 } else {
+                    let expectedID = ObjectIdentifier(activeController)
                     self.pictureInPicturePossibleObservation = activeController.observe(
                         \.isPictureInPicturePossible, options: [.initial, .new]
-                    ) { [weak self, weak activeController] observedController, _ in
-                        Task { @MainActor [weak self, weak activeController] in
+                    ) { [weak self] observedController, change in
+                        let observedID = ObjectIdentifier(observedController)
+                        let isPossible = change.newValue ?? observedController.isPictureInPicturePossible
+                        Task { @MainActor [weak self] in
                             guard let self, !self.isTerminated,
-                                self.pictureInPictureStartRetryGeneration == retryGeneration, let activeController,
-                                (self.pictureInPictureController ?? activeController) === activeController,
-                                observedController === activeController, activeController.isPictureInPicturePossible
+                                self.pictureInPictureStartRetryGeneration == retryGeneration,
+                                observedID == expectedID,
+                                self.pictureInPictureController.map({ ObjectIdentifier($0) == expectedID }) ?? true,
+                                isPossible || self.pictureInPictureController?.isPictureInPicturePossible == true
                             else { return }
                             self.pictureInPicturePossibleObservation?.invalidate()
                             self.pictureInPicturePossibleObservation = nil
@@ -1636,62 +1640,65 @@ extension PlayerStateViewModel: AVPlayerViewControllerDelegate {
     }
     nonisolated func playerViewController(_ playerViewController: AVPlayerViewController,
         willBeginFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator) {
-        let fullscreenController = coordinator.viewController(forKey: .to) ?? playerViewController
-        let applyWillBegin: @MainActor () -> Void = { [weak self] in
+        MainActor.assumeIsolated {
+            let fullscreenController = coordinator.viewController(forKey: .to) ?? playerViewController
             fullscreenController.overrideUserInterfaceStyle = .dark
             fullscreenController.viewIfLoaded?.overrideUserInterfaceStyle = .dark
-            guard let self, !self.isTerminated, self.nativePlaybackController === playerViewController else { return }
-            let scene = fullscreenController.viewIfLoaded?.window?.windowScene
-                ?? playerViewController.viewIfLoaded?.window?.windowScene
-            let lease = NativeFullscreenOrientationLease.shared
-            lease.onRelease = { [weak self] in
-                guard let self, !self.isTerminated, NativePlaybackControlsExperiment.stored() else { return }
-                AppOrientationLock.update(to: .allButUpsideDown, in: scene)
-            }
-            print(
-                "[NativeFullscreen] AVKit willBegin scene=\(scene != nil) controllerPlayer=\(playerViewController.player != nil)"
-            )
-            self.setNativeFullScreenPresented(true, in: scene)
-            if lease.phase == nil {
-                lease.beginEntry(target: NativeFullscreenOrientationLease.fullscreenTargetOrientation(
-                        presentationSize: playerViewController.player?.currentItem?.presentationSize ?? .zero,
-                        currentInterfaceOrientation: scene?.effectiveGeometry.interfaceOrientation,
-                        deviceOrientation: UIDevice.current.orientation),
-                    entry: scene?.effectiveGeometry.interfaceOrientation ?? .portrait, scene: scene,
-                    orientationController: fullscreenController)
-            }
-        }
-        if Thread.isMainThread {
-            MainActor.assumeIsolated { applyWillBegin() }
-        } else {
-            Task { @MainActor in applyWillBegin() }
-        }
-        coordinator.animate(alongsideTransition: { _ in
-            MainActor.assumeIsolated {
-                fullscreenController.overrideUserInterfaceStyle = .dark
-                fullscreenController.viewIfLoaded?.overrideUserInterfaceStyle = .dark
-            }
-        }) { context in
-            guard !context.isCancelled else {
-                self.dispatchIfCurrentNativeController(playerViewController) { player in
-                    NativeFullscreenOrientationLease.shared.cancel()
-                    player.isNativeFullScreenPresented = false
+            if !self.isTerminated, self.nativePlaybackController === playerViewController {
+                let scene = fullscreenController.viewIfLoaded?.window?.windowScene
+                    ?? playerViewController.viewIfLoaded?.window?.windowScene
+                let lease = NativeFullscreenOrientationLease.shared
+                lease.onRelease = { [weak self] in
+                    guard let self, !self.isTerminated, NativePlaybackControlsExperiment.stored() else { return }
+                    AppOrientationLock.update(to: .allButUpsideDown, in: scene)
                 }
-                return }
-            Task { @MainActor in NativeFullscreenOrientationLease.shared.beginFullscreenRotation() }
+                print(
+                    "[NativeFullscreen] AVKit willBegin scene=\(scene != nil) controllerPlayer=\(playerViewController.player != nil)"
+                )
+                self.setNativeFullScreenPresented(true, in: scene)
+                if lease.phase == nil {
+                    lease.beginEntry(target: NativeFullscreenOrientationLease.fullscreenTargetOrientation(
+                            presentationSize: playerViewController.player?.currentItem?.presentationSize ?? .zero,
+                            currentInterfaceOrientation: scene?.effectiveGeometry.interfaceOrientation,
+                            deviceOrientation: UIDevice.current.orientation),
+                        entry: scene?.effectiveGeometry.interfaceOrientation ?? .portrait, scene: scene,
+                        orientationController: fullscreenController)
+                }
+            }
+            coordinator.animate(alongsideTransition: { _ in
+                MainActor.assumeIsolated {
+                    fullscreenController.overrideUserInterfaceStyle = .dark
+                    fullscreenController.viewIfLoaded?.overrideUserInterfaceStyle = .dark
+                }
+            }) { context in
+                MainActor.assumeIsolated {
+                    guard !context.isCancelled else {
+                        self.dispatchIfCurrentNativeController(playerViewController) { player in
+                            NativeFullscreenOrientationLease.shared.cancel()
+                            player.isNativeFullScreenPresented = false
+                        }
+                        return
+                    }
+                    NativeFullscreenOrientationLease.shared.beginFullscreenRotation()
+                }
+            }
         }
     }
     nonisolated func playerViewController(_ playerViewController: AVPlayerViewController,
         willEndFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator) {
-        dispatchIfCurrentNativeController(playerViewController) { player in
-            print("[NativeFullscreen] AVKit willEnd")
-            NativeFullscreenOrientationLease.shared.beginRestore()
-            player.isNativeFullScreenPresented = false
-        }
-        coordinator.animate(alongsideTransition: nil) { context in
-            guard !context.isCancelled else { return }
-            self.dispatchIfCurrentNativeController(playerViewController) { _ in
-                NativeFullscreenOrientationLease.shared.finishRestoreIfNeeded()
+        MainActor.assumeIsolated {
+            dispatchIfCurrentNativeController(playerViewController) { player in
+                print("[NativeFullscreen] AVKit willEnd")
+                NativeFullscreenOrientationLease.shared.beginRestore()
+                player.isNativeFullScreenPresented = false
+            }
+            coordinator.animate(alongsideTransition: nil) { context in
+                MainActor.assumeIsolated {
+                    guard !context.isCancelled else { return }
+                    self.dispatchIfCurrentNativeController(playerViewController) { _ in
+                        NativeFullscreenOrientationLease.shared.finishRestoreIfNeeded()
+                    }
+                }
             }
         }
     }

@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1266`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1268`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 23 UI 几何回调、隐式强捕获与 UIKitShell 并发隔离，Build 1268）
+- **分支与提交**　`main`，基于 `e1e1f544` 的本地提交 `fix(ui): isolate geometry window reads, weak captures and UIKitShell observers`，未推送。
+- **已完成**　`RootTabView`、`HomeTopBar`、`PlaybackDetailShell` 与 `PortraitFeedViews` 复用 `AdaptiveGeometryInput` 在非隔离 `onGeometryChange` 仅采集尺寸与安全区，窗口读取移回 `@MainActor` `action`；消除 `BiliPlayerLifecycleHost`、`VideoDetailRelatedCollectionViewHost`、`VideoDetailSwiftUIContainer`、`VideoDetailView` 的 7 处隐式强捕获；`PlayerStateViewModel+PeriodicRefreshAndPiP` 的 KVO 回调改以 `ObjectIdentifier` 传递身份、AVKit 全屏过渡代理在 `MainActor.assumeIsolated` 中访问协调器；`PlayerSurfaceControllerAndStatusViews`、`VideoDetailShellSurfaceHost` 观察者数组标记 `nonisolated(unsafe)` 且 `dispatchMainSync` 标为 `nonisolated`；`VideoDetailPlaybackSettingsMenu.storeToggle` 标注 `@MainActor` 回调。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，自适应布局、首页列表、竖屏续播、相关推荐预取与三连收藏同步 5 套共 99/99 通过（Build 1267），PiP 尾项复测通过（Build 1268），12 个目标文件全部 37 条并发告警归零。
+- **待办**　收敛弹幕缓存与 UITestFixture 剩余 11 条并发告警，随后排查静态缓存内存占用与响应清理时序。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 22 纯值模型与服务层并发告警收敛，Build 1266）
 - **分支与提交**　`main`，基于 `5cc38988` 的本地提交 `fix(concurrency): isolate value metrics, string helpers and service closures`，未推送。

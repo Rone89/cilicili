@@ -320,7 +320,7 @@ extension UIView {
 @MainActor final class VideoDetailStatusBatteryMonitor: ObservableObject {
     @Published private(set) var batteryLevel: Double?
     @Published private(set) var isCharging = false
-    private var observers: [NSObjectProtocol] = []
+    private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
     private static var activeMonitorCount = 0
     private static var previousBatteryMonitoringEnabled = false
     init() {

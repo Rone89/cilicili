@@ -672,7 +672,7 @@ import UIKit
             optionsHeightConstraint: optionsHeightConstraint)
     }
     private final class AdaptiveNativeMediaGlassView: UIVisualEffectView {
-        private var observers: [NSObjectProtocol] = []
+        private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
         init() {
             super.init(effect: nil)
             translatesAutoresizingMaskIntoConstraints = false
@@ -960,7 +960,7 @@ import UIKit
                 observations.append(hiddenObs)
             }
         }
-        private static func dispatchMainSync(_ work: @escaping @MainActor () -> Void) {
+        private nonisolated static func dispatchMainSync(_ work: @escaping @MainActor () -> Void) {
             if Thread.isMainThread { MainActor.assumeIsolated { work() } } else { DispatchQueue.main.async { work() } }
         }
         private func handleVisibilityPropertyChanged() {

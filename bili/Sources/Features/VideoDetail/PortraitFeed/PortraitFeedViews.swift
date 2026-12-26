@@ -491,27 +491,28 @@ struct PortraitFeedTopToolbarModifier: ViewModifier {
         let effectiveVerticalRailTrailingInset = PortraitFeedChromePolicy.swipeFeedTrailingClearance(
             usesVerticalRightRail: isVerticalRightRail,
             detectedTrailingSafeInset: detectedTrailingSafeInset)
-        content.onGeometryChange(for: RailGeometry.self) { proxy in
+        content.onGeometryChange(for: AdaptiveGeometryInput.self) { proxy in
+            AdaptiveGeometryInput(size: proxy.size, safeAreaInsets: proxy.safeAreaInsets)
+        } action: { input in
             let keyWindow = UIApplication.shared.playbackDetailForegroundKeyWindow
             let usesRail =
                 AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
-                    containerSize: proxy.size, safeAreaInsets: proxy.safeAreaInsets)
+                    containerSize: input.size, safeAreaInsets: input.safeAreaInsets)
                 || AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(for: keyWindow)
-            let trailingInset = max(proxy.safeAreaInsets.trailing, keyWindow?.safeAreaInsets.right ?? 0)
+            let trailingInset = max(input.safeAreaInsets.trailing, keyWindow?.safeAreaInsets.right ?? 0)
             let containerWidth: CGFloat = {
-                if proxy.size.width.isFinite, proxy.size.width > 0 {
-                    return proxy.size.width.rounded()
+                if input.size.width.isFinite, input.size.width > 0 {
+                    return input.size.width.rounded()
                 }
                 if let windowWidth = keyWindow?.bounds.width, windowWidth.isFinite, windowWidth > 0 {
                     return windowWidth.rounded()
                 }
                 return PortraitFeedSwipeBottomActionPillLayout.referenceScreenWidth
             }()
-            return RailGeometry(
+            let nextValue = RailGeometry(
                 usesVerticalTrailingRail: usesRail,
                 trailingSafeInset: trailingInset,
                 containerWidth: containerWidth)
-        } action: { nextValue in
             if detectedVerticalRightRail != nextValue.usesVerticalTrailingRail {
                 detectedVerticalRightRail = nextValue.usesVerticalTrailingRail
             }

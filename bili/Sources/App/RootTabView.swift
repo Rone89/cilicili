@@ -221,33 +221,34 @@ struct RootTabView: View {
             if showsColdLaunchPortraitCurtain {
                 PortraitFeedColdLaunchCurtain()
             }
-        }.onGeometryChange(for: RootDisplayLayoutTraits.self) { proxy in
+        }.onGeometryChange(for: AdaptiveGeometryInput.self) { proxy in
+            AdaptiveGeometryInput(size: proxy.size, safeAreaInsets: proxy.safeAreaInsets)
+        } action: { input in
             let idiom = UIDevice.current.userInterfaceIdiom
             let window = UIApplication.shared.playbackDetailForegroundKeyWindow
             let isDuoUnfolded =
-                AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(containerSize: proxy.size, userInterfaceIdiom: idiom)
+                AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(containerSize: input.size, userInterfaceIdiom: idiom)
                 || (window.map {
                     AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
                         containerSize: $0.bounds.size, userInterfaceIdiom: $0.traitCollection.userInterfaceIdiom)
                 } ?? false)
             let isDuoFolded =
                 !isDuoUnfolded
-                && (AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(containerSize: proxy.size, userInterfaceIdiom: idiom)
+                && (AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(containerSize: input.size, userInterfaceIdiom: idiom)
                     || AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(for: window))
             let restrictsHomeLayout =
                 AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(
-                    containerSize: proxy.size, safeAreaInsets: proxy.safeAreaInsets, userInterfaceIdiom: idiom)
+                    containerSize: input.size, safeAreaInsets: input.safeAreaInsets, userInterfaceIdiom: idiom)
                 || AdaptiveLayoutPolicy.restrictsHomeFeedLayoutToAdaptiveGrid(for: window)
-            let activeSize = (window?.bounds.size).flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil } ?? proxy.size
+            let activeSize = (window?.bounds.size).flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil } ?? input.size
             let activeIdiom = window?.traitCollection.userInterfaceIdiom ?? idiom
             let supportsVerticalBar = AdaptiveLayoutPolicy.supportsDuoNativeVerticalBar(
                 containerSize: activeSize, userInterfaceIdiom: activeIdiom)
-            return RootDisplayLayoutTraits(
+            let nextValue = RootDisplayLayoutTraits(
                 isDuoUnfoldedInnerDisplay: isDuoUnfolded, isDuoFoldedCoverDisplay: isDuoFolded,
                 isDuoVerticalBarSupported: supportsVerticalBar,
                 restrictsHomeFeedLayoutToAdaptiveGrid: restrictsHomeLayout,
                 isLandscape: activeSize.width > activeSize.height)
-        } action: { nextValue in
             let didChangeDuoDisplayMode = isDuoInnerFullscreenActive != nextValue.isDuoUnfoldedInnerDisplay
             if didChangeDuoDisplayMode { isDuoInnerFullscreenActive = nextValue.isDuoUnfoldedInnerDisplay }
             let didChangeDuoCoverMode = isDuoFoldedCoverActive != nextValue.isDuoFoldedCoverDisplay

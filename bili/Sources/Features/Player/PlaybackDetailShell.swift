@@ -60,12 +60,14 @@ private struct PlaybackDetailSystemChrome: ViewModifier {
             isDuoFoldedCover: envIsDuoFoldedCover || isDuoFoldedCover,
             isPadDisplay: isPadDisplay
         )
-        content.onGeometryChange(for: Bool.self) { proxy in
-            AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(
-                containerSize: proxy.size, safeAreaInsets: proxy.safeAreaInsets)
+        content.onGeometryChange(for: AdaptiveGeometryInput.self) { proxy in
+            AdaptiveGeometryInput(size: proxy.size, safeAreaInsets: proxy.safeAreaInsets)
+        } action: { input in
+            let nextValue =
+                AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(
+                    containerSize: input.size, safeAreaInsets: input.safeAreaInsets)
                 || AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(
                     for: UIApplication.shared.playbackDetailForegroundKeyWindow)
-        } action: { nextValue in
             if isDuoFoldedCover != nextValue { isDuoFoldedCover = nextValue }
         }.adaptiveDuoFullscreenChrome(
             isHidden: disablesVerticalBar, statusBarHidden: effectiveStatusBarHidden,
