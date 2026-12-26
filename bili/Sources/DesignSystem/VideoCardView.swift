@@ -360,7 +360,7 @@ struct VideoCompactListRow: View, Equatable {
         case plain
         case icon(String)
     }
-    enum MetadataStyle: Equatable { case related, search }
+    nonisolated enum MetadataStyle: Equatable, Sendable { case related, search }
     let display: VideoCardDisplayModel
     let coverSize: CGSize
     var coverMaximumPixelLength = 1280

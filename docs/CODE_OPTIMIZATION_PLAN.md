@@ -134,12 +134,24 @@
 
 **验证范围**　Build 1262 已通过通用 iOS 模拟器 arm64 Release 构建，在 iPhone Duo（iOS 27.1）合并运行 501 个选定用例，全部通过。各检查点的套件有重叠，不能将表内数字相加。真机播放、网络切换及内存峰值仍待验收。
 
+### 第七轮收口实施结果（Build 1263 – 1273）
+
+| 本地提交 | 改动与验证 |
+| --- | --- |
+| `350f55c0` | 音频会话失效或停用递增代次，后台迟到激活不再误标会话有效。Mac 模拟中断 7/7、iPhone Duo 音频及播放暂停 9/9 通过（Build 1263） |
+| `5cc38988` | 播放器 `SendablePixelBufferBox` 与 `PlayerEnginePlaybackState` 标 `nonisolated`，`configureAudioSession` 改用实例代次替代可变局部捕获，`observeNotification` 回调内提取失败文案；同步适配共享回环代理 404/拒绝连接断言。Duo 5 套播放器测试 41/41 通过（Build 1265） |
+| `e1e1f544` | 收敛纯值模型、字符串扩展（`nilIfEmpty`、`prefersCharacterWrappingForCJKText`）、布局/控件常量、`LibraryStore.readRaw` 与服务层闭包及 8 处多余 `await`。Duo 8 套关联测试 207/207 通过，21 个文件目标警告归零（Build 1266） |
+| `89b1c0d6` | 4 处 `onGeometryChange` 复用 `AdaptiveGeometryInput` 将窗口读取移回 `@MainActor`；消除 7 处隐式强捕获；PiP KVO 改以 `ObjectIdentifier` 传递身份、AVKit 全屏过渡代理进入 `MainActor.assumeIsolated`；UIKitShell 观察者与 `dispatchMainSync` 隔离。Duo 5 套测试 99/99 通过，12 个文件 37 条告警归零（Build 1268） |
+| `9903987e` | `DanmakuSyncBulletLayer` 初始化与 `DanmakuBoundedGlyphCache.State`、`DanmakuSharedTextGlyphCache.cache`、`sharedVIPGradient`、`UITestFixtureRootView` 完成并发隔离；修复 `DanmakuSynchronizedLayerTests` 未持有测试 `AVPlayer` 引发的异步预热偶发失效。Duo 弹幕 3 套 79/79 通过且同步层复跑 57/57 零抖动（Build 1270） |
+| `adc6ae1d` | 新增 `BiliAPIResponseCacheEpoch` 拦截清理后迟到的三层响应写回与后台 SWR 回填；新增 `clearMemoryOnly()` 在内存警告与系统内存压力下释放 API 内存响应、解码对象、评论首屏、渐进式媒体分片、动态富文本及首页/详情静态内存缓存（完整保留磁盘 SWR 与用户选项）；评论首屏满容先淘汰过期项；同步表情缓存预算断言至 480。Duo 6 套缓存测试 86/86 通过（Build 1272） |
+| Build 1273 收口 | `AppTab`、`VideoCompactListRow.MetadataStyle`、`DynamicTopUploaderStripItem` 标 `nonisolated` + `Sendable`，设置页 `Binding` 补 `@MainActor`，清理 `UploaderAccount` 4 处多余 `await`。全仓 Release 编译非弃用并发隔离告警彻底归零（**0 条**），通用模拟器 arm64 Release 构建通过，Duo 25 套核心回归 **459/459 全部通过** |
+
 ### 后续优化
 
-1. 覆盖音频会话在后台激活时被中断的顺序，防止旧任务重新标记会话有效。
-2. 检查播放器回调中的可变捕获、通知跨隔离传递和视频恢复图像的所有权。用本地音视频样本复核暂停、恢复和释放。
-3. 继续检查静态缓存的内存占用与响应清理时序，保持磁盘格式和用户选项不变。
-4. 真机集中验收起播、切集、弱网回退、图片滚动和缓存恢复。
+1. ~~覆盖音频会话在后台激活时被中断的顺序，防止旧任务重新标记会话有效。~~（已完成，`350f55c0`）
+2. ~~检查播放器回调中的可变捕获、通知跨隔离传递和视频恢复图像的所有权。用本地音视频样本复核暂停、恢复和释放。~~（已完成，`5cc38988`）
+3. ~~继续检查静态缓存的内存占用与响应清理时序，保持磁盘格式和用户选项不变。~~（已完成，`adc6ae1d`；并顺带实现全仓 Swift 6 并发隔离告警归零）
+4. 真机 `RCe2027` 集中验收起播、切集、弱网回退、图片滚动、后台音频中断与缓存恢复（`make device-install`）。
 
 以下保留原审查依据与验收设计，历史行号对应 1177。
 

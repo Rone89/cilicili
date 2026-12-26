@@ -420,7 +420,7 @@ nonisolated enum DynamicLiveStripPresentationPolicy {
     }
 }
 
-struct DynamicTopUploaderStripItem: Identifiable, Hashable {
+nonisolated struct DynamicTopUploaderStripItem: Identifiable, Hashable, Sendable {
     let owner: VideoOwner
     let liveRoom: LiveRoom?
     var hasUpdate: Bool = false

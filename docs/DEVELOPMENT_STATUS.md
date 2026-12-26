@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1272`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1273`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 26 全仓尾部并发告警清零与收口回归，Build 1273）
+- **分支与提交**　`main`，基于 `adc6ae1d` 的本地提交 `fix(concurrency): clear final 15 Swift 6 isolation warnings and record Round 7 closeout`，未推送。
+- **已完成**　将 `AppTab`、`VideoCompactListRow.MetadataStyle` 与 `DynamicTopUploaderStripItem` 标为 `nonisolated` + `Sendable`；为 `MineSettingsToggle` 与 `MineSettingsMenuPicker` 构造器的 `get`/`set` 闭包补充 `@MainActor` 标注；移除 `BiliAPIClient+UploaderAccount` 4 处多余 `await`；在 [CODE_OPTIMIZATION_PLAN.md](CODE_OPTIMIZATION_PLAN.md) 汇总第七轮 20–26（Build 1263–1273）全部接手实施与回归结果。
+- **已验证**　通用 iOS 模拟器 arm64 Release 构建成功（`** BUILD SUCCEEDED **`），全仓 `bili/Sources` 非弃用 Swift 6 并发隔离告警彻底归零（**0 条**）；iPhone Duo（iOS 27.1）实跑 25 套核心回归测试 **459/459 全部通过**（`Test-bili-2026.12.26_21-55-55-+0800.xcresult`）。
+- **待办**　第七轮优化全部软件项已收口，待按 `make device-install` 安装真机 `RCe2027` 集中验收（起播、切集、弱网回退、图片滚动、后台音频中断与缓存恢复）。
 
 ### 本轮更新（2026-12-26：第七轮 25 静态缓存内存释放与响应清理代次隔离，Build 1272）
 - **分支与提交**　`main`，基于 `9903987e` 的本地提交 `fix(cache): guard response cache clear epochs and release memory caches on pressure`，未推送。

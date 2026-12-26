@@ -163,7 +163,10 @@ struct MineSettingsToggle: View {
         self.info = info
         self._isOn = isOn
     }
-    init(_ title: String, info: String? = nil, get: @escaping () -> Bool, set: @escaping (Bool) -> Void) {
+    init(
+        _ title: String, info: String? = nil, get: @escaping @MainActor () -> Bool,
+        set: @escaping @MainActor (Bool) -> Void
+    ) {
         self.init(title, info: info, isOn: Binding(get: get, set: set))
     }
     var body: some View { Toggle(isOn: $isOn) { MineSettingsLabel(title, info: info) } }
@@ -175,8 +178,8 @@ struct MineSettingsMenuPicker<SelectionValue: Hashable, Content: View>: View {
     @Binding var selection: SelectionValue
     @ViewBuilder let content: () -> Content
     init(
-        _ title: String, info: String? = nil, get: @escaping () -> SelectionValue,
-        set: @escaping (SelectionValue) -> Void, @ViewBuilder content: @escaping () -> Content
+        _ title: String, info: String? = nil, get: @escaping @MainActor () -> SelectionValue,
+        set: @escaping @MainActor (SelectionValue) -> Void, @ViewBuilder content: @escaping () -> Content
     ) {
         self.title = title
         self.info = info

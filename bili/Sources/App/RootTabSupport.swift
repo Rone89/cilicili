@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 import UIKit
 
-enum AppTab: String, CaseIterable, Codable, Identifiable, Hashable {
+nonisolated enum AppTab: String, CaseIterable, Codable, Identifiable, Hashable, Sendable {
     case home, dynamic, favorites, messages, watchLater, history, live, mine, search
     var id: String { rawValue }
     var title: String {

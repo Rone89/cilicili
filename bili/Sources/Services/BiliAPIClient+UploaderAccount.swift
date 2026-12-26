@@ -856,14 +856,14 @@ extension BiliAPIClient {
             referer: "https://www.bilibili.com/video/av\(aid)", cookieHeader: context.cookieHeader)
     }
     func fetchAccountWatchLater() async throws -> [AccountVideoEntry] {
-        let snapshot = await requestSnapshot(purpose: .historyRead)
+        let snapshot = requestSnapshot(purpose: .historyRead)
         guard snapshot.isLoggedIn else { throw BiliAPIError.missingSESSDATA }
         let response: BiliResponse<DynamicJSONValue> = try await get(
             base: baseURL, path: "/x/v2/history/toview", query: [:], cookieHeader: snapshot.cookieHeader,
             cachePolicy: .reloadIgnoringLocalCacheData)
         try response.checkCode()
         let entries = response.payload?.accountVideoEntries ?? []
-        let latest = await requestSnapshot(purpose: .historyRead)
+        let latest = requestSnapshot(purpose: .historyRead)
         if latest.isLoggedIn, latest.currentUserMID == snapshot.currentUserMID,
             latest.playbackCredentialVersion == snapshot.playbackCredentialVersion,
             latest.cookieHeader == snapshot.cookieHeader {
@@ -971,13 +971,13 @@ extension BiliAPIClient {
         }
     }
     nonisolated func libraryManagementContext(purpose: BiliAccountPurpose) async throws -> LibraryManagementContext {
-        let snapshot = await requestSnapshot(purpose: purpose)
+        let snapshot = requestSnapshot(purpose: purpose)
         guard snapshot.isLoggedIn, snapshot.currentUserMID != nil else { throw BiliAPIError.missingSESSDATA }
         guard snapshot.csrfToken?.isEmpty == false else { throw BiliAPIError.missingCSRF }
         return LibraryManagementContext(purpose: purpose, snapshot: snapshot)
     }
     nonisolated func isCurrentLibraryContext(_ context: LibraryManagementContext) async -> Bool {
-        let current = await requestSnapshot(purpose: context.purpose)
+        let current = requestSnapshot(purpose: context.purpose)
         return current.isLoggedIn && current.currentUserMID == context.snapshot.currentUserMID
             && current.playbackCredentialVersion == context.snapshot.playbackCredentialVersion
             && current.cookieHeader == context.snapshot.cookieHeader
