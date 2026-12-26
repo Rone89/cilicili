@@ -114,6 +114,7 @@ struct VideoDetailCommentListState {
     var didCompleteInitialLoad = false
     var selectedSort: CommentSort = .hot
     var cursor = ""
+    var cursorSource: CommentPageSource?
     var end = false
     var foldCard: CommentFoldCard?
     var isLoadingFoldedComments = false
@@ -1060,6 +1061,7 @@ extension VideoDetailViewModel {
             commentListState.foldCard = nil
         }
         commentListState.cursor = page.cursor?.effectiveNext ?? ""
+        commentListState.cursorSource = page.source
         commentListState.end = page.cursor?.isEnd ?? ((page.replies ?? []).isEmpty && commentListState.cursor.isEmpty)
         if isInitialPage { commentListState.didCompleteInitialLoad = true }
         commentListState.state = .loaded
@@ -1312,12 +1314,15 @@ extension VideoDetailViewModel {
     func fetchCommentsWithTimeout(
         target: VideoDetailCommentTarget, cursor: String, sort: CommentSort, timeout: TimeInterval?
     ) async throws -> CommentPage {
+        let source = cursor.isEmpty ? nil : commentListState.cursorSource
         guard let timeout else {
-            return try await api.fetchComments(oid: target.oid, type: target.type, cursor: cursor, sort: sort)
+            return try await api.fetchComments(
+                oid: target.oid, type: target.type, cursor: cursor, sort: sort, cursorSource: source)
         }
         return try await withThrowingTaskGroup(of: CommentPage.self) { group in
             group.addTask(priority: .userInitiated) {
-                try await self.api.fetchComments(oid: target.oid, type: target.type, cursor: cursor, sort: sort)
+                try await self.api.fetchComments(
+                    oid: target.oid, type: target.type, cursor: cursor, sort: sort, cursorSource: source)
             }
             group.addTask(priority: .utility) {
                 try await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
@@ -1567,6 +1572,7 @@ extension VideoDetailViewModel {
             BiliCommentFirstPageCache.shared.invalidate(oid: target.oid, type: target.type)
         }
         commentCursor = ""
+        commentListState.cursorSource = nil
         commentsEnd = false
         commentFoldCard = nil
         isLoadingFoldedComments = false

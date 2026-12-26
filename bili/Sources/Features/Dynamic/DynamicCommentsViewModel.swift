@@ -639,6 +639,7 @@ nonisolated enum DynamicCommentRefreshOutcome: Equatable, Sendable { case refres
     private let api: BiliAPIClient
     private var filterPolicy: BiliCommentFilterPolicy
     private var cursor = ""
+    private var cursorSource: CommentPageSource?
     private var commentsEnd = false
     private var commentItemsSignature = DynamicCommentListSignature([])
     private let replyPreviewHydrator = CommentReplyPreviewHydrator()
@@ -748,8 +749,10 @@ nonisolated enum DynamicCommentRefreshOutcome: Equatable, Sendable { case refres
         loadGeneration &+= 1
         let generation = loadGeneration
         let previousCursor = cursor
+        let previousCursorSource = cursorSource
         let previousCommentsEnd = commentsEnd
         cursor = ""
+        cursorSource = nil
         commentsEnd = false
         foldCard = nil
         isLoadingFoldedComments = false
@@ -758,6 +761,7 @@ nonisolated enum DynamicCommentRefreshOutcome: Equatable, Sendable { case refres
             emptyPageSkipLimit: 2, generation: generation, cookieHeader: nil, replacesExistingComments: true)
         if outcome == .failed, generation == loadGeneration, !comments.isEmpty {
             cursor = previousCursor
+            cursorSource = previousCursorSource
             commentsEnd = previousCommentsEnd
             state = .loaded
         }
@@ -848,6 +852,7 @@ nonisolated enum DynamicCommentRefreshOutcome: Equatable, Sendable { case refres
                 }
                 if let pageFoldCard = page.foldCard { foldCard = pageFoldCard } else if isInitialPage { foldCard = nil }
                 cursor = page.cursor?.effectiveNext ?? ""
+                cursorSource = page.source
                 commentsEnd = page.cursor?.isEnd ?? ((page.replies ?? []).isEmpty && cursor.isEmpty)
                 state = .loaded
                 loadMoreState = .idle
@@ -890,10 +895,12 @@ nonisolated enum DynamicCommentRefreshOutcome: Equatable, Sendable { case refres
     private func fetchCommentsWithTimeout(
         oid: String, type: Int, cursor: String, sort: CommentSort, cookieHeader: String? = nil
     ) async throws -> CommentPage {
-        try await withThrowingTaskGroup(of: CommentPage.self) { group in
+        let source = cursor.isEmpty ? nil : cursorSource
+        return try await withThrowingTaskGroup(of: CommentPage.self) { group in
             group.addTask(priority: .userInitiated) {
                 try await self.api.fetchComments(
-                    oid: oid, type: type, cursor: cursor, sort: sort, cookieHeader: cookieHeader)
+                    oid: oid, type: type, cursor: cursor, sort: sort, cookieHeader: cookieHeader,
+                    cursorSource: source)
             }
             group.addTask(priority: .utility) {
                 try await Task.sleep(nanoseconds: 8_000_000_000)

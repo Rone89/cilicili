@@ -40,6 +40,8 @@ nonisolated struct CommentFoldCard: Equatable, Hashable, Sendable {
     let offset: String
 }
 
+nonisolated enum CommentPageSource: Equatable, Sendable { case grpc, web }
+
 nonisolated struct CommentPage: Decodable, Sendable {
     let replies, topReplies: [Comment]?
     let root: Comment?
@@ -47,12 +49,13 @@ nonisolated struct CommentPage: Decodable, Sendable {
     let page: CommentReplyPagination?
     let subjectControl: CommentSubjectControl?
     let foldCard: CommentFoldCard?
+    let source: CommentPageSource?
     enum CodingKeys: String, CodingKey {
         case replies, root, cursor, page, control, upper, topReplies = "top_replies"
     }
     init(replies: [Comment]?, topReplies: [Comment]?, root: Comment? = nil, cursor: CommentCursor?,
         page: CommentReplyPagination? = nil, subjectControl: CommentSubjectControl? = nil,
-        foldCard: CommentFoldCard? = nil) {
+        foldCard: CommentFoldCard? = nil, source: CommentPageSource? = nil) {
         self.replies = replies
         self.topReplies = topReplies
         self.root = root
@@ -60,9 +63,15 @@ nonisolated struct CommentPage: Decodable, Sendable {
         self.page = page
         self.subjectControl = subjectControl
         self.foldCard = foldCard
+        self.source = source
+    }
+    func withSource(_ source: CommentPageSource) -> CommentPage {
+        CommentPage(replies: replies, topReplies: topReplies, root: root, cursor: cursor, page: page,
+            subjectControl: subjectControl, foldCard: foldCard, source: source)
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        source = nil
         replies = try c.opt(.replies)
         topReplies = (try c.opt(.topReplies) as [Comment]?)?.map { $0.markingPinned() }
         root = try c.opt(.root)

@@ -642,17 +642,20 @@ nonisolated enum PerformanceAcceptancePlayerLogAnalyzer {
     static func runLiveCommentsCheck(api: BiliAPIClient, sampleAID: Int?) async -> PerformanceAcceptanceCheckResult {
         let started = CACurrentMediaTime()
         let targetAID = sampleAID ?? 170001
-        let channelLabel = (await api.canUseCommentsGrpcChannel()) ? "gRPC" : "Web"
+        var channelLabel = (await api.canUseCommentsGrpcChannel()) ? "gRPC" : "Web"
         var metrics: [(String, String)] = [("channel", channelLabel), ("sampleAID", "\(targetAID)")]
         do {
             let p1Start = CACurrentMediaTime()
             let page1 = try await api.fetchComments(aid: targetAID, cursor: "", sort: .hot)
             let p1Ms = (CACurrentMediaTime() - p1Start) * 1_000
+            channelLabel = page1.source == .grpc ? "gRPC" : "Web"
+            metrics[0] = ("channel", channelLabel)
             let page1Count = page1.replies?.count ?? 0
             metrics += [("page1RTT", PerformanceAcceptanceReport.formatMs(p1Ms)), ("page1Count", "\(page1Count)")]
             if page1.cursor?.isEnd != true, let nextCursor = page1.cursor?.effectiveNext {
                 let p2Start = CACurrentMediaTime()
-                let page2 = try await api.fetchComments(aid: targetAID, cursor: nextCursor, sort: .hot)
+                let page2 = try await api.fetchComments(
+                    aid: targetAID, cursor: nextCursor, sort: .hot, cursorSource: page1.source)
                 let p2Ms = (CACurrentMediaTime() - p2Start) * 1_000
                 let page2Count = page2.replies?.count ?? 0
                 metrics += [("page2RTT", PerformanceAcceptanceReport.formatMs(p2Ms)), ("page2Count", "\(page2Count)")]

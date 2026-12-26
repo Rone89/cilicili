@@ -207,6 +207,109 @@ final class DynamicDetailNavigationTests: XCTestCase {
         XCTAssertFalse(model.hasMoreComments)
         XCTAssertEqual(responses.requestedOffsets, ["", "CAEiAggC", "CAEiAggC"])
     }
+    @MainActor func testWebFallbackKeepsItsCursorOnWebForSubsequentPages() async throws {
+        let responses = DynamicCommentsResponseSequence([
+            .success(#"{"code":0,"data":{"replies":[{"rpid":101}],"cursor":{"next_offset":"web-token","is_end":false}}}"#),
+            .success(#"{"code":0,"data":{"replies":[{"rpid":102}],"cursor":{"is_end":true}}}"#),
+        ])
+        let recorder = DynamicDetailRequestRecorder()
+        DynamicCommentsURLProtocol.install { request in
+            recorder.record(request)
+            if request.url?.path == BiliReplyMainListCodec.endpointPath {
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+                    headerFields: ["grpc-status": "13"])!, Data())
+            }
+            return try responses.nextResponse(for: request)
+        }
+        defer { DynamicCommentsURLProtocol.reset() }
+        let api = try makeCommentsAPI(webSession: false)
+        let model = DynamicCommentsViewModel(item: try makeCommentableItem(), api: api)
+        await model.loadInitial()
+        await model.loadMore()
+        XCTAssertEqual(model.comments.map(\.id), [101, 102])
+        XCTAssertFalse(model.hasMoreComments)
+        XCTAssertEqual(model.loadMoreState, .idle)
+        XCTAssertEqual(responses.requestedOffsets, ["", "web-token"])
+        XCTAssertEqual(recorder.paths, [
+            BiliReplyMainListCodec.endpointPath, BiliReplyMainListCodec.endpointPath,
+            "/x/v2/reply/main", "/x/v2/reply/main",
+        ])
+    }
+    @MainActor func testGrpcCursorFailureDoesNotFallBackToWeb() async throws {
+        let recorder = DynamicDetailRequestRecorder()
+        DynamicCommentsURLProtocol.install { request in
+            recorder.record(request)
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+                headerFields: ["grpc-status": "13"])!, Data())
+        }
+        defer { DynamicCommentsURLProtocol.reset() }
+        let api = try makeCommentsAPI(webSession: false)
+        do {
+            _ = try await api.fetchComments(oid: "456", type: 17, cursor: "grpc-token", cursorSource: .grpc)
+            XCTFail("Expected a retryable gRPC pagination failure")
+        } catch {}
+        XCTAssertEqual(recorder.paths, [BiliReplyMainListCodec.endpointPath, BiliReplyMainListCodec.endpointPath])
+    }
+    @MainActor func testVideoCachedWebFirstPageKeepsWebSourceWhenLoadingMore() async throws {
+        let responses = DynamicCommentsResponseSequence([
+            .success(#"{"code":0,"data":{"replies":[{"rpid":101}],"cursor":{"next_offset":"cached-web-token","is_end":false}}}"#),
+            .success(#"{"code":0,"data":{"replies":[{"rpid":102}],"cursor":{"is_end":true}}}"#),
+        ])
+        let recorder = DynamicDetailRequestRecorder()
+        DynamicCommentsURLProtocol.install { request in
+            recorder.record(request)
+            if request.url?.path == BiliReplyMainListCodec.endpointPath {
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+                    headerFields: ["grpc-status": "13"])!, Data())
+            }
+            return try responses.nextResponse(for: request)
+        }
+        defer { DynamicCommentsURLProtocol.reset() }
+        let api = try makeCommentsAPI(webSession: false)
+        let first = makeVideoCommentsModel(api: api)
+        let target = try XCTUnwrap(first.commentTarget)
+        let cache = BiliCommentFirstPageCache.shared
+        cache.invalidate(oid: target.oid, type: target.type)
+        defer {
+            cache.invalidate(oid: target.oid, type: target.type)
+            first.stopPlaybackForNavigation()
+        }
+        await first.loadCommentsPage(presentsErrors: true)
+        XCTAssertEqual(first.comments.map(\.id), [101])
+        XCTAssertEqual(first.commentListState.cursorSource, .web)
+        let cached = makeVideoCommentsModel(api: api)
+        defer { cached.stopPlaybackForNavigation() }
+        await cached.loadCommentsPage(presentsErrors: true)
+        XCTAssertEqual(cached.comments.map(\.id), [101])
+        XCTAssertEqual(cached.commentListState.cursorSource, .web)
+        XCTAssertEqual(responses.requestedOffsets, [""])
+        await cached.loadMoreComments()
+        XCTAssertEqual(cached.comments.map(\.id), [101, 102])
+        XCTAssertTrue(cached.commentsEnd)
+        XCTAssertEqual(responses.requestedOffsets, ["", "cached-web-token"])
+        XCTAssertEqual(recorder.paths, [
+            BiliReplyMainListCodec.endpointPath, BiliReplyMainListCodec.endpointPath,
+            "/x/v2/reply/main", "/x/v2/reply/main",
+        ])
+    }
+    @MainActor func testEmptyCursorIgnoresPreviousWebSource() async throws {
+        let recorder = DynamicDetailRequestRecorder()
+        DynamicCommentsURLProtocol.install { request in
+            recorder.record(request)
+            if request.url?.path == BiliReplyMainListCodec.endpointPath {
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+                    headerFields: ["grpc-status": "13"])!, Data())
+            }
+            return dynamicDetailResponse(for: request, body: #"{"code":0,"data":{"replies":[],"cursor":{"is_end":true}}}"#)
+        }
+        defer { DynamicCommentsURLProtocol.reset() }
+        let api = try makeCommentsAPI(webSession: false)
+        let page = try await api.fetchComments(oid: "456", type: 17, cursor: "", cursorSource: .web)
+        XCTAssertEqual(page.source, .web)
+        XCTAssertEqual(recorder.paths, [
+            BiliReplyMainListCodec.endpointPath, BiliReplyMainListCodec.endpointPath, "/x/v2/reply/main",
+        ])
+    }
     @MainActor func testDuplicateAndEmptyPagesPauseWithoutEndingAndContinueFromLatestCursor() async throws {
         let responses = DynamicCommentsResponseSequence([
             .success(#"{"code":0,"data":{"replies":[{"rpid":101}],"cursor":{"next_offset":"a","is_end":false}}}"#),
@@ -315,7 +418,12 @@ final class DynamicDetailNavigationTests: XCTestCase {
         XCTAssertFalse(model.commentsEnd)
         model.finishCommentPageLoadWithoutSkip(previousCount: 1, previousCursor: "opaque")
         XCTAssertFalse(model.commentsEnd)
-        model.finishCommentPageLoadWithoutSkip(previousCount: 0, previousCursor: "opaque")
+        let nextPage = try JSONDecoder.bili.decode(
+            CommentPage.self,
+            from: Data(#"{"replies":[{"rpid":102}],"cursor":{"next_offset":"next","is_end":false}}"#.utf8))
+        model.applyLoadedCommentPage(nextPage, isInitialPage: false)
+        model.finishCommentPageLoadWithoutSkip(previousCount: 1, previousCursor: "opaque")
+        XCTAssertEqual(model.comments.map(\.id), [101, 102])
         XCTAssertEqual(model.commentLoadMoreState, .idle)
         let goodsBody =
             #"{"code":0,"data":{"replies":[{"rpid":201,"content":{"message":"商品","has_goods":true}}],"cursor":{"is_end":true}}}"#
@@ -577,11 +685,18 @@ final class DynamicDetailNavigationTests: XCTestCase {
             session: URLSession(configuration: configuration), sessionStore: sessionStore, libraryStore: libraryStore,
             homeRecommendDiagnosticsStore: .shared)
     }
-    @MainActor private func makeCommentsAPI(defaults: UserDefaults? = nil) throws -> BiliAPIClient {
+    @MainActor private func makeCommentsAPI(defaults: UserDefaults? = nil, webSession: Bool = true) throws -> BiliAPIClient {
         let service = "DynamicCommentsViewModelTests.\(UUID().uuidString)"
         let keychain = KeychainStore.inMemory(service: service)
         let sessionStore = SessionStore(keychain: keychain)
+        // These fixtures exercise the Web JSON contract. A web session without an
+        // app access key selects that channel, including for subsequent cursors.
+        if webSession {
+            try sessionStore.saveLoginCookies(
+                ["SESSDATA": "web-test-session", "DedeUserID": "1001"], credentialKind: .web)
+        }
         let libraryStore = LibraryStore(userDefaults: defaults ?? UserDefaults(suiteName: service)!)
+        libraryStore.setGuestModeEnabled(false)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [DynamicCommentsURLProtocol.self]
         configuration.urlCache = nil
@@ -603,6 +718,12 @@ private func dynamicDetailResponse(for request: URLRequest, body: String) -> (HT
 private final class DynamicDetailRequestRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var storedRequest: URLRequest?
+    private var storedPaths: [String] = []
+    var paths: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedPaths
+    }
     var request: URLRequest? {
         lock.lock()
         defer { lock.unlock() }
@@ -611,6 +732,7 @@ private final class DynamicDetailRequestRecorder: @unchecked Sendable {
     func record(_ request: URLRequest) {
         lock.lock()
         storedRequest = request
+        if let path = request.url?.path { storedPaths.append(path) }
         lock.unlock()
     }
 }
@@ -713,7 +835,10 @@ private final class DynamicCommentsURLProtocol: URLProtocol {
     static func install(_ handler: @escaping Handler) { state.install(handler) }
     static func reset() { state.reset() }
     override class func canInit(with request: URLRequest) -> Bool {
-        request.url?.host == "api.bilibili.com"
+        if request.url?.host == "app.bilibili.com", request.url?.path == BiliReplyMainListCodec.endpointPath {
+            return true
+        }
+        return request.url?.host == "api.bilibili.com"
             && ["/x/v2/reply/main", "/x/v2/reply/reply", "/x/v2/reply/dialog/cursor", "/api/skipSegments"].contains(
                 request.url?.path ?? "")
     }
