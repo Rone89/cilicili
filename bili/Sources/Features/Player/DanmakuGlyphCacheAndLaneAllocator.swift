@@ -79,16 +79,16 @@ struct DanmakuSyncLaneAllocator {
 }
 
 final class DanmakuSyncBulletLayer: CALayer {
-    override init() {
+    nonisolated override init() {
         super.init()
         setup()
     }
-    override init(layer: Any) { super.init(layer: layer) }
-    required init?(coder: NSCoder) {
+    nonisolated override init(layer: Any) { super.init(layer: layer) }
+    nonisolated required init?(coder: NSCoder) {
         super.init(coder: coder)
         setup()
     }
-    private func setup() {
+    private nonisolated func setup() {
         actions = [
             "bounds": NSNull(), "position": NSNull(), "opacity": NSNull(),
             "contents": NSNull(), "contentsScale": NSNull(), "sublayers": NSNull(),
@@ -251,7 +251,7 @@ nonisolated final class DanmakuBoundedGlyphCache: @unchecked Sendable {
             self.cost = cost
         }
     }
-    private struct State {
+    private struct State: @unchecked Sendable {
         var nodesByKey: [String: Node] = [:]
         var head: Node?
         var tail: Node?
@@ -345,7 +345,7 @@ nonisolated final class DanmakuBoundedGlyphCache: @unchecked Sendable {
 }
 
 enum DanmakuSharedTextGlyphCache {
-    private nonisolated static let cache: NSCache<NSString, DanmakuSyncCachedText> = {
+    private nonisolated(unsafe) static let cache: NSCache<NSString, DanmakuSyncCachedText> = {
         let cache = NSCache<NSString, DanmakuSyncCachedText>()
         cache.totalCostLimit = DanmakuGlyphRasterPolicy.sharedCacheByteLimit
         cache.countLimit = DanmakuGlyphRasterPolicy.sharedCacheCountLimit

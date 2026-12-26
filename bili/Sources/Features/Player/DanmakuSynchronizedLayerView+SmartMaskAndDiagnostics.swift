@@ -783,7 +783,7 @@ extension DanmakuSynchronizedLayerView {
     }
     private nonisolated static let sharedColorSpace: CGColorSpace =
         CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-    private nonisolated static let sharedVIPGradient: CGGradient? = {
+    private nonisolated(unsafe) static let sharedVIPGradient: CGGradient? = {
         let gradientColors: [CGColor] = [
             UIColor(red: 1.0, green: 0.42, blue: 0.62, alpha: 1.0).cgColor,
             UIColor(red: 1.0, green: 0.60, blue: 0.38, alpha: 1.0).cgColor,

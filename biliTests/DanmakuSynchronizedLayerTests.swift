@@ -6,6 +6,13 @@ import XCTest
 /// 同步层弹幕后端的确定性单测：泳道分配、后端选择、物化/回收生命周期。
 /// 时间轴驱动的动画由 Core Animation 呈现，这里只断言排程与结构状态。
 @MainActor final class DanmakuSynchronizedLayerTests: XCTestCase {
+    private var retainedPlayers: [AVPlayer] = []
+
+    override func tearDown() {
+        retainedPlayers.removeAll()
+        super.tearDown()
+    }
+
     func testGlyphCacheReleasesLinkedEntriesOnClearAndDeinit() throws {
         let context = try XCTUnwrap(CGContext(
             data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
@@ -658,6 +665,7 @@ import XCTest
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let item = AVPlayerItem(url: URL(string: "https://example.invalid/danmaku-sync-probe.m4s")!)
         let player = AVPlayer(playerItem: item)
+        retainedPlayers.append(player)
         let view = DanmakuSynchronizedLayerView(frame: CGRect(x: 0, y: 0, width: width, height: height))
         let window = UIWindow(windowScene: scene)
         window.isHidden = false

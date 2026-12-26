@@ -1096,7 +1096,7 @@ struct UITestFixtureRootView: View {
         @Published var count = 0
     }
 
-    nonisolated private final class RootTabFixtureURLProtocol: BaseFixtureURLProtocol, @unchecked Sendable {
+    nonisolated private final class RootTabFixtureURLProtocol: BaseFixtureURLProtocol {
         override func responseData() throws -> Data {
             Task { @MainActor in RootTabFixtureRequests.shared.count += 1 }
             let rooms = (1...60).map { ["roomid": $0, "title": "直播内容 \($0)", "uname": "测试主播"] as [String: Any] }
@@ -1504,17 +1504,19 @@ struct UITestFixtureRootView: View {
                 host.setPlaybackPlayer(player)
                 host.apply(configuration: Self.overlayConfig(items: items, revision: 1, time: 0))
                 danmakuSyncProbeLog.info("probe configured items=\(items.count, privacy: .public)")
-                var windowRevision = 1
+                @MainActor final class WindowRevisionBox { var value = 1 }
+                let windowRevision = WindowRevisionBox()
                 timeObserver = player.addPeriodicTimeObserver(
                     forInterval: CMTime(seconds: 1, preferredTimescale: 10), queue: .main
                 ) { time in
                     let seconds = time.seconds
                     Task { @MainActor in
                         host.synchronizePlaybackTime(seconds)
-                        windowRevision += 1
+                        windowRevision.value += 1
                         let windowed = items.filter { abs($0.time - seconds) < 10 }
                         host.apply(
-                            configuration: Self.overlayConfig(items: windowed, revision: windowRevision, time: seconds))
+                            configuration: Self.overlayConfig(
+                                items: windowed, revision: windowRevision.value, time: seconds))
                         if let syncView = host.debugActiveRenderer as? DanmakuSynchronizedLayerView {
                             danmakuSyncProbeLog.info(
                                 "probe t=\(String(format: "%.1f", seconds), privacy: .public) windowed=\(windowed.count, privacy: .public) \(syncView.debugLayerSummary, privacy: .public)"

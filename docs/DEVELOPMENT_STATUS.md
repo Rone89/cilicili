@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1268`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1270`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 24 弹幕缓存、UITestFixture 并发隔离与测试持稳，Build 1270）
+- **分支与提交**　`main`，基于 `89b1c0d6` 的本地提交 `fix(danmaku): isolate glyph cache, layer inits and stabilize test player lifetime`，未推送。
+- **已完成**　`DanmakuSyncBulletLayer` 三个初始化方法与 `setup()` 标为 `nonisolated`，`DanmakuBoundedGlyphCache.State` 标为 `@unchecked Sendable`，`DanmakuSharedTextGlyphCache.cache` 与 `sharedVIPGradient` 标为 `nonisolated(unsafe)`；`RootTabFixtureURLProtocol` 移除多余 `@unchecked Sendable` 声明，弹幕探针时间观察者改用 `@MainActor` 盒子管理 `windowRevision`；修复 `DanmakuSynchronizedLayerTests.makeAttachedView` 未强持有测试 `AVPlayer` 导致异步预热期间因弱引用提前释放引发的偶发失败。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，弹幕同步层、稳定性与智能遮罩 3 套共 79/79 通过，`DanmakuSynchronizedLayerTests` 复跑 57/57 零抖动，3 个目标文件 11 条并发告警归零。
+- **待办**　排查并优化静态缓存内存占用与响应清理时序，随后执行第七轮合并回归与 Release 构建收口。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 23 UI 几何回调、隐式强捕获与 UIKitShell 并发隔离，Build 1268）
 - **分支与提交**　`main`，基于 `e1e1f544` 的本地提交 `fix(ui): isolate geometry window reads, weak captures and UIKitShell observers`，未推送。
