@@ -537,12 +537,19 @@ final class ResourceLoadingServicesTests: XCTestCase {
             }
             """
         let data = try JSONDecoder().decode(PlayURLData.self, from: Data(json.utf8))
-        let variant = try XCTUnwrap(data.playVariants(cdnPreference: .automatic, codecPreference: .auto).first)
+        // Automatic routing uses measured host history. Pin the fixture's original URL order separately.
+        let variant = try XCTUnwrap(data.playVariants(cdnPreference: .baseURL, codecPreference: .auto).first)
         let videoStream = try XCTUnwrap(variant.videoStream)
         let audioStream = try XCTUnwrap(variant.audioStream)
         XCTAssertEqual(videoStream.videoCodecFamily, .hevc)
         XCTAssertEqual(variant.videoURL?.absoluteString, "https://upos.example.test/video-hevc.m4s")
         XCTAssertEqual(videoStream.backupPlayURLs.map(\.absoluteString), ["https://backup.example.test/video-hevc.m4s"])
+        let automatic = try XCTUnwrap(data.playVariants(cdnPreference: .automatic, codecPreference: .auto).first)
+        let selected = try XCTUnwrap(automatic.videoURL)
+        let alternatives = videoStream.fallbackPlayURLs(cdnPreference: .automatic, selectedURL: selected)
+        XCTAssertFalse(alternatives.contains(selected))
+        XCTAssertEqual(Set(([selected] + alternatives).map(\.absoluteString)),
+            ["https://upos.example.test/video-hevc.m4s", "https://backup.example.test/video-hevc.m4s"])
         XCTAssertEqual(videoStream.segmentBase?.initializationByteRange, HTTPByteRange(start: 0, endInclusive: 999))
         XCTAssertEqual(videoStream.segmentBase?.indexByteRange, HTTPByteRange(start: 1_000, endInclusive: 1_499))
         XCTAssertEqual(videoStream.displayFrameRate, "30")

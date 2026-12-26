@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1253`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1254`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 14 CDN 地址顺序测试，Build 1254）
+- **分支与提交**　`main`，基于 `586ba21d` 的本地提交 `test(cdn): separate original URL order from adaptive host selection`，未推送。
+- **已完成**　DASH 夹具用 baseURL 验证原始地址；自动模式校验主备候选集完整、回退不重复选择已选地址，避免本机测速记录影响结果。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，原用例 3 次重跑都失败，更新后资源、CDN 排序及探测共 57/57 通过。
+- **待办**　复查 URLCache 磁盘条目清理时机。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 13 API 缓存清理去重，Build 1253）
 - **分支与提交**　`main`，基于 `f6a76ff0` 的本地提交 `refactor(cache): clear each API response tier once`，未推送。
