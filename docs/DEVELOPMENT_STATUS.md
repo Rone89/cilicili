@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1273`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1274`，工作区已修改，主仓 HEAD 仍为 `6f353695`，检查点另存于本地 Git bundle，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-27：第八轮 01–05，Build 1274）
+- **分支与提交**　主仓 `main` 基线 `6f353695`，当前环境无法写入主仓 `.git/index.lock`。独立本地副本的检查点已保存到 `build/checkpoints/round8-1274.bundle`，未推送。上轮审查记录 `6e607270`。
+- **已实现**　每日必看切号作废旧请求、恢复磁盘快照并按最新偏好重新评分（`2768426c`），过期缓存后台刷新沿用入口代次（`fa490618`），弹幕排队支持取消并直接移交并发名额（`c04cea29`），主评论与楼中楼共享按布局去重的媒体预取逻辑（`15006499`），六项构建配置同步到 1274（`e38bc9cf`）。
+- **已验证**　用户授权本轮使用 iPhone Duo（iOS 27.1），Debug 11 套相关回归 374/374 通过，五个新增用例再跑三轮 15/15 通过。结果包 `test_sim_2026-12-26T16-16-47-253Z_pid44999_9ad148c9.xcresult` 和 `test_sim_2026-12-26T16-18-24-720Z_pid44999_6d0fe516.xcresult`。仍有既有编译告警。未做全仓或云端回归。
+- **待办**　`make device-install` 在 `security cms` 解析描述文件时失败，当前环境查询到 0 个有效签名身份，未安装或真机验收。待恢复签名环境后验证真机切号、刷新、弹幕切集和评论布局变化。后续 06–09 结构调整未开展。
 
 ### 本轮更新（2026-12-27：Build 1273 优化复查）
 - **分支与提交**　`main`，审查基线 `6f353695`，本地文档提交 `docs: record Build 1273 code review findings`，未推送。
