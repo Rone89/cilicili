@@ -104,6 +104,20 @@ final class PlaybackCDNRoutingAndThroughputTests: XCTestCase {
         XCTAssertTrue(throttledLowRTT.isThrottledThroughput)
         XCTAssertFalse(fastThroughput.isThrottledThroughput)
     }
+    func testMixedProbeRankingIsIndependentOfCompletionOrder() {
+        func result(_ preference: PlaybackCDNPreference, _ elapsed: Int, _ kbps: Double?) -> PlaybackCDNProbeResult {
+            PlaybackCDNProbeResult(preference: preference, elapsedMilliseconds: elapsed, didSucceed: true,
+                errorDescription: nil, probeMode: .realPlaybackURL, downloadKilobytesPerSecond: kbps)
+        }
+        let a = result(.ali, 35, 1_200), b = result(.cos, 45, nil), c = result(.hw, 55, 10_240)
+        for input in [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]] {
+            XCTAssertEqual(PlaybackCDNProbeService.sortedResults(input).map(\.preference), [.hw, .ali, .cos])
+        }
+        let tied = [result(.cos, 45, nil), result(.hw, 45, nil)]
+        XCTAssertEqual(PlaybackCDNProbeService.sortedResults(tied),
+            PlaybackCDNProbeService.sortedResults(Array(tied.reversed())))
+    }
+
     func testGroupsCoverEveryPreferenceWithoutDuplicates() {
         let grouped = PlaybackCDNGroup.allCases.flatMap { PlaybackCDNPreference.preferences(in: $0) }
         XCTAssertEqual(Set(grouped), Set(PlaybackCDNPreference.allCases))

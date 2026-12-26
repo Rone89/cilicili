@@ -349,8 +349,11 @@ nonisolated enum PlaybackCDNProbeService {
     }
     static func sortedResults(_ results: [PlaybackCDNProbeResult]) -> [PlaybackCDNProbeResult] {
         func score(_ r: PlaybackCDNProbeResult) -> Double? {
-            guard let elapsed = r.elapsedMilliseconds, let kbps = r.downloadKilobytesPerSecond else { return nil }
-            return Double(elapsed) - min(kbps / 64.0, 200.0)
+            guard let elapsed = r.elapsedMilliseconds else { return nil }
+            // Use one scale for latency-only and throughput probes. Pairwise tolerances
+            // can produce cycles, so quantize each score independently.
+            let kbps = r.downloadKilobytesPerSecond ?? 0
+            return (Double(elapsed) - min(kbps / 64.0, 200.0)).rounded()
         }
         return results.sorted { lhs, rhs in
             if lhs.isActionableForPlaybackRecommendation != rhs.isActionableForPlaybackRecommendation {
@@ -359,10 +362,12 @@ nonisolated enum PlaybackCDNProbeService {
             if lhs.didSucceed != rhs.didSucceed { return lhs.didSucceed }
             if lhs.isActionableForPlaybackRecommendation && rhs.isActionableForPlaybackRecommendation {
                 if lhs.isThrottledThroughput != rhs.isThrottledThroughput { return !lhs.isThrottledThroughput }
-                if let ls = score(lhs), let rs = score(rhs), abs(ls - rs) > 0.5 { return ls < rs }
+                if let ls = score(lhs), let rs = score(rhs), ls != rs { return ls < rs }
             }
             switch (lhs.elapsedMilliseconds, rhs.elapsedMilliseconds) {
-            case (let left?, let right?): return left < right
+            case (let left?, let right?):
+                if left != right { return left < right }
+                return lhs.preference.rawValue < rhs.preference.rawValue
             case (.some, .none): return true
             case (.none, .some): return false
             case (.none, .none): return lhs.preference.title < rhs.preference.title
