@@ -89,17 +89,37 @@ import XCTest
         let original = SessionStore(keychain: store)
         try original.saveLoginCookies(["SESSDATA": "saved", "DedeUserID": "1001"])
         let registry = stub.values["MULTI_ACCOUNT_REGISTRY_V1"]
+        let bundle = stub.values["MULTI_ACCOUNT_CREDENTIALS_BUNDLE_V1"]
+        XCTAssertNotNil(registry)
+        XCTAssertNotNil(bundle)
+        // The bundle is preferred. Make both it and the legacy account entry
+        // unavailable to exercise an actual credential recovery failure.
+        stub.readFailures["MULTI_ACCOUNT_CREDENTIALS_BUNDLE_V1"] = errSecInteractionNotAllowed
         stub.readFailures["MULTI_ACCOUNT_1001_COOKIE_HEADER"] = errSecInteractionNotAllowed
         let interrupted = SessionStore(keychain: store)
         XCTAssertNotNil(interrupted.credentialStorageError)
         XCTAssertEqual(stub.values["MULTI_ACCOUNT_REGISTRY_V1"], registry)
+        XCTAssertEqual(stub.values["MULTI_ACCOUNT_CREDENTIALS_BUNDLE_V1"], bundle)
         XCTAssertThrowsError(try interrupted.saveLoginCookies(["SESSDATA": "other", "DedeUserID": "2002"]))
         XCTAssertEqual(stub.values["MULTI_ACCOUNT_REGISTRY_V1"], registry)
+        XCTAssertEqual(stub.values["MULTI_ACCOUNT_CREDENTIALS_BUNDLE_V1"], bundle)
         stub.readFailures = [:]
         interrupted.retryCredentialStorage()
         XCTAssertNil(interrupted.credentialStorageError)
         XCTAssertEqual(interrupted.sessdata, "saved")
         XCTAssertEqual(interrupted.mainAccountMID, 1001)
+    }
+    func testReadableBundleRestoresAccountWhenLegacyEntryIsUnavailable() throws {
+        let (store, stub, _) = makeStore()
+        let original = SessionStore(keychain: store)
+        try original.saveLoginCookies(["SESSDATA": "saved", "DedeUserID": "1001"])
+        let registry = stub.values["MULTI_ACCOUNT_REGISTRY_V1"]
+        stub.readFailures["MULTI_ACCOUNT_1001_COOKIE_HEADER"] = errSecInteractionNotAllowed
+        let restored = SessionStore(keychain: store)
+        XCTAssertNil(restored.credentialStorageError)
+        XCTAssertEqual(restored.sessdata, "saved")
+        XCTAssertEqual(restored.mainAccountMID, 1001)
+        XCTAssertEqual(stub.values["MULTI_ACCOUNT_REGISTRY_V1"], registry)
     }
     func testLoginSaveFailureDoesNotReplaceActiveCredentials() throws {
         let (store, stub, _) = makeStore()
