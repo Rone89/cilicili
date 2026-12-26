@@ -1067,10 +1067,15 @@ import XCTest
 
         // Tree mode with collapse & focusParent
         let treeCoordinator = CommentReplyTreeCoordinator(initialMode: .tree)
-        let nodes = treeCoordinator.visibleNodes(replies: [reply1, reply2], rootID: 100, blockedMIDs: [])
+        // Overlapping pages can supply the same reply twice.
+        let overlapping = VideoDetailCommentThreadRepliesSnapshot(
+            state: .loaded, replies: [reply1, reply2, reply1], replyDisplays: replyDisplays + [replyDisplays[0]],
+            hasMoreReplies: true, foldCard: nil, isLoadingFoldedReplies: false)
+        let nodes = treeCoordinator.visibleNodes(replies: overlapping.replies, rootID: 100, blockedMIDs: [])
+        XCTAssertEqual(nodes.map(\.id), [101, 102])
         hostController.rootView = VideoDetailCommentThreadTableViewHost(
             mode: .replies(
-                rootComment: root, snapshot: repliesSnapshot, totalReplyCount: 3, selectedSort: .hot,
+                rootComment: root, snapshot: overlapping, totalReplyCount: 3, selectedSort: .hot,
                 isTreeMode: true, isLoadingAllForTree: false, treeProgress: 1.0, treeNodes: nodes, collapsedNodeIDs: [],
                 highlightedReplyID: nil, anchorHighlightTrigger: 0, focusedNodeID: nil, focusScrollRevision: 0,
                 scrollTargetID: nil, scrollRequestToken: 0, scrollAnimated: false,

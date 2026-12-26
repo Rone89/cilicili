@@ -328,7 +328,8 @@ struct VideoDetailCommentThreadTableViewHost: UIViewRepresentable {
                     items.append(.empty)
                 } else {
                     if isTreeMode {
-                        let displaysByID = Dictionary(uniqueKeysWithValues: snapshot.replyDisplays.map { ($0.id, $0) })
+                        let displaysByID = Dictionary(
+                            snapshot.replyDisplays.lazy.map { ($0.id, $0.display) }, uniquingKeysWith: { first, _ in first })
                         if !treeNodes.isEmpty && treeNodes.allSatisfy({ $0.depth == 0 && !$0.hasChildren }) {
                             items.append(.treeFlatHint)
                         }
@@ -336,7 +337,7 @@ struct VideoDetailCommentThreadTableViewHost: UIViewRepresentable {
                         for node in treeNodes where seen.insert(node.id).inserted {
                             treeMap[node.id] = node
                             let display =
-                                displaysByID[node.id]?.display ?? VideoDetailCommentDisplayModel(comment: node.comment)
+                                displaysByID[node.id] ?? VideoDetailCommentDisplayModel(comment: node.comment)
                             let isHighlighted = node.id == highlightedReplyID || node.id == focusedNodeID
                             let trigger = node.id == highlightedReplyID ? anchorHighlightTrigger : focusScrollRevision
                             let item = Item.treeNode(node.id)

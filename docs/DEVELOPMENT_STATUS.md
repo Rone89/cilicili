@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1202`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1203`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第四轮 01 楼中楼重复回复，Build 1203）
+- **分支与提交**　`main`，基于 `1ae310fd` 的本地提交 `fix(comments): keep first display for overlapping reply pages`，未推送。
+- **已完成**　树形回复索引与平铺、树构造统一保留首项，复用现有 UIKit 测试覆盖重复页。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 简化回复模型验证首项显示和 101、102、101 输出两行，推荐入口已有 BVID 去重，未修改。
+- **待办**　待验收折叠、父评论定位及图文展示。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第三轮汇总与第四轮计划，Build 1202）
 - **分支与提交**　`main`，基于 `8faf105a` 的本地提交 `docs: record Build 1202 verification and comment tree follow-up`，未推送。
