@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1227`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1228`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第六轮 08 图片请求取消，Build 1228）
+- **分支与提交**　`main`，基于 `90d84b8f` 的本地提交 `perf(images): remove cancelled waiters in place and skip prefetch scans`，未推送。
+- **已完成**　原地移除图片等待者，仅在可见请求取消时检查是否降级为预取，保留末位取消和迟到结果过滤。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 提取生产等待逻辑配合替身传输，300 组重叠请求及 300 组末位取消通过，独立测试包 47 项通过。
+- **待办**　执行 Release 构建并整理第六轮结果。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第六轮 07 缓存目录恢复，Build 1227）
 - **分支与提交**　`main`，基于 `8d8596fb` 的本地提交 `fix(cache): recover image and response writes after directory purge`，未推送。

@@ -1218,19 +1218,16 @@ actor RemoteImageCache {
         return result
     }
     private func cancelWaiter(_ waiterID: UUID, for key: ImageCacheKey) {
-        guard var load = inFlight[key], let waiter = load.waiters.removeValue(forKey: waiterID) else { return }
+        guard let waiter = inFlight[key]?.waiters.removeValue(forKey: waiterID),
+              let load = inFlight[key] else { return }
         if load.waiters.isEmpty {
             inFlight[key] = nil
             diskRequests[key] = nil
             load.task.cancel()
-        } else {
-            let remainingPriority: RemoteImageLoadPriority =
-                load.waiters.values.contains { $0.priority == .visible } ? .visible : .prefetch
-            if load.priority != remainingPriority {
-                load.priority = remainingPriority
-                load.priorityHandle?.setPriority(remainingPriority.networkTaskPriority)
-            }
-            inFlight[key] = load
+        } else if waiter.priority == .visible,
+                  !load.waiters.values.contains(where: { $0.priority == .visible }) {
+            inFlight[key]?.priority = .prefetch
+            load.priorityHandle?.setPriority(RemoteImageLoadPriority.prefetch.networkTaskPriority)
         }
         waiter.continuation.resume(returning: .cancelled)
     }
