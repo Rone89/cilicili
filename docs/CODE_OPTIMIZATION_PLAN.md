@@ -83,11 +83,30 @@
 
 **验证范围**　通用 iOS 模拟器 arm64 Debug 测试目标编译和 Release 构建通过。Mac 临时包累计 31 项独立检查通过，其中有生产代码提取、测试替身及纯算法对照。尚未运行本轮 iOS 单元测试、UI 测试或真机验收。优先回归 AdaptiveLayoutAndPlayerIdentityTests、VideoStartupP0OptimizationTests、BiliAPIClientRequestContractTests 的首页推荐用例、RenderSnapshotObserverTests、LiveRoomPlaybackLifecycleTests。重点检查折叠与横屏切换、快速切页、冷启动恢复和直播间工具栏状态。
 
-## 第六轮计划
+## 第六轮实施结果
 
-1. 用跨块边界和大页面样本检查网页播放信息解析，比较标记查找耗时，保留标记优先级和完整页面回退。
-2. 对照整页与分块解析的对象边界处理，覆盖嵌套、转义、组合字符、截断和空数据，合并确认等价的规则。
-3. 检查分片读取及缓存任务取消后的行为，围绕可稳定复现的问题追加测试，避免扩大重试预算。
+2026-12-26 · `main` · 2.2.4（1236）· 基线 `a589de98`
+
+十三个本地检查点合计修改 10 个生产文件（+553 / -499，净增 54 行）和 9 个测试文件（+720 / -13）。
+
+| 本地检查点 | 改动及证据 |
+| --- | --- |
+| `d3d50111`、`dfca5f54` | [网页播放信息解析](../bili/Sources/Utilities/ResourceLoadingServices.swift)统一标记顺序、跨块重叠区与字节级 JSON 边界状态机，修复引号后紧跟组合字符误截断并去掉流式 `subdata` 拷贝。Mac 16 KiB 分块样本（510,057 B）标记查找约 2.2 → 0.28 ms，整页样本（96,021 B）提取约 1.08 → 0.20 ms。 |
+| `58a646e2` | [共享网络请求合并](../bili/Sources/Utilities/ResourceLoadingServices.swift)改为原地增删等待者，新增只提升优先级，取消时避免创建中间数组。Mac 覆盖共享、三级优先级、中间取消与末位取消。 |
+| `c6ae2aa5`、`e99e2328` | [图片加载队列](../bili/Sources/Utilities/RemoteImageServices.swift)在强刷替换普通读时转交全部等待者并继承可见优先级，取消后不再提交磁盘写入；原地移除取消等待者且仅在可见请求取消时检查是否降级为预取。Mac 300 组重叠请求及 300 组末位取消通过。 |
+| `71464c16`、`8d8596fb`、`90d84b8f` | 新增共享 [DiskCacheFileIndex / DiskCacheDirectory](../bili/Sources/Utilities/DiskCacheFileIndex.swift)，统一图片与接口磁盘缓存的 `Date` 淘汰时间基准与外部目录清理后重建恢复；接口缓存过期/截断/缺失清理移至串行写入队列复核，避免旧读误删新写。 |
+| `293ffe54` | [VideoRangeCache](../bili/Sources/Utilities/VideoRangeCache.swift) 接入共享 `DiskCacheFileIndex` 与 `DiskCacheDirectory`，统一 `Date` 淘汰时钟与备份排除、支持外部清目录后重建并清掉幽灵索引、缺失文件读取改由串行队列复核、合并同步与异步淘汰循环（净减 45 行）。Mac 4/4 检查通过。 |
+| `12c8a714` | [LocalHLSCaches](../bili/Sources/Features/Player/LocalHLSCaches.swift) 中 `HLSRenditionCache` 与 `HLSBridgeRoutePlanCache` 补齐构建身份与等待者自身取消校验：单个等待者取消不再清掉仍在运行的共享任务，`removeAll` 后迟到的旧构建/救援构建不再覆盖替代构建或回写失效缓存及 `syncMirror`。新增 [LocalHLSCacheCancellationTests](../biliTests/LocalHLSCacheCancellationTests.swift)，Mac 3/3 场景通过。 |
+| `6cbd78e6` | [LiveHLSSegmentPrefetchStore](../bili/Sources/Features/Live/LiveHLSLocalPrefetchProxy.swift) 增加 `generation` 代次隔离，`invalidateAll()` 后旧预取回调不再误扣新代次并发槽位，旧预取与在途 `fetchOrJoin` 不再将失效分片回填缓存。Mac 2/2 场景通过。 |
+| `9022b894` | [LocalHLSProxyServer](../bili/Sources/Features/Player/LocalHLSProxyServer.swift) 活跃请求跟踪改为先预留后挂载的 `HLSActiveRequestRegistry`，移除取消后永久累积请求 ID 的 `finishedBeforeRegister`，并拦截启动到挂载窗口内的漏取消与快速完成残留。Mac 4/4 检查及 1,000 轮取消循环零泄漏通过。 |
+| `7e510227` | [HLSRemoteRangeStreaming](../bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift) 统一 `isCancellationError`（含包装后的 `HLSBridgeRemoteFailure(.cancelled)`），`fetchSingleParallelPiece` 取消时立即终止不重试、不误记 `stalledURLs`；提取 `flushPendingChunk` 保证所有流式路径先记账清缓冲再追加缓存，消除缓存写失败二次发送字节并阻止取消时多余刷新。Mac 3/3 场景通过。 |
+
+**验证范围**　通用 iOS 模拟器 arm64 Debug 测试目标编译和 Release 构建均成功（Build `1236`，核心改动文件 0 新增警告）。Mac 独立运行累计 63 项检查（Codex 第六轮 01–08 独立包 47 项 + 第六轮 09–13 独立校验 16 项及 1,000 轮取消循环）全部通过。尚未在 iOS 模拟器执行 XCTest（默认 `iPhone 18 Pro Max` 模拟器缺失，`iPhone Duo` 需显式授权），尚未真机验收。优先回归 `DiskCacheEvictionTests`、`VideoRangeCacheCancellationTests`、`VideoRangeCacheOptimizationTests`、`LocalHLSCacheCancellationTests`、`LiveHLSLocalPrefetchProxyTests`、`HLSPlaybackTransferSchedulerTests`、`RemoteImageCDNFailoverTests`、`ResourceLoadingServicesTests`、`ResourceLoadingExperimentTests`、`BiliAPIClientPlaybackWebPageTests`。
+
+## 第七轮计划
+
+1. 在获准可用模拟器或重建默认 `iPhone 18 Pro Max` 模拟器后，集中补跑第 2～6 轮优先回归 XCTest 套件；并使用 `make device-install` 安装 Build `1236` 至真机 `RCe2027` 集中验收播放起播、切集/切清晰度、弱网/CDN 切换、图片快速滚动与缓存清理恢复。
+2. 清理编译期观测到的存量 Swift 6 并发隔离告警（`HLSRemoteRangeStreamer.StreamResult`、`HLSBridgeRoutePlan` 补 `nonisolated` 消除 40+ 处测试访问告警，以及 `LiveHLSLocalPrefetchProxy` / `LocalHLSProxyServer` 存量 `#SendableClosureCaptures` 与 `#ImplicitStrongCapture` 告警），保持行为零回归。
 
 以下保留原审查依据与验收设计，历史行号对应 1177。
 

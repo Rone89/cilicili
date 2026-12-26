@@ -17,6 +17,12 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
 
+### 本轮更新（2026-12-26：第六轮汇总与第七轮计划，Build 1236）
+- **分支与提交**　`main`，基于 `7e510227` 的本地提交 `docs: record Build 1236 Release build and sixth-round optimization summary`，未推送。
+- **已完成**　补齐 Codex 第六轮计划第 3 项（分片缓存/共享构建/直播预取/本地代理注册表/流式取消与记账，提交 `293ffe54`～`7e510227`），并在 [CODE_OPTIMIZATION_PLAN.md](CODE_OPTIMIZATION_PLAN.md) 汇总 `d3d50111` 至 `7e510227` 共 13 项第六轮提交与第七轮后续计划。
+- **已验证**　通用 iOS 模拟器 arm64 Debug 测试目标编译与 Release 构建全部成功（Build `1236`，核心改动文件 0 警告）；Mac 独立校验累计 63 项（47 项 + 本轮新增 16 项及 1,000 轮取消循环）全部通过。
+- **待办**　默认 `iPhone 18 Pro Max`（iOS 27.0）模拟器缺失（仅存在 `iPhone Duo`），未擅自切换模拟器运行 XCTest；待授权模拟器补跑第 2～6 轮测试套件并按 `make device-install` 进行真机 `RCe2027` 集中验收，随后推进第七轮存量 Swift 6 并发告警收敛。
+
 ### 本轮更新（2026-12-26：第六轮 13 流式分片取消与记账，Build 1236）
 - **分支与提交**　`main`，基于 `9022b894` 的本地提交 `fix(hls): preserve cancellation and delivered-byte accounting in range streaming`，未推送。
 - **已完成**　`HLSRemoteRangeStreaming` 统一取消判断 `isCancellationError`（含包装后的 `HLSBridgeRemoteFailure(.cancelled)`），`fetchSingleParallelPiece` 取消时立即终止不重试也不误记 `stalledURLs`；提取 `flushPendingChunk` 在写回 `sink` 后先记账清缓冲再追加缓存，消除 `streamResilient`、`finishTransportCandidate`、`finishCandidate` 和 `streamParallel` 缓存写入失败二次发送字节的风险，并阻止取消路径在中断期多余刷新缓冲。
