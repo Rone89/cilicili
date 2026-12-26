@@ -35,7 +35,10 @@ nonisolated final class SponsorBlockSegmentCache: Sendable {
     func set(key: String, segments: [SponsorBlockSegment]) {
         let ttl = segments.isEmpty ? Self.emptyTTLSeconds : Self.nonEmptyTTLSeconds
         entries.withLock { map in
-            if map.count >= Self.maxEntries { map.removeAll(keepingCapacity: true) }
+            if map.count >= Self.maxEntries, map[key] == nil,
+                let victim = map.min(by: { $0.value.expiresAt < $1.value.expiresAt }) {
+                map.removeValue(forKey: victim.key)
+            }
             map[key] = Entry(segments: segments, expiresAt: Date().addingTimeInterval(ttl))
         }
     }

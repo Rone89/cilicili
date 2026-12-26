@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1194`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1195`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第三轮 03 赞助片段缓存，Build 1195）
+- **分支与提交**　`main`，基于 `8aa8d508` 的本地提交 `fix(sponsorblock): evict one expiring entry instead of clearing the cache`，未推送。
+- **已完成**　更新已有键时保留其他条目，仅在插入新键且满容量时淘汰最早过期的一条。保持 64 条上限及 30/300 秒有效期。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Mac 提取实际类和测试运行，修复前更新只剩 1 条、插入后旧条目全失；修复后 2/2 通过。
+- **待办**　继续排查播放竞速等待。未运行模拟器用例，尚未真机验收。
 
 ### 本轮更新（2026-12-26：第三轮 02 弹幕与独立服务拆分，Build 1194）
 - **分支与提交**　`main`，基于 `cc6ebb78` 的本地提交 `refactor(services): separate protobuf, playlist and SponsorBlock from danmaku`，未推送。
