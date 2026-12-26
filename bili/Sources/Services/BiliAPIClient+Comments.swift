@@ -1291,7 +1291,7 @@ extension BiliAPIClient {
         danmakuErrorMessages[code] ?? (fallback.isEmpty ? "发送弹幕失败（错误码 \(code)）" : fallback)
     }
     func danmakuRequestContext() async -> DanmakuRequestContext {
-        let snapshot = await requestSnapshot()
+        let snapshot = requestSnapshot()
         return DanmakuRequestContext(commentURL: commentURL, apiURL: baseURL,
             guestModeCookieHeader: snapshot.guestModeEnabled ? snapshot.anonymousCookieHeader : nil)
     }
@@ -1337,15 +1337,15 @@ extension BiliAPIClient {
                         items: cached,
                         isClosedByOwner: await DanmakuResourceCache.shared.isDanmakuClosedByOwner(for: cid))
                 }
-                let context = await danmakuRequestContext()
-                var request = try await makeRequest(base: context.apiURL, path: "/x/v2/dm/web/seg.so",
+                let context = await self.danmakuRequestContext()
+                var request = try await self.makeRequest(base: context.apiURL, path: "/x/v2/dm/web/seg.so",
                     query: ["type": "1", "oid": String(cid), "segment_index": String(normalizedSegmentIndex)],
                     referer: "https://www.bilibili.com", userAgent: Self.webUserAgent,
                     cookieHeader: context.guestModeCookieHeader, cachePolicy: .returnCacheDataElseLoad)
                 request.networkServiceType = .responsiveData
                 request.timeoutInterval = 8
                 request.setValue("application/octet-stream,*/*", forHTTPHeaderField: "Accept")
-                let (data, response) = try await fetchDanmakuData(for: request, priority: priority)
+                let (data, response) = try await self.fetchDanmakuData(for: request, priority: priority)
                 guard let httpResponse = response as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode)
                 else {
                     throw BiliAPIError.emptyData

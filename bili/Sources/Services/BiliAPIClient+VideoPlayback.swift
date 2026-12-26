@@ -608,7 +608,7 @@ extension BiliAPIClient {
     }
     // MARK: - Playback History
     func applyingConfiguredHistoryAccount(to data: PlayURLData, playbackUserMID: Int?) async -> PlayURLData {
-        let historySnapshot = await requestSnapshot(purpose: .historyRead)
+        let historySnapshot = requestSnapshot(purpose: .historyRead)
         return historySnapshot.currentUserMID == playbackUserMID ? data : data.removingHistoryMetadata()
     }
     func reportVideoHistory(
@@ -1181,7 +1181,7 @@ extension BiliAPIClient {
         async throws -> PlayURLData {
         let requestStart = CACurrentMediaTime()
         let referer = "https://www.bilibili.com/video/\(bvid)"
-        let snapshot = await requestSnapshot(purpose: .playback)
+        let snapshot = requestSnapshot(purpose: .playback)
         let anonymousCookieHeader = snapshot.anonymousCookieHeader
         let playCookieHeader = snapshot.cookieHeader
         let requestedQuality = preferredQuality ?? snapshot.effectivePreferredVideoQuality ?? qn
@@ -1617,7 +1617,7 @@ extension BiliAPIClient {
     func fetchStartupPlayURL(bvid: String, cid: Int, page: Int? = nil, preferredQuality: Int? = nil,
         requestLease: StartupPlayURLRequestLease? = nil, requestSource: StartupPlayURLRequestSource = .preload
     ) async throws -> PlayURLData {
-        let snapshot = await requestSnapshot(purpose: .playback)
+        let snapshot = requestSnapshot(purpose: .playback)
         let requestedQuality =
             (preferredQuality ?? snapshot.effectivePreferredVideoQuality) ?? LibraryStore.defaultPreferredVideoQuality
         let key = PlayURLCacheKey(
@@ -1647,7 +1647,7 @@ extension BiliAPIClient {
     private func fetchStartupPlayURLUncached(bvid: String, cid: Int, page: Int? = nil, preferredQuality: Int? = nil,
         requestLease: StartupPlayURLRequestLease?, requestSource: StartupPlayURLRequestSource,
         fallbackDeadlineExperimentEnabled: Bool) async throws -> PlayURLData {
-        let storedPreferredQuality = await requestSnapshot().effectivePreferredVideoQuality
+        let storedPreferredQuality = requestSnapshot().effectivePreferredVideoQuality
         let requestedQuality =
             (preferredQuality ?? storedPreferredQuality) ?? LibraryStore.defaultPreferredVideoQuality
         let requestStart = CACurrentMediaTime()
@@ -1780,7 +1780,7 @@ extension BiliAPIClient {
         -> PlayURLData {
         let stageStart = CACurrentMediaTime()
         let referer = "https://www.bilibili.com/video/\(bvid)"
-        let snapshot = await requestSnapshot(purpose: .playback)
+        let snapshot = requestSnapshot(purpose: .playback)
         let requestedQuality = preferredQuality ?? snapshot.effectivePreferredVideoQuality ?? 112
         let streamSource = snapshot.playbackStreamSourcePreference
         let authCookie = snapshot.cookieHeader
@@ -2368,7 +2368,7 @@ extension BiliAPIClient {
         -> PlayURLData {
         let stageStart = CACurrentMediaTime()
         let referer = "https://www.bilibili.com/video/\(bvid)"
-        let snapshot = await requestSnapshot(purpose: .playback)
+        let snapshot = requestSnapshot(purpose: .playback)
         let requestedQuality = preferredQuality ?? snapshot.effectivePreferredVideoQuality ?? 112
         let data = try await runCachedPlayURLStage(
             "webpagePlayInfo", bvid: bvid, cid: cid, qn: requestedQuality,
@@ -2486,7 +2486,7 @@ extension BiliAPIClient {
                     elapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: scheduledAt)), bvid: bvid)
             do {
                 try Task.checkCancellation()
-                let snapshot = await requestSnapshot(purpose: .playback)
+                let snapshot = requestSnapshot(purpose: .playback)
                 let canonicalID = BiliVideoID.canonicalPlayableID(bvid)
                 let raw = try await fetchWebPagePlayInfo(bvid: canonicalID, page: page,
                     referer: "https://www.bilibili.com/video/\(canonicalID)", cookieHeader: snapshot.cookieHeader)

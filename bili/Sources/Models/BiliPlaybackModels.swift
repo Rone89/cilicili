@@ -33,7 +33,7 @@ nonisolated struct PlayURLData: Decodable, Sendable {
             acceptDescription: mergedDescriptions(metadata: other),
             supportFormats: mergedSupportFormats(primary: supportFormats, secondary: other.supportFormats),
             lastPlayTime: lastPlayTime ?? other.lastPlayTime, lastPlayCID: lastPlayCID ?? other.lastPlayCID)
-        let mergedHighest = merged.highestPlayableQuality ?? 0
+        let mergedHighest = merged.highestPlayableQuality
         if let ceiling = verifiedUnavailableAboveQuality ?? other.verifiedUnavailableAboveQuality,
             mergedHighest <= ceiling
         {

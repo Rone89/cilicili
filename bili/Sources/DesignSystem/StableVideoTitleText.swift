@@ -391,7 +391,7 @@ private struct StableVideoTitleLabel: UIViewRepresentable {
     }
 }
 
-extension String {
+nonisolated extension String {
     var prefersCharacterWrappingForCJKText: Bool {
         let utf8 = self.utf8
         let end = utf8.endIndex

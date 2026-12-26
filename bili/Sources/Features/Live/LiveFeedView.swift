@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 import UIKit
 
-extension String {
+nonisolated extension String {
     var nilIfEmpty: String? {
         let value = trimmingCharacters(in: .whitespacesAndNewlines)
         return value.isEmpty ? nil : value

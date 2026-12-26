@@ -32,7 +32,7 @@ nonisolated enum PlayerHardwareKeyboardPolicy {
     }
 }
 
-struct PlayerNativeControlMetrics: Equatable {
+nonisolated struct PlayerNativeControlMetrics: Equatable {
     let controlHeight, progressControlHeight, sliderVisualScale, iconSize: CGFloat
     let timeFont: Font
     let stackSpacing, groupSpacing, controlSpacing, timeLabelWidth, qualityButtonMaxWidth: CGFloat
@@ -669,7 +669,7 @@ private struct PlayerNativeProgressGestureCaptureLayer: View {
     }
 }
 
-enum PlayerNativeProgressStyle: Equatable {
+nonisolated enum PlayerNativeProgressStyle: Equatable {
     case standard
     case telegram
     case bottomEdgeHairline

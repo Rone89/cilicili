@@ -1262,7 +1262,7 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
                 ?? fetched.playableQualities.first?.qn ?? selectedQualityQN
             let currentURL = playerViewModel?.videoStreamURL ?? playerViewModel?.audioStreamURL
             currentCandidateIndex =
-                currentURL.flatMap { url in streamCandidates.firstIndex(where: { $0.url == url }) } ?? 0
+                currentURL.flatMap { url in self.streamCandidates.firstIndex(where: { $0.url == url }) } ?? 0
             updateStreamMenuItems()
             updateQualityMenuItems()
         }

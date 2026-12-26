@@ -394,7 +394,7 @@ nonisolated final class HLSRequestPriorityScheduler: @unchecked Sendable {
     private func acquire(priority: PriorityClass, isAudio: Bool, deadlineSeconds: Double) async throws {
         try Task.checkCancellation()
         let waiterID = UUID()
-        lock.withLock { state in
+        _ = lock.withLock { state in
             state.pendingAcquireIDs.insert(waiterID)
         }
         try await withTaskCancellationHandler {

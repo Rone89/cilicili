@@ -222,9 +222,10 @@ struct DynamicAttributedTextInput: Equatable {
             glyphIndex = NSMaxRange(lineRange)
         }
         if canCacheResult {
+            let didExceed = exceeds
             Self.lineOverflowStorage.withLock { storage in
                 if storage.count >= 512 { storage.removeAll(keepingCapacity: true) }
-                storage[overflowKey] = exceeds
+                storage[overflowKey] = didExceed
             }
         }
         return exceeds

@@ -34,7 +34,7 @@ struct CommentImageButton: View {
     }
 }
 
-struct CommentSkeletonColumnMetrics: Equatable {
+nonisolated struct CommentSkeletonColumnMetrics: Equatable {
     let nameWidth: CGFloat
     let metaWidth: CGFloat
     let likeWidth: CGFloat

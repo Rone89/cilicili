@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1265`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1266`，本地检查点提交，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：第七轮 22 纯值模型与服务层并发告警收敛，Build 1266）
+- **分支与提交**　`main`，基于 `5cc38988` 的本地提交 `fix(concurrency): isolate value metrics, string helpers and service closures`，未推送。
+- **已完成**　将 `String.nilIfEmpty`、`String.prefersCharacterWrappingForCJKText`、`AppAppearanceMode`、`CompactDynamicImageMosaicMetrics`、`DynamicImageGridMetrics`、`PlayerNativeControlMetrics`、`PlayerNativeProgressStyle`、`CommentSkeletonColumnMetrics`、`VideoPreloadMediaWarmupMode` 及 `videoDetailDefaultContentTabKey` 显式标为 `nonisolated`；消除 `DynamicAttributedText` / `PlaybackRecoveryTraceDiagnostics` 的可变闭包捕获、`LibraryStore.readRaw` 的构造器跨隔离传递、服务层与详情页的 `@Sendable` 闭包及显式 `self` 告警，以及 `BiliAPIClient` 8 处多余 `await`、`HLSPlaybackTransferScheduler` 未使用返回值和 2 处冗余空合并。
+- **已验证**　iPhone Duo（iOS 27.1）实跑，自适应布局、播放起播竞速、启动优化、清晰度选择、HLS 调度、恢复诊断、直播生命周期与评论增强 8 套共 207/207 全部通过，21 个关联文件目标警告归零。
+- **待办**　继续收敛 UI 几何回调、隐式强捕获、PiP/UIKitShell 及弹幕缓存隔离告警。尚未真机验收。
 
 ### 本轮更新（2026-12-26：第七轮 21 播放器跨线程回调与状态隔离，Build 1265）
 - **分支与提交**　`main`，基于 `350f55c0` 的本地提交 `fix(player): isolate cross-actor playback callbacks and state`，未推送。

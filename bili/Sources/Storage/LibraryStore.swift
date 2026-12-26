@@ -364,7 +364,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         "cc.bili.videoDetail.portraitDefaultStandardAspectEnabled.v1"
     private static let liveRoomPortraitDefaultStandardAspectEnabledKey =
         "cc.bili.live.portraitDefaultStandardAspectEnabled.v1"
-    private static let videoDetailDefaultContentTabKey = "cc.bili.videoDetail.defaultContentTab.v1"
+    private nonisolated static let videoDetailDefaultContentTabKey = "cc.bili.videoDetail.defaultContentTab.v1"
     private static let videoPlaybackOrderKey = "cc.bili.playback.videoPlaybackOrder.v1"
     private static let videoListenPlaybackOrderKey = "cc.bili.playback.videoListenPlaybackOrder.v1"
     private static let videoListenPlaylistSortOrderKey = "cc.bili.playback.videoListenPlaylistSortOrder.v1"
@@ -651,7 +651,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         userDefaults.object(forKey: key) as? Bool ?? fallback
     }
     private func readRaw<T: RawRepresentable>(_ key: String, default fallback: T) -> T where T.RawValue == String {
-        userDefaults.string(forKey: key).flatMap(T.init(rawValue:)) ?? fallback
+        guard let rawValue = userDefaults.string(forKey: key) else { return fallback }
+        return T(rawValue: rawValue) ?? fallback
     }
     private func readVideoQuality(_ key: String, default fallback: Int?) -> Int? {
         guard let stored = userDefaults.object(forKey: key) as? Int else { return fallback }
@@ -1888,7 +1889,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     }
 }
 
-enum AppAppearanceMode: String, CaseIterable, Identifiable {
+nonisolated enum AppAppearanceMode: String, CaseIterable, Identifiable, Sendable {
     case system, light, dark
     var id: String { rawValue }
     var title: String {

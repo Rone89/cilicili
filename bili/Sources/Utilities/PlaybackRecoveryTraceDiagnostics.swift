@@ -506,8 +506,9 @@ private nonisolated func recoveryTraceEventLine(id: String, type: String, event:
             let initialEventLine = record.events.last.map {
                 recoveryTraceEventLine(id: record.id, type: record.type, event: $0)
             }
+            let frozenRecord = record
             state.withLock { s in
-                s.records[id] = record
+                s.records[id] = frozenRecord
                 s.order.append(id)
                 while s.order.count > 80 { s.records[s.order.removeFirst()] = nil }
             }

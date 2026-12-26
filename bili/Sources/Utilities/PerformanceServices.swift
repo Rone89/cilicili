@@ -7,7 +7,7 @@ import SwiftUI
 import UIKit
 import os
 
-enum VideoPreloadMediaWarmupMode: Sendable {
+nonisolated enum VideoPreloadMediaWarmupMode: Sendable {
     case full, routePlanOnly
     nonisolated var isRoutePlanOnly: Bool { self == .routePlanOnly }
 }

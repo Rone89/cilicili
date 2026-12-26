@@ -322,9 +322,9 @@ nonisolated struct StoryFeedItem: Decodable, Hashable, Sendable {
     nonisolated func asVideoItem() -> VideoItem? {
         guard isOrganicVideoCard,
             let rawBVID = bvid?.trimmedNil, !rawBVID.isEmpty,
-            let bvid = BiliVideoID.canonicalPlayableID(rawBVID) ?? (!rawBVID.isEmpty ? rawBVID : nil),
             let title = title?.trimmedNil, !title.isEmpty
         else { return nil }
+        let bvid = BiliVideoID.canonicalPlayableID(rawBVID)
         let resolvedAID = playerArgs?.aid ?? param.flatMap { Int($0) }
         return VideoItem(
             bvid: bvid, aid: resolvedAID, title: title, pic: cover?.trimmedNil?.normalizedBiliURL(),

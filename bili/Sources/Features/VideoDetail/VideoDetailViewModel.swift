@@ -493,7 +493,7 @@ extension UIApplication {
         didSet {
             playbackSession.replaceActivePlayer(with: stablePlayerViewModel)
             cleanupStablePlaybackBeforeDeinit = stablePlayerViewModel.map { player in
-                { Task { @MainActor [player] in player.stop(reason: .deallocated) } }
+                { @Sendable in Task { @MainActor [player] in player.stop(reason: .deallocated) } }
             }
             scheduleRenderStoreSync([.networkDiagnostics, .playerIdentity])
         }

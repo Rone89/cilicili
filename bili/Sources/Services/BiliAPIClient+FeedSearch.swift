@@ -893,7 +893,7 @@ extension BiliAPIClient {
         diskSnapshotIdentity: String?, bypassCache: Bool, priority: Float = URLSessionTask.highPriority
     ) async throws -> DynamicFeedData {
         let observer: (@Sendable (Data) -> Void)? = diskSnapshotIdentity.map { identity in
-            { data in
+            { @Sendable data in
                 guard Self.isValidDynamicSnapshotPayload(data) else { return }
                 Task(priority: .utility) { await DynamicFeedDiskSnapshotStore.shared.store(data, for: identity) }
             }

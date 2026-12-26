@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum CompactDynamicImageMosaicMetrics {
+nonisolated enum CompactDynamicImageMosaicMetrics {
     static let spacing: CGFloat = 6
     static let compactWidth: CGFloat = 270
     /// 评论区多图缩略图最大宽度上限：防止在 Duo 内屏竖屏（~585pt）或 iPad 宽屏上按整栏宽度等比放大至占满半屏，
