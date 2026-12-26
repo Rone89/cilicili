@@ -8,11 +8,13 @@ import UIKit
 final class VideoDetailCommentThreadTableView: UITableView {
     var onWidthChange: ((CGFloat) -> Void)?
     private var lastWidth: CGFloat = 0
+    private var lastDisplayScale: CGFloat = 0
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if bounds.width > 10, abs(bounds.width - lastWidth) > 0.5 {
+        if bounds.width > 10, abs(bounds.width - lastWidth) > 0.5 || traitCollection.displayScale != lastDisplayScale {
             lastWidth = bounds.width
+            lastDisplayScale = traitCollection.displayScale
             onWidthChange?(bounds.width)
         }
     }
@@ -127,8 +129,7 @@ struct VideoDetailCommentThreadTableViewHost: UIViewRepresentable {
         private weak var tableView: VideoDetailCommentThreadTableView?
         private var dataSource: UITableViewDiffableDataSource<Int, Item>?
         private var likeCancellable, translationCancellable: AnyCancellable?
-        private var prefetchTask: Task<Void, Never>?
-        private var lastPrefetchBatchIDs: [Int] = []
+        private let mediaPrefetcher = VideoDetailCommentMediaPrefetcher()
         private var suppressionScopeID = UUID()
         private var lastScrollPhase: ScrollPhase = .idle
 
@@ -191,6 +192,7 @@ struct VideoDetailCommentThreadTableViewHost: UIViewRepresentable {
             let tintChanged = self.props.cellEnvironment.appTintColor != props.cellEnvironment.appTintColor
             let ownerChanged = self.props.cellEnvironment.ownerMID != props.cellEnvironment.ownerMID
             self.props = props
+            if paddingChanged { mediaPrefetcher.cancel() }
             refreshInteractionContextCache()
             if paddingChanged || tintChanged || ownerChanged {
                 measuredLayouts.removeAll()
@@ -199,6 +201,9 @@ struct VideoDetailCommentThreadTableViewHost: UIViewRepresentable {
             } else {
                 applySnapshot(reloadData: false)
             }
+            if paddingChanged, let items = dataSource?.snapshot().itemIdentifiers {
+                preheatViewportMedia(items: items)
+            }
         }
 
         func detach() {
@@ -206,8 +211,7 @@ struct VideoDetailCommentThreadTableViewHost: UIViewRepresentable {
             likeCancellable = nil
             translationCancellable?.cancel()
             translationCancellable = nil
-            prefetchTask?.cancel()
-            prefetchTask = nil
+            mediaPrefetcher.cancel()
             tableView?.onWidthChange = nil
             tableView?.delegate = nil
             tableView?.prefetchDataSource = nil
@@ -228,6 +232,13 @@ struct VideoDetailCommentThreadTableViewHost: UIViewRepresentable {
             measuredLayouts.removeAll()
             measuredHeights.removeAll()
             tableView?.reloadData()
+            if mediaPrefetcher.needsGeometryUpdate(
+                tableWidth: width, horizontalPadding: props.horizontalPadding,
+                contentLeadingOffset: CommentRowMetrics.subReplyContentLeadingOffset, displayScale: currentDisplayScale())
+            {
+                mediaPrefetcher.cancel()
+                if let items = dataSource?.snapshot().itemIdentifiers { preheatViewportMedia(items: items) }
+            }
             performPendingScrollIfPossible()
         }
 
@@ -932,10 +943,13 @@ struct VideoDetailCommentThreadTableViewHost: UIViewRepresentable {
         // MARK: - Media Prefetching
 
         private func preheatViewportMedia(items: [Item]) {
-            guard !FastScrollImageLoadSuppressionPolicy.suppressesNetworkLoads(phase: lastScrollPhase), !items.isEmpty
+            guard !FastScrollImageLoadSuppressionPolicy.suppressesNetworkLoads(phase: lastScrollPhase)
             else { return }
             let startIndex = max(0, tableView?.indexPathsForVisibleRows?.map(\.row).min() ?? 0)
-            guard startIndex < items.count else { return }
+            guard startIndex < items.count else {
+                mediaPrefetcher.cancel()
+                return
+            }
             var commentIDs: [Int] = []
             var comments: [Comment] = []
             for item in items[startIndex...] {
@@ -944,52 +958,15 @@ struct VideoDetailCommentThreadTableViewHost: UIViewRepresentable {
                 commentIDs.append(input.comment.id)
                 comments.append(input.comment)
             }
-            scheduleMediaPrefetch(commentIDs: commentIDs, comments: comments)
+            if commentIDs.isEmpty { mediaPrefetcher.cancel() }
+            else { scheduleMediaPrefetch(commentIDs: commentIDs, comments: comments) }
         }
 
         private func scheduleMediaPrefetch(commentIDs: [Int], comments: [Comment]) {
-            guard !commentIDs.isEmpty, commentIDs != lastPrefetchBatchIDs else { return }
-            let batch = VideoDetailCommentTablePrefetchPolicy.extractMedia(from: comments)
-            guard !batch.isEmpty else { return }
-            let displayScale = max(currentDisplayScale(), 2)
-            let tableWidth = tableView?.bounds.width ?? lastWidth
-            let bodyWidth = max(
-                tableWidth - props.horizontalPadding * 2 - CommentRowMetrics.subReplyContentLeadingOffset, 120)
-            let alignedPictures: [VideoDetailCommentTablePrefetchPolicy.PictureRequest] =
-                tableWidth > 10
-                ? VideoDetailCommentTablePrefetchPolicy.extractAlignedPictureRequests(
-                    from: comments, bodyWidth: bodyWidth, displayScale: displayScale)
-                : batch.pictureSources.map {
-                    VideoDetailCommentTablePrefetchPolicy.PictureRequest(source: $0, targetPixelSize: 360)
-                }
-            lastPrefetchBatchIDs = commentIDs
-            prefetchTask?.cancel()
-            prefetchTask = Task(priority: .utility) {
-                async let avatarsTask: Void = {
-                    guard !batch.avatarSources.isEmpty else { return }
-                    await RemoteImageCache.shared.prefetch(
-                        batch.avatarSources, scale: displayScale,
-                        targetPixelSize: VideoDetailCommentTablePrefetchPolicy.avatarTargetPixelSize,
-                        maximumConcurrentLoads: 3)
-                }()
-                async let emotesTask: Void = {
-                    guard !batch.emoteURLs.isEmpty else { return }
-                    await BiliEmoteImageStore.shared.prefetch(batch.emoteURLs, maximumConcurrentLoads: 3)
-                }()
-                async let picturesTask: Void = {
-                    guard !alignedPictures.isEmpty else { return }
-                    var grouped: [Int: [RemoteImageSource]] = [:]
-                    for request in alignedPictures {
-                        grouped[request.targetPixelSize, default: []].append(request.source)
-                    }
-                    for (pixelSize, sources) in grouped {
-                        guard !Task.isCancelled else { return }
-                        await RemoteImageCache.shared.prefetch(
-                            sources, scale: displayScale, targetPixelSize: pixelSize, maximumConcurrentLoads: 2)
-                    }
-                }()
-                _ = await (avatarsTask, emotesTask, picturesTask)
-            }
+            mediaPrefetcher.schedule(
+                commentIDs: commentIDs, comments: comments, tableWidth: tableView?.bounds.width ?? lastWidth,
+                horizontalPadding: props.horizontalPadding,
+                contentLeadingOffset: CommentRowMetrics.subReplyContentLeadingOffset, displayScale: currentDisplayScale())
         }
 
         func tableView(_ tableView: UITableView, prefetchRowsAt indexPaths: [IndexPath]) {
@@ -1013,6 +990,9 @@ struct VideoDetailCommentThreadTableViewHost: UIViewRepresentable {
         private func updateScrollPhase(_ phase: ScrollPhase) {
             guard phase != lastScrollPhase else { return }
             lastScrollPhase = phase
+            if phase == .idle, mediaPrefetcher.lastRequest == nil, let items = dataSource?.snapshot().itemIdentifiers {
+                preheatViewportMedia(items: items)
+            }
             let suppressed = FastScrollImageLoadSuppressionPolicy.suppressesNetworkLoads(phase: phase)
             let scope = suppressionScopeID
             Task { await RemoteImageLoadSuppressionGate.shared.setSuppressed(suppressed, for: scope) }

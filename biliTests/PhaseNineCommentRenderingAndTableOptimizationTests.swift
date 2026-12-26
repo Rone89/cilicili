@@ -5,6 +5,52 @@ import XCTest
 @testable import bili
 
 @MainActor final class PhaseNineCommentRenderingAndTableOptimizationTests: XCTestCase {
+    func testMediaPrefetcherDeduplicatesAndCancelsWhenGeometryOrBatchChanges() throws {
+        let prefetcher = VideoDetailCommentMediaPrefetcher()
+        let comment = Comment(
+            rpid: 1, content: CommentContent(
+                message: "图片", pictures: [
+                    DynamicImageItem(url: "https://i0.hdslb.com/bfs/new_dyn/prefetch.jpg", width: 800, height: 600, size: nil)
+                ]))
+        func schedule(width: CGFloat = 390, scale: CGFloat = 3, padding: CGFloat = 16, offset: CGFloat = 40) {
+            prefetcher.schedule(
+                commentIDs: [comment.id], comments: [comment], tableWidth: width, horizontalPadding: padding,
+                contentLeadingOffset: offset, displayScale: scale)
+        }
+
+        schedule()
+        let first = try XCTUnwrap(prefetcher.task)
+        schedule()
+        XCTAssertFalse(first.isCancelled)
+        XCTAssertFalse(prefetcher.needsGeometryUpdate(
+            tableWidth: 390, horizontalPadding: 16, contentLeadingOffset: 40, displayScale: 3))
+
+        schedule(width: 500)
+        XCTAssertTrue(first.isCancelled)
+        let wider = try XCTUnwrap(prefetcher.task)
+        schedule(width: 500, scale: 2)
+        XCTAssertTrue(wider.isCancelled)
+        let scaled = try XCTUnwrap(prefetcher.task)
+        schedule(width: 500, scale: 2, padding: 24)
+        XCTAssertTrue(scaled.isCancelled)
+        let padded = try XCTUnwrap(prefetcher.task)
+        schedule(width: 500, scale: 2, padding: 24, offset: 64)
+        XCTAssertTrue(padded.isCancelled)
+        let shifted = try XCTUnwrap(prefetcher.task)
+        prefetcher.schedule(
+            commentIDs: [2], comments: [Comment(rpid: 2)], tableWidth: 500, horizontalPadding: 24,
+            contentLeadingOffset: 64, displayScale: 2)
+        XCTAssertTrue(shifted.isCancelled)
+        XCTAssertNil(prefetcher.lastRequest)
+
+        schedule()
+        let restarted = try XCTUnwrap(prefetcher.task)
+        prefetcher.cancel()
+        XCTAssertTrue(restarted.isCancelled)
+        XCTAssertNil(prefetcher.task)
+        XCTAssertNil(prefetcher.lastRequest)
+    }
+
     func testHeightSeedingPolicyGatesInactiveTabAndSelectsForwardBoundedDeferredWindow() {
         XCTAssertFalse(VideoDetailCommentHeightSeedingPolicy.shouldSeedOffscreen(isActive: false, width: 390))
         XCTAssertFalse(VideoDetailCommentHeightSeedingPolicy.shouldSeedOffscreen(isActive: true, width: 10))

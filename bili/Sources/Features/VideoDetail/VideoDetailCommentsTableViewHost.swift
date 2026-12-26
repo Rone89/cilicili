@@ -121,12 +121,14 @@ import UIKit
 @MainActor final class VideoDetailCommentsTableView: UITableView {
     var onLayout: (() -> Void)?
     private var lastLayoutBoundsSize: CGSize = .zero
+    private var lastLayoutDisplayScale: CGFloat = 0
     override init(frame: CGRect, style: UITableView.Style) { super.init(frame: frame, style: style) }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func layoutSubviews() {
         super.layoutSubviews()
-        if bounds.size != lastLayoutBoundsSize {
+        if bounds.size != lastLayoutBoundsSize || traitCollection.displayScale != lastLayoutDisplayScale {
             lastLayoutBoundsSize = bounds.size
+            lastLayoutDisplayScale = traitCollection.displayScale
             onLayout?()
         }
     }
@@ -219,10 +221,9 @@ import UIKit
         private var cachedLongPressActionsEnabled = false
         private var cachedInteractionAccountScope = "guest"
         private var deferredSeedTask: Task<Void, Never>?
-        private var prefetchTask: Task<Void, Never>?
+        private let mediaPrefetcher = VideoDetailCommentMediaPrefetcher()
         private var pendingDeferredSeedItems: [Item] = []
         private var pendingDeferredSeedWidth: CGFloat = 0
-        private var lastPrefetchBatchIDs: [Int] = []
         private var lastErrorItem: Item?
         private var needsRelayoutOnActivation = false
         private var isAttached = false
@@ -251,7 +252,7 @@ import UIKit
         private var lastEmptyStateMinimumHeight: CGFloat = 0
         private var suppressionScopeID = UUID()
         private(set) var diffableApplyCountForTesting = 0
-        var lastPrefetchBatchIDsForTesting: [Int] { lastPrefetchBatchIDs }
+        var lastPrefetchBatchIDsForTesting: [Int] { mediaPrefetcher.lastRequest?.commentIDs ?? [] }
         var seededHeightCountForTesting: Int { seededHeights.count }
         var cachedHeightCountForTesting: Int { cachedRowHeights.count }
         func seededHeightForTesting(commentID: Int) -> CGFloat? { seededHeights[.comment(commentID)] }
@@ -350,9 +351,7 @@ import UIKit
             likeCancellable = nil
             deferredSeedTask?.cancel()
             deferredSeedTask = nil
-            prefetchTask?.cancel()
-            prefetchTask = nil
-            lastPrefetchBatchIDs = []
+            mediaPrefetcher.cancel()
             tableView?.onLayout = nil
             tableView?.delegate = nil
             tableView?.prefetchDataSource = nil
@@ -408,9 +407,7 @@ import UIKit
                 deferredSeedTask = nil
                 pendingDeferredSeedItems = []
                 pendingDeferredSeedWidth = 0
-                prefetchTask?.cancel()
-                prefetchTask = nil
-                lastPrefetchBatchIDs = []
+                mediaPrefetcher.cancel()
                 lastErrorItem = nil
                 needsRelayoutOnActivation = !props.isActive
                 cachedRowHeights.removeAll()
@@ -466,9 +463,7 @@ import UIKit
                     deferredSeedTask = nil
                     pendingDeferredSeedItems = []
                     pendingDeferredSeedWidth = 0
-                    prefetchTask?.cancel()
-                    prefetchTask = nil
-                    lastPrefetchBatchIDs = []
+                    mediaPrefetcher.cancel()
                 }
                 if props.tabSwipeDriver == nil { updateAccessibility() }
             }
@@ -943,6 +938,13 @@ import UIKit
         private func applyLayoutAdjustments() {
             guard let tableView, tableView.bounds.height > 0 else { return }
             handleWidthChangeIfAny(in: tableView)
+            if mediaPrefetcher.needsGeometryUpdate(
+                tableWidth: tableView.bounds.width, horizontalPadding: props.horizontalPadding,
+                contentLeadingOffset: CommentRowMetrics.contentLeadingOffset, displayScale: currentDisplayScale())
+            {
+                mediaPrefetcher.cancel()
+                if let items = dataSource?.snapshot().itemIdentifiers { preheatViewportMedia(items: items) }
+            }
             handleEmptyStateHeightChangeIfAny(in: tableView)
             applyTopInsetIfNeeded()
             if let pendingScrollAdjustment {
@@ -1055,6 +1057,9 @@ import UIKit
         private func reportPhase(_ phase: ScrollPhase) {
             guard phase != lastPhase || phase == .tracking else { return }
             lastPhase = phase
+            if phase == .idle, mediaPrefetcher.lastRequest == nil, let items = dataSource?.snapshot().itemIdentifiers {
+                preheatViewportMedia(items: items)
+            }
             props.onScrollPhaseChange?(props.tab, phase)
             let isSuppressed = FastScrollImageLoadSuppressionPolicy.suppressesNetworkLoads(phase: phase)
             let scope = suppressionScopeID
@@ -1317,11 +1322,13 @@ import UIKit
             seedMissingItems(items: items, width: tableView.bounds.width)
         }
         private func preheatViewportMedia(items: [Item]) {
-            guard props.isActive, !FastScrollImageLoadSuppressionPolicy.suppressesNetworkLoads(phase: lastPhase),
-                !items.isEmpty
+            guard props.isActive, !FastScrollImageLoadSuppressionPolicy.suppressesNetworkLoads(phase: lastPhase)
             else { return }
             let startIndex = max(0, tableView?.indexPathsForVisibleRows?.map(\.row).min() ?? 0)
-            guard startIndex < items.count else { return }
+            guard startIndex < items.count else {
+                mediaPrefetcher.cancel()
+                return
+            }
             var commentIDs: [Int] = []
             var comments: [Comment] = []
             commentIDs.reserveCapacity(VideoDetailCommentTablePrefetchPolicy.maxRowsPerBatch)
@@ -1332,50 +1339,14 @@ import UIKit
                 commentIDs.append(id)
                 comments.append(displayItem.comment)
             }
-            scheduleMediaPrefetch(commentIDs: commentIDs, comments: comments)
+            if commentIDs.isEmpty { mediaPrefetcher.cancel() }
+            else { scheduleMediaPrefetch(commentIDs: commentIDs, comments: comments) }
         }
         private func scheduleMediaPrefetch(commentIDs: [Int], comments: [Comment]) {
-            guard !commentIDs.isEmpty, commentIDs != lastPrefetchBatchIDs else { return }
-            let batch = VideoDetailCommentTablePrefetchPolicy.extractMedia(from: comments)
-            guard !batch.isEmpty else { return }
-            let displayScale = max(currentDisplayScale(), 2)
-            let tableWidth = tableView?.bounds.width ?? lastCachedWidth
-            let bodyWidth = max(tableWidth - props.horizontalPadding * 2 - CommentRowMetrics.contentLeadingOffset, 120)
-            let alignedPictures: [VideoDetailCommentTablePrefetchPolicy.PictureRequest] =
-                tableWidth > 10
-                ? VideoDetailCommentTablePrefetchPolicy.extractAlignedPictureRequests(
-                    from: comments, bodyWidth: bodyWidth, displayScale: displayScale)
-                : batch.pictureSources.map {
-                    VideoDetailCommentTablePrefetchPolicy.PictureRequest(source: $0, targetPixelSize: 360)
-                }
-            lastPrefetchBatchIDs = commentIDs
-            prefetchTask?.cancel()
-            prefetchTask = Task(priority: .utility) {
-                async let avatarsTask: Void = {
-                    guard !batch.avatarSources.isEmpty else { return }
-                    await RemoteImageCache.shared.prefetch(
-                        batch.avatarSources, scale: displayScale,
-                        targetPixelSize: VideoDetailCommentTablePrefetchPolicy.avatarTargetPixelSize,
-                        maximumConcurrentLoads: 3)
-                }()
-                async let emotesTask: Void = {
-                    guard !batch.emoteURLs.isEmpty else { return }
-                    await BiliEmoteImageStore.shared.prefetch(batch.emoteURLs, maximumConcurrentLoads: 3)
-                }()
-                async let picturesTask: Void = {
-                    guard !alignedPictures.isEmpty else { return }
-                    var grouped: [Int: [RemoteImageSource]] = [:]
-                    for request in alignedPictures {
-                        grouped[request.targetPixelSize, default: []].append(request.source)
-                    }
-                    for (pixelSize, sources) in grouped {
-                        guard !Task.isCancelled else { return }
-                        await RemoteImageCache.shared.prefetch(
-                            sources, scale: displayScale, targetPixelSize: pixelSize, maximumConcurrentLoads: 2)
-                    }
-                }()
-                _ = await (avatarsTask, emotesTask, picturesTask)
-            }
+            mediaPrefetcher.schedule(
+                commentIDs: commentIDs, comments: comments, tableWidth: tableView?.bounds.width ?? lastCachedWidth,
+                horizontalPadding: props.horizontalPadding, contentLeadingOffset: CommentRowMetrics.contentLeadingOffset,
+                displayScale: currentDisplayScale())
         }
         func tableView(_ tableView: UITableView, prefetchRowsAt indexPaths: [IndexPath]) {
             guard props.isActive, !FastScrollImageLoadSuppressionPolicy.suppressesNetworkLoads(phase: lastPhase),
@@ -1687,5 +1658,99 @@ nonisolated enum VideoDetailCommentTablePrefetchPolicy {
             for preview in (comment.replies ?? []).prefix(2) { collect(from: preview) }
         }
         return MediaBatch(avatarSources: avatarSources, emoteURLs: emoteURLs, pictureSources: pictureSources)
+    }
+}
+
+@MainActor
+final class VideoDetailCommentMediaPrefetcher {
+    struct Geometry {
+        let tableWidth: CGFloat
+        let horizontalPadding: CGFloat
+        let contentLeadingOffset: CGFloat
+        let displayScale: CGFloat
+
+        func matches(_ other: Geometry) -> Bool {
+            abs(tableWidth - other.tableWidth) <= 0.5
+                && abs(horizontalPadding - other.horizontalPadding) <= 0.5
+                && abs(contentLeadingOffset - other.contentLeadingOffset) <= 0.5
+                && displayScale == other.displayScale
+                && (tableWidth > 10) == (other.tableWidth > 10)
+        }
+    }
+
+    struct Request {
+        let commentIDs: [Int]
+        let geometry: Geometry
+    }
+
+    private(set) var lastRequest: Request?
+    private(set) var task: Task<Void, Never>?
+
+    func needsGeometryUpdate(
+        tableWidth: CGFloat, horizontalPadding: CGFloat, contentLeadingOffset: CGFloat, displayScale: CGFloat
+    ) -> Bool {
+        let geometry = Geometry(
+            tableWidth: tableWidth, horizontalPadding: horizontalPadding, contentLeadingOffset: contentLeadingOffset,
+            displayScale: max(displayScale, 2))
+        return lastRequest.map { !$0.geometry.matches(geometry) } ?? false
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+        lastRequest = nil
+    }
+
+    func schedule(
+        commentIDs: [Int], comments: [Comment], tableWidth: CGFloat, horizontalPadding: CGFloat,
+        contentLeadingOffset: CGFloat, displayScale: CGFloat
+    ) {
+        guard !commentIDs.isEmpty else { return }
+        let geometry = Geometry(
+            tableWidth: tableWidth, horizontalPadding: horizontalPadding, contentLeadingOffset: contentLeadingOffset,
+            displayScale: max(displayScale, 2))
+        if let lastRequest, lastRequest.commentIDs == commentIDs, lastRequest.geometry.matches(geometry) { return }
+        let batch = VideoDetailCommentTablePrefetchPolicy.extractMedia(from: comments)
+        guard !batch.isEmpty else {
+            cancel()
+            return
+        }
+        let bodyWidth = max(tableWidth - horizontalPadding * 2 - contentLeadingOffset, 120)
+        let alignedPictures: [VideoDetailCommentTablePrefetchPolicy.PictureRequest] =
+            tableWidth > 10
+            ? VideoDetailCommentTablePrefetchPolicy.extractAlignedPictureRequests(
+                from: comments, bodyWidth: bodyWidth, displayScale: geometry.displayScale)
+            : batch.pictureSources.map {
+                VideoDetailCommentTablePrefetchPolicy.PictureRequest(source: $0, targetPixelSize: 360)
+            }
+        cancel()
+        lastRequest = Request(commentIDs: commentIDs, geometry: geometry)
+        task = Task(priority: .utility) {
+            guard !Task.isCancelled else { return }
+            async let avatarsTask: Void = {
+                guard !batch.avatarSources.isEmpty else { return }
+                await RemoteImageCache.shared.prefetch(
+                    batch.avatarSources, scale: geometry.displayScale,
+                    targetPixelSize: VideoDetailCommentTablePrefetchPolicy.avatarTargetPixelSize,
+                    maximumConcurrentLoads: 3)
+            }()
+            async let emotesTask: Void = {
+                guard !batch.emoteURLs.isEmpty else { return }
+                await BiliEmoteImageStore.shared.prefetch(batch.emoteURLs, maximumConcurrentLoads: 3)
+            }()
+            async let picturesTask: Void = {
+                guard !alignedPictures.isEmpty else { return }
+                var grouped: [Int: [RemoteImageSource]] = [:]
+                for request in alignedPictures {
+                    grouped[request.targetPixelSize, default: []].append(request.source)
+                }
+                for (pixelSize, sources) in grouped {
+                    guard !Task.isCancelled else { return }
+                    await RemoteImageCache.shared.prefetch(
+                        sources, scale: geometry.displayScale, targetPixelSize: pixelSize, maximumConcurrentLoads: 2)
+                }
+            }()
+            _ = await (avatarsTask, emotesTask, picturesTask)
+        }
     }
 }
