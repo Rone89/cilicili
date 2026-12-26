@@ -116,7 +116,8 @@ final class AppleHIGPartEightCraftTests: XCTestCase {
 
         XCTAssertEqual(WatchHistoryAccountPolicy.playback.title, "视频播放账号")
         XCTAssertFalse(WatchHistoryAccountPolicy.playback.detail.contains("取流"))
-        XCTAssertEqual(MineSearchCatalog.search("视频播放").map(\.id), ["account-management"])
+        XCTAssertEqual(
+            MineSearchCatalog.search("视频播放").map(\.id), ["account-management", "home-search-settings"])
         XCTAssertEqual(MineSearchCatalog.search("动态浏览").map(\.id), ["account-management"])
         XCTAssertEqual(MineSearchCatalog.search("视频取流").map(\.id), ["account-management"])
     }

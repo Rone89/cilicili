@@ -4,7 +4,10 @@ import XCTest
 
 @MainActor final class SearchFeatureTests: XCTestCase {
     func testArticleSearchScopeMetadata() {
-        XCTAssertEqual(SearchScope.allCases, [.video, .bangumi, .movie, .article, .user])
+        XCTAssertEqual(SearchScope.allCases, [.video, .live, .bangumi, .movie, .article, .user])
+        XCTAssertEqual(SearchScope.live.title, "直播")
+        XCTAssertEqual(SearchScope.live.systemImage, "dot.radiowaves.left.and.right")
+        XCTAssertFalse(SearchScope.live.supportsOrder)
         XCTAssertEqual(SearchScope.article.title, "专栏")
         XCTAssertEqual(SearchScope.article.systemImage, "doc.text")
         XCTAssertFalse(SearchScope.article.supportsOrder)

@@ -130,6 +130,8 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
         .environmentObject(deps)
         .environmentObject(deps.sessionStore)
         .environmentObject(deps.libraryStore)
+        .environment(\.disablesDuoVerticalBar, true)
+        .adaptiveDuoFullscreenChrome(isHidden: true, statusBarHidden: false, persistentOverlaysHidden: false)
 
         let host = UIHostingController(rootView: root)
         let window = await makeTestWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
@@ -147,8 +149,7 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
             host.view.layoutIfNeeded()
             if let navBar = findNavigationBar(in: window) {
                 navBar.layoutIfNeeded()
-                let controls = collectToolbarItemViews(in: navBar)
-                    .filter { $0.bounds.width >= 20 && $0.bounds.height >= 20 && !$0.isHidden && $0.alpha > 0.01 }
+                let controls = visibleToolbarControls(in: navBar)
                     .sorted {
                         $0.convert($0.bounds, to: window).minX < $1.convert($1.bounds, to: window).minX
                     }
@@ -170,7 +171,7 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
 
         let leadingGroups = navBar.topItem?.leadingItemGroups ?? []
         let leadingItems = leadingGroups.flatMap(\.barButtonItems) + (navBar.topItem?.leftBarButtonItems ?? [])
-        XCTAssertFalse(leadingItems.isEmpty, "首页左上角必须放置标题切换器 ToolbarItem")
+        XCTAssertEqual(leadingItems.count, 1, "首页左上角必须放置一枚标题切换器 ToolbarItem")
         XCTAssertTrue(
             leadingItems.contains(where: \.hidesSharedBackground),
             "顶部静止态左上角大标题切换器应隐藏共享背景胶囊（hidesSharedBackground == true）"
@@ -223,12 +224,14 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
             currentPage: .dynamic, pages: [.home, .dynamic, .mine, .search], onSelect: { _ in })
 
         let hiddenRoot = NavigationStack {
-            Color.clear
+            Text("动态内容")
                 .navigationTitle("")
                 .toolbarTitleDisplayMode(.inline)
                 .rootFloatingFeedTitle(AppTab.dynamic.title, state: titleState, accessibilityID: "dynamic.feed.title")
         }
         .environment(\.rootHiddenPageSwitcher, switcher)
+        .environment(\.disablesDuoVerticalBar, true)
+        .adaptiveDuoFullscreenChrome(isHidden: true, statusBarHidden: false, persistentOverlaysHidden: false)
 
         let host = UIHostingController(rootView: hiddenRoot)
         let window = await makeTestWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
@@ -241,16 +244,14 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
 
         let deadline = Date().addingTimeInterval(2.0)
         var resolvedNavBar: UINavigationBar?
-        var leadingControls: [UIView] = []
         while Date() < deadline {
             host.view.layoutIfNeeded()
             if let navBar = findNavigationBar(in: window) {
                 navBar.layoutIfNeeded()
-                let controls = collectToolbarItemViews(in: navBar)
-                    .filter { $0.bounds.width >= 20 && $0.bounds.height >= 20 && !$0.isHidden && $0.alpha > 0.01 }
-                if !controls.isEmpty {
+                let leadingItems = (navBar.topItem?.leadingItemGroups ?? []).flatMap(\.barButtonItems)
+                    + (navBar.topItem?.leftBarButtonItems ?? [])
+                if leadingItems.first?.customView?.window === window {
                     resolvedNavBar = navBar
-                    leadingControls = controls
                     break
                 }
             }
@@ -265,10 +266,12 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
         XCTAssertEqual(leadingItems.count, 1, "隐藏后的动态页应在左上角提供统一标题切换器")
         XCTAssertTrue(leadingItems.contains(where: \.hidesSharedBackground), "隐藏页左上标题切换器应隐藏共享背景胶囊")
         XCTAssertTrue(trailingItems.isEmpty, "隐藏根页不再在右上角塞入额外的页面切换器按钮")
-
-        let switcherFrame = leadingControls[0].convert(leadingControls[0].bounds, to: window)
+        let switcherView = try XCTUnwrap(leadingItems.first?.customView, "标题切换器应有实际挂载的视图")
+        XCTAssertTrue(switcherView.window === window)
+        let switcherFrame = switcherView.convert(switcherView.bounds, to: window)
         XCTAssertLessThan(switcherFrame.maxX, window.bounds.midX, "隐藏页切换器应位于左上角：\(switcherFrame)")
-        XCTAssertGreaterThanOrEqual(switcherFrame.height, 35, "隐藏页左上切换器容器高度应满足导航栏标准行高：\(switcherFrame)")
+        XCTAssertLessThan(switcherFrame.midY, window.bounds.midY, "隐藏页切换器应位于顶部：\(switcherFrame)")
+        XCTAssertGreaterThanOrEqual(switcherFrame.height, 35, "隐藏页切换器应满足导航行高：\(switcherFrame)")
     }
 
     @MainActor
@@ -321,6 +324,8 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
             }
         }
         .environmentObject(sessionStore)
+        .environment(\.disablesDuoVerticalBar, true)
+        .adaptiveDuoFullscreenChrome(isHidden: true, statusBarHidden: false, persistentOverlaysHidden: false)
 
         let host = UIHostingController(rootView: root)
         let window = await makeTestWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 420))
@@ -339,8 +344,7 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
             host.view.layoutIfNeeded()
             if let navBar = findNavigationBar(in: window) {
                 navBar.layoutIfNeeded()
-                let controls = collectToolbarItemViews(in: navBar)
-                    .filter { $0.bounds.width >= 20 && $0.bounds.height >= 20 && !$0.isHidden && $0.alpha > 0.01 }
+                let controls = visibleToolbarControls(in: navBar)
                     .sorted {
                         $0.convert($0.bounds, to: window).minX < $1.convert($1.bounds, to: window).minX
                     }
@@ -356,6 +360,9 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
         let navBar = try XCTUnwrap(resolvedNavBar)
         let trailingItems = (navBar.topItem?.trailingItemGroups ?? []).flatMap(\.barButtonItems)
             + (navBar.topItem?.rightBarButtonItems ?? [])
+        let leadingItems = (navBar.topItem?.leadingItemGroups ?? []).flatMap(\.barButtonItems)
+            + (navBar.topItem?.leftBarButtonItems ?? [])
+        XCTAssertEqual(leadingItems.count, 1)
         XCTAssertEqual(trailingItems.count, 1)
         XCTAssertFalse(trailingItems.contains(where: \.hidesSharedBackground))
         XCTAssertNil(trailingItems.first?.menu, "右上角头像应改为直接进入消息页的原生按钮，不再弹 Menu 触发角标形变延迟")
@@ -388,6 +395,38 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
             if let match = findNavigationBar(in: subview) { return match }
         }
         return nil
+    }
+
+    @MainActor
+    private func visibleToolbarControls(in navBar: UINavigationBar) -> [UIView] {
+        let controls = collectToolbarItemViews(in: navBar).filter { view in
+            guard view.bounds.width >= 20, view.bounds.height >= 20 else { return false }
+            let frame = view.convert(view.bounds, to: navBar)
+            guard navBar.bounds.contains(CGPoint(x: frame.midX, y: frame.midY)) else { return false }
+            var ancestor: UIView? = view
+            while let current = ancestor {
+                if current.isHidden || current.alpha <= 0.01 { return false }
+                if current === navBar { return true }
+                ancestor = current.superview
+            }
+            return false
+        }
+        // UIKit can expose both a custom view and its enclosing control for
+        // the same item. Keep the outer view for overlapping representations.
+        let largestFirst = controls.sorted {
+            $0.bounds.width * $0.bounds.height > $1.bounds.width * $1.bounds.height
+        }
+        var distinct: [UIView] = []
+        for control in largestFirst {
+            let frame = control.convert(control.bounds, to: navBar)
+            let covered = distinct.contains { existing in
+                let other = existing.convert(existing.bounds, to: navBar)
+                let overlap = frame.intersection(other)
+                return !overlap.isNull && overlap.width * overlap.height >= 0.9 * frame.width * frame.height
+            }
+            if !covered { distinct.append(control) }
+        }
+        return distinct
     }
 
     @MainActor

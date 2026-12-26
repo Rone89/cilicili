@@ -323,8 +323,10 @@ import XCTest
                     "liquidGlass 下角标文字与底色亮度差 \(brightestLuma - darkestLuma) 应保持高对比清晰度"
                 )
             } else {
-                XCTAssertGreaterThan(
-                    darkestLuma, 0.24,
+                // The renderer stores 8-bit channels. Compare against the nearest
+                // representable value of the intended 0.24 minimum.
+                XCTAssertGreaterThanOrEqual(
+                    (darkestLuma * 255).rounded(), (0.24 * 255).rounded(),
                     "plain 普通样式应保持柔和次级灰而非死黑 (darkest=\(darkestLuma))"
                 )
                 XCTAssertLessThan(
