@@ -17,6 +17,12 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
 
+### 本轮更新（2026-12-26：第三轮汇总与第四轮计划，Build 1202）
+- **分支与提交**　`main`，基于 `8faf105a` 的本地提交 `docs: record Build 1202 verification and comment tree follow-up`，未推送。
+- **已完成**　汇总 cc6ebb78 至 8faf105a 十项独立提交，增加第四轮排查顺序。
+- **已验证**　通用 iOS 模拟器 arm64 测试目标编译成功，Release 构建通过，Mac 独立检查 15 项通过，含 URLProtocol 主备切换与缓存测试。
+- **待办**　下一步处理回复树的重复 ID 与折叠开销。未运行模拟器用例，尚未真机验收。
+
 ### 本轮更新（2026-12-26：第三轮 10 空降助手重试决策，Build 1202）
 - **分支与提交**　`main`，基于 `f702057f` 的本地提交 `refactor(sponsorblock): centralize retry and failover decisions`，未推送。
 - **已完成**　用单一决策代替两组布尔标记，保持单服务三次、多服务各两次上限和 502 特例。

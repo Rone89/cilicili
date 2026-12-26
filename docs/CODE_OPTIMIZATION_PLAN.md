@@ -33,7 +33,32 @@
 
 **待验证**　第二轮的 XCTest 和 UI 运行结果待补。优先跑评论图片与预取、云历史、启动调度、首页原生卡片、每日精选，再验证长按菜单、长名称和关闭后跳转。尚未真机验收，未测首帧或内存变化。
 
-以下保留原审查依据与验收设计，历史行号对应 1177。第三轮按证据决定是否实施。
+## 第三轮实施结果
+
+2026-12-26 · `main` · 2.2.4（1202）· 基线 `d4edcd86`
+
+| 本地提交 | 发现与处理 | 验证范围 |
+| --- | --- | --- |
+| `cc6ebb78` | [HLS 续传](../bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift)的两条路径共用缓冲和已发送字节计数。先记录已交付字节，再追加缓存。 | 截断、尾块和取消的独立检查。磁盘写满、真机切换 CDN 待测。 |
+| `8aa8d508` | 从 [DanmakuService](../bili/Sources/Services/DanmakuService.swift) 拆出 Protobuf、听视频播放列表、空降助手模型、服务和本地检测。 | 排除导入、空行和 MARK 后 2,487 行按原顺序一致。分类与区间合并样例通过。 |
+| `e62e4e7c` | [空降助手缓存](../bili/Sources/Services/SponsorBlockService.swift)满 64 条时更新不再清空缓存，新键只淘汰最早过期项。 | 两项测试修复前失败，修复后通过。 |
+| `593cd79e` | [播放竞速](../bili/Sources/Services/BiliAPIClient+VideoPlayback.swift)在真实请求耗尽时取消诊断计时器，保留预算和仍在执行的后备请求。 | Mac 简化调度实验中，180 毫秒计时器下，单路失败约 188 → 2 毫秒，双路失败约 187 → 14 毫秒。较慢第二路仍可胜出。该数据仅反映模拟等待。 |
+| `79ae6204` | [播放清晰度](../bili/Sources/Models/BiliPlaybackModels.swift)重复时取首个标签，合并时主响应优先。 | 覆盖重复标签、数组长度不一和主备合并。 |
+| `932395db` | [收藏夹操作确认](../bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift)改为逐项检查，无需创建唯一键字典。 | 覆盖重复且一致、状态冲突、无关和缺失项。 |
+| `af0d4d66` | [私信](../bili/Sources/Features/Mine/AccountMessageModels.swift)首次加载和增量刷新按序号合并，撤回优先。 | 两种撤回顺序与十种分页组合。完整解码和已读回执待测。 |
+| `7695ba38` | [片段去重](../bili/Sources/Services/LocalSponsorBlockDetector.swift)在整数转换前处理越界时间，避免占用合法片段 ID。 | 超大正负值、无穷值和同 ID 的有效区间。 |
+| `f702057f` | [回退候选](../bili/Sources/Services/BiliAPIClient+VideoPlayback.swift)按响应评分一次，直接胜出不评分。 | 简化媒体模型下 1,024 对新旧选择和交叉验证结果一致。 |
+| `8faf105a` | [重试决策](../bili/Sources/Services/SponsorBlockService.swift)集中处理重试、切换和终止。 | 取消、超时、502、503、解码异常等策略测试通过。原有 URLProtocol 用例验证 HTML 404 切换、缓存和服务状态。 |
+
+**验证范围**　通用 iOS Simulator arm64 的 Release 构建和 Debug 应用与测试目标编译成功。Mac 临时 SwiftPM 包抽取生产方法，结合模拟输入和项目测试执行 15 项检查，全部通过。未在设备上运行本轮 iOS 测试。优先补跑 HLSPlaybackTransferSchedulerTests、BiliAPIClientPlaybackStartupRaceTests、VideoDefaultQualitySelectionTests、VideoDetailTripleFavoriteSyncTests、AccountMessageModelsTests、CommentPhaseTwoEnhancementTests 与 SponsorBlock 两套新增测试。首帧、内存、真实网络和真机交互仍待测。
+
+## 第四轮计划
+
+1. 检查楼中楼列表与树形模式是否对重复回复 ID 采用相同规则，覆盖折叠、定位父评论和分页。
+2. 检查推荐视频、摘要和收藏列表生成唯一键的入口。上游已保证唯一的路径保持不动。缺少保证时，连同列表顺序和分页游标一起验证。
+3. 复查播放和网络改动的异常出口，优先补充可重复的失败、取消及缓存验证。每项单独提交，记录证据和剩余风险。
+
+以下保留原审查依据与验收设计，历史行号对应 1177。
 
 近期拆分已经缩小文件，但同一条规则仍要改多处。最直观的例子是评论单图宽度。主列表写死 132 pt，楼中楼和预取取 132 与可用宽度的较小值。再拆三个文件也无法决定窄屏应该用哪个值。
 
@@ -100,7 +125,7 @@ git log -100 --format= --name-only 58a03f8b -- bili/Sources | sort | uniq -c | s
 
 **粗估**　以上四组生产代码合计净减约 150～220 行，新增测试另计，预计移除依赖 0 个。按重复段保留一份并扣除函数签名、参数和调用开销估算。验收看规则修改点和行为一致性。
 
-## 第三轮 · 有证据再动高风险模块
+## 第三轮原始方案 · 有证据再动高风险模块
 
 - [HLS 分片 725、1143](../bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift#L725) 有 33 行相同，涉及写入、缓存追加、计数和看门狗。先覆盖截断、末块不足、写入异常、取消及切换 CDN 后续传。只有两条路径输出字节、缓存范围和失败顺序一致，才提取共同的缓冲区写入步骤。竞速策略保持独立。
 - [DanmakuService 1681](../bili/Sources/Services/DanmakuService.swift#L1681) 起包含 SponsorBlock 模型、网络请求和本地识别。下次调整识别规则时按职责迁出，保留弹幕解析接口。用相同输入对照分类、区间合并和过滤结果。若仅为移动文件就要扩大内部可见性，推迟处理。
