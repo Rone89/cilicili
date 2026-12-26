@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1284`，已完成第十轮 P0 全部两项本地提交 `df3d8604` 与 `e734ce15`，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1285`，已完成第十轮 P0 全部三项本地提交 `df3d8604` / `e734ce15` / `cd3bfff3` 并通过 19 套 352 项单测与真机安装，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-27：第十轮 P0-C 视图更新期发布警告彻底清零与 P0 全量验收上机，Build 1285）
+- **分支与提交**　`main`，基于 `6cb5df0f` 的本地提交 `cd3bfff3`（`fix(swiftui): eliminate remaining view-update publish warnings across player and surface hosts (Build 1285)`），未推送远端。由 `Gemini Helium (XHigh)` 子代理开发、主代理独立审查与验收。
+- **已实现**　修复 `P0ViewUpdateAndEnvironmentActionTests` 未挂 `UIWindow` 导致 `VideoSurfaceView.makeUIView` 未触发的问题；清零实跑捕获的 35 条 `[SwiftUI] Publishing changes from within view updates` 警告——为 `PlayerStateViewModel.detachSurface` / `scheduleSurfaceReadinessResetIfNeeded`、`DirectUIKitPlayerSurfaceHostView` 补齐 `defersPublishedStateUpdates` 异步延迟与代次保护；延迟 `BiliPlayerLifecycleHost.handleAppear`、`VideoDetailRotationBridgeViewController.prepareForDismantle`、`PortraitFeedTopToolbarModifier`（`initial: true` `.onChange`）及 `VideoDetailShellSurfaceHost.setPageColorScheme` 对 `@Published` 状态的同步发布；6 项构建配置同步至 `1285`。
+- **已验证**　通用 iOS Simulator Release `build` 与真机 arm64 Release `make device-install` 均通过（`** BUILD SUCCEEDED **`，全仓仅剩 6 条既有弃用告警，改动文件 0 警告）；经用户授权在 `iPhone Duo`（iOS 27.1）串行实跑全部 19 套 P0 新增与关联单测共 **352/352 项执行、0 失败**（1 项 iPad 专用跳过），其中 `P0ViewUpdateAndEnvironmentActionTests` **9/9**、`LibraryStoreObservationIsolationTests` **5/5**，且全程 `Publishing changes from within view updates` 运行时警告由 **35 → 0 条**。Build `1285`（SHA-256 `dd91fef1264bc53ad142baf91a04ee82c17487cc6dc76f05bfe378a47a2f2956`）已签名校验通过并安装至真机 `RCe2027`（仅自动拉起一步因设备锁屏返回 `Locked`）。
+- **待办**　解锁真机 `RCe2027` 实测 Build `1285`（起播/切集/旋转/设置页即时响应/后台音频中断）；后续按“主代理验收 + `Gemini Helium (XHigh)` 子代理开发”模式推进 P2（重复代码合并）与 P1（核心高耦合模块拆分）。
 
 ### 本轮更新（2026-12-27：第十轮 P0-B `LibraryStore` 细粒度 Observation 改造与按域拆分，Build 1284）
 - **分支与提交**　`main`，基于 `df3d8604` 的本地提交 `e734ce15`（`refactor(storage): migrate LibraryStore to fine-grained Observation and split by domain (Build 1284)`），未推送远端。由 `Gemini Helium (XHigh)` 子代理开发、主代理独立审查验收。
