@@ -108,16 +108,11 @@ nonisolated struct VideoDetailFavoriteFolderMutationConfirmation: Equatable, Sen
     }
 
     func isSatisfied(by folders: [FavoriteFolder]) -> Bool {
-        let byID = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0) })
-        let allAddedMatch = addedFolderIDs.allSatisfy { id in
-            guard let folder = byID[id] else { return true }
-            return folder.isFavorited
+        // A partial response can omit folders. Every returned copy must agree.
+        folders.allSatisfy { folder in
+            (!addedFolderIDs.contains(folder.id) || folder.isFavorited)
+                && (!removedFolderIDs.contains(folder.id) || !folder.isFavorited)
         }
-        let allRemovedMatch = removedFolderIDs.allSatisfy { id in
-            guard let folder = byID[id] else { return true }
-            return !folder.isFavorited
-        }
-        return allAddedMatch && allRemovedMatch
     }
 
     func applying(to folders: [FavoriteFolder]) -> [FavoriteFolder] {

@@ -45,6 +45,18 @@ private final class TripleFavoriteSyncURLProtocol: URLProtocol, @unchecked Senda
 }
 
 final class VideoDetailTripleFavoriteSyncTests: XCTestCase {
+    func testConfirmationRequiresAllReturnedCopiesOfChangedFoldersToAgree() {
+        let confirmation = VideoDetailFavoriteFolderMutationConfirmation(
+            aid: 1, addedFolderIDs: [101], removedFolderIDs: [102], recordedAt: Date())
+        let added = FavoriteFolder(id: 101, favState: 1)
+        let removed = FavoriteFolder(id: 102, favState: 0)
+        XCTAssertTrue(confirmation.isSatisfied(by: [added, added, removed, removed]))
+        XCTAssertTrue(confirmation.isSatisfied(by: [added, FavoriteFolder(id: 103)]))
+        XCTAssertTrue(confirmation.isSatisfied(by: []))
+        XCTAssertFalse(confirmation.isSatisfied(by: [added, added.updatingFavorited(false)]))
+        XCTAssertFalse(confirmation.isSatisfied(by: [removed.updatingFavorited(true), removed]))
+    }
+
     func testFavoriteFolderUpdatingFavoritedAndDefaultFolderSelection() {
         let folder = FavoriteFolder(id: 101, ownerMID: 1001, title: "自定义命名默认夹", favState: 0, mediaCount: 5, attr: 0)
         let favorited = folder.updatingFavorited(true)
