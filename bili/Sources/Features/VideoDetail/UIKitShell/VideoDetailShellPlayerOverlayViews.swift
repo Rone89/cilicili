@@ -1535,7 +1535,8 @@ private struct VideoDetailFullscreenStatusBarView: View {
                     Text("·").font(.system(size: 13, weight: .bold)).foregroundStyle(.white.opacity(0.65))
                         .accessibilityHidden(true)
                     VideoDetailFullscreenBatteryStatus()
-                }.padding(.horizontal, 4).frame(height: capsuleHeight)
+                }.padding(.horizontal, 12).frame(height: capsuleHeight)
+                    .biliPlayerClearGlass(interactive: false, in: Capsule())
                     .allowsHitTesting(false)
             }
         }.frame(maxWidth: metrics.maxChromeWidth ?? .infinity).frame(maxWidth: .infinity, alignment: .center)
