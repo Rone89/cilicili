@@ -181,4 +181,149 @@ import XCTest
         XCTAssertEqual(decoded["1003"]?.following, false)
         XCTAssertEqual(decoded["1004"]?.following, false)
     }
+
+    func testWideLayoutStacksCoAuthorRowAboveActionButtonsAndKeepsSingleOwnerOneRow() {
+        let primaryOwner = VideoOwner(mid: 1001, name: "星穹长明", face: nil)
+        let coAuthorMembers = [
+            VideoStaffMember(mid: 1001, title: "UP主", name: "星穹长明", face: nil),
+            VideoStaffMember(mid: 1002, title: "参演", name: "林间拾光", face: nil),
+            VideoStaffMember(mid: 1003, title: "后期", name: "阿澈剪辑室", face: nil),
+            VideoStaffMember(mid: 1004, title: "摄影", name: "夜行摄影机Pro", face: nil),
+        ]
+
+        let coAuthorDesc = VideoDetailDescriptionRenderStore()
+        var coAuthorSnapshot = coAuthorDesc.snapshot
+        coAuthorSnapshot.owner = primaryOwner
+        coAuthorSnapshot.staffMembers = coAuthorMembers
+        coAuthorSnapshot.hasResolvedDetailMetadata = true
+        coAuthorDesc.update(coAuthorSnapshot)
+
+        let singleDesc = VideoDetailDescriptionRenderStore()
+        var singleSnapshot = singleDesc.snapshot
+        singleSnapshot.owner = primaryOwner
+        singleSnapshot.staffMembers = []
+        singleSnapshot.hasResolvedDetailMetadata = true
+        singleDesc.update(singleSnapshot)
+
+        let interactionStore = VideoDetailInteractionRenderStore()
+        let placeholderStore = VideoDetailPlayerPlaceholderRenderStore()
+
+        let makeSpec: (VideoDetailDescriptionRenderStore) -> VideoDetailNativeActionsSpec = { desc in
+            VideoDetailNativeActionsSpec(
+                descriptionStore: desc,
+                interactionStore: interactionStore,
+                placeholderStore: placeholderStore,
+                aid: 998877,
+                showsNetworkDiagnosticsButton: false,
+                onFollow: {},
+                onFollowMID: { _ in },
+                onLike: {},
+                onCoin: {},
+                onFavorite: {},
+                onRepost: {},
+                onTripleAction: nil,
+                onOpenDanmakuComposer: {},
+                onShowNetworkDiagnostics: {},
+                onRetryPlayURL: {},
+                onNoticeMessage: { _ in }
+            )
+        }
+
+        // Duo unfolded inner landscape split detail column (~671pt wide, 24pt horizontal inset)
+        let wideCoAuthorSpec = makeSpec(coAuthorDesc)
+        let wideCoAuthorLayout = VideoDetailNativeActionsLayoutCalculator.measure(
+            spec: wideCoAuthorSpec,
+            layoutWidth: 671,
+            standardHorizontalInset: 24,
+            isDuoUnfoldedInnerDisplay: true,
+            actionButtonStyle: .plain,
+            showsActionCounts: true,
+            contentSizeCategory: .large,
+            isAccessibilityDynamicType: false,
+            activeFallbackMessage: nil,
+            activeInteractionMessage: nil)
+
+        XCTAssertTrue(wideCoAuthorLayout.usesWideOwnerStrip)
+        XCTAssertTrue(wideCoAuthorLayout.stacksWideOwnerAndActions)
+        XCTAssertEqual(
+            wideCoAuthorLayout.stripHeight,
+            wideCoAuthorLayout.wideOwnerRowHeight + VideoDetailSummarySpacingPolicy.compactOwnerToActions
+                + VideoDetailActionStrip.Metrics.rowHeight,
+            accuracy: 0.5)
+
+        // Single-UP video on the same wide display stays on a single row.
+        let wideSingleLayout = VideoDetailNativeActionsLayoutCalculator.measure(
+            spec: makeSpec(singleDesc),
+            layoutWidth: 671,
+            standardHorizontalInset: 24,
+            isDuoUnfoldedInnerDisplay: true,
+            actionButtonStyle: .plain,
+            showsActionCounts: true,
+            contentSizeCategory: .large,
+            isAccessibilityDynamicType: false,
+            activeFallbackMessage: nil,
+            activeInteractionMessage: nil)
+
+        XCTAssertTrue(wideSingleLayout.usesWideOwnerStrip)
+        XCTAssertFalse(wideSingleLayout.stacksWideOwnerAndActions)
+        XCTAssertEqual(wideSingleLayout.stripHeight, wideSingleLayout.wideOwnerRowHeight, accuracy: 0.5)
+
+        // Verify actual cell frames: Row 1 is full-bleed co-author strip, Row 2 is action buttons below it.
+        let dependencies = AppDependencies()
+        let env = VideoDetailDetailCellEnvironment(
+            dependencies: dependencies, libraryStore: dependencies.libraryStore,
+            sessionStore: dependencies.sessionStore, colorScheme: .light, appContentColorScheme: .light,
+            appThemeTintColor: .pink, appThemeTintFillColor: .pink, dynamicTypeSize: .large,
+            actionButtonStyle: .plain, showsActionCounts: true, videoCoverAspectRatio: .sixteenByNine,
+            standardHorizontalInset: 24, isDuoUnfoldedInnerDisplay: true, markRelatedVideoNavigation: nil,
+            openVideo: nil, prewarmVideoRoute: nil, openAppURL: nil, openVideoOwnerRoute: nil,
+            shouldAllowVideoRouteTap: nil, commentContentOwnerMID: 1001)
+        let stateController = VideoDetailNativeActionsStateController()
+        let cell = VideoDetailActionsNativeCollectionViewCell(
+            frame: CGRect(x: 0, y: 0, width: 671, height: wideCoAuthorLayout.totalHeight))
+        cell.configure(
+            layout: wideCoAuthorLayout,
+            spec: wideCoAuthorSpec,
+            environment: env,
+            stateController: stateController,
+            animatedTransitions: false)
+        cell.layoutIfNeeded()
+
+        XCTAssertEqual(cell.coAuthorStripFrameForTesting.minX, 0, accuracy: 0.5)
+        XCTAssertEqual(cell.coAuthorStripFrameForTesting.width, 671, accuracy: 0.5)
+        XCTAssertEqual(
+            cell.coAuthorStripViewForTesting.scrollViewForTesting.contentInset,
+            UIEdgeInsets(top: 0, left: 24, bottom: 0, right: 24))
+        XCTAssertGreaterThanOrEqual(
+            cell.wideActionsFrameInCellForTesting.minY,
+            cell.coAuthorStripFrameForTesting.maxY + VideoDetailSummarySpacingPolicy.compactOwnerToActions - 0.5)
+
+        // Duo folded outer display (~466pt wide): full-bleed across the entire screen width even if contentView lags.
+        let duoOuterLayout = VideoDetailNativeActionsLayoutCalculator.measure(
+            spec: wideCoAuthorSpec,
+            layoutWidth: 466,
+            standardHorizontalInset: 16,
+            isDuoUnfoldedInnerDisplay: false,
+            actionButtonStyle: .plain,
+            showsActionCounts: true,
+            contentSizeCategory: .large,
+            isAccessibilityDynamicType: false,
+            activeFallbackMessage: nil,
+            activeInteractionMessage: nil)
+        XCTAssertFalse(duoOuterLayout.usesWideOwnerStrip)
+        let duoOuterCell = VideoDetailActionsNativeCollectionViewCell(
+            frame: CGRect(x: 0, y: 0, width: 466, height: duoOuterLayout.totalHeight))
+        duoOuterCell.configure(
+            layout: duoOuterLayout,
+            spec: wideCoAuthorSpec,
+            environment: env,
+            stateController: stateController,
+            animatedTransitions: false)
+        duoOuterCell.layoutIfNeeded()
+        XCTAssertEqual(duoOuterCell.coAuthorStripFrameForTesting.minX, 0, accuracy: 0.5)
+        XCTAssertEqual(duoOuterCell.coAuthorStripFrameForTesting.width, 466, accuracy: 0.5)
+        XCTAssertEqual(
+            duoOuterCell.coAuthorStripViewForTesting.scrollViewForTesting.contentInset,
+            UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16))
+    }
 }

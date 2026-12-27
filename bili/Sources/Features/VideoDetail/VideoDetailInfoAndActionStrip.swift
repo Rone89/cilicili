@@ -593,6 +593,7 @@ struct VideoDetailActionStrip: View, Equatable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.videoDetailActionButtonStyle) private var actionButtonStyle
     @Environment(\.showsVideoDetailActionCounts) private var showsActionCounts
+    @Environment(\.videoDetailStandardHorizontalInset) private var standardHorizontalInset
     @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
     static func == (lhs: VideoDetailActionStrip, rhs: VideoDetailActionStrip) -> Bool { lhs.model == rhs.model }
     var body: some View {
@@ -604,6 +605,7 @@ struct VideoDetailActionStrip: View, Equatable {
             contentWidth: model.contentWidth, isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay)
         let layout = VideoDetailCompactFourActionStripLayout(contentWidth: model.contentWidth)
         let hasOwner = (model.owner?.mid ?? 0) > 0 || model.isCoAuthored
+        let stacksWideOwnerAndActions = dynamicTypeSize.isAccessibilitySize || model.isCoAuthored
         Group {
             if usesWideOwnerStrip {
                 wideOwnerCapsuleStrip(usesPlain: usesPlain, showsCounts: effectiveShowsCounts)
@@ -630,7 +632,7 @@ struct VideoDetailActionStrip: View, Equatable {
         .frame(width: model.contentWidth, alignment: .leading)
         .frame(
             minHeight: layout.rowHeight,
-            maxHeight: (usesWideOwnerStrip && !dynamicTypeSize.isAccessibilitySize) ? layout.rowHeight : nil,
+            maxHeight: (usesWideOwnerStrip && !stacksWideOwnerAndActions) ? layout.rowHeight : nil,
             alignment: .leading
         )
     }
@@ -638,7 +640,7 @@ struct VideoDetailActionStrip: View, Equatable {
         let coAuthors = model.resolvedStaffMembers
         if coAuthors.count >= 2 {
             let horizontalBleed = PlaybackDetailContentMetrics.horizontalPadding(
-                for: LibraryStore.standardPageHorizontalInset)
+                for: standardHorizontalInset)
             VideoDetailCoAuthorStripView(
                 members: coAuthors,
                 primaryOwnerMID: model.owner?.mid,
@@ -846,8 +848,11 @@ struct VideoDetailActionStrip: View, Equatable {
     @ViewBuilder private func wideOwnerCapsuleStrip(usesPlain: Bool, showsCounts: Bool) -> some View {
         let ownerSection = wideOwnerIdentityAndFollowControl
         let actionsGroup = wideCircularActionsGroup(usesPlain: usesPlain, showsCounts: showsCounts)
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 10) {
+        if dynamicTypeSize.isAccessibilitySize || model.isCoAuthored {
+            VStack(
+                alignment: .leading,
+                spacing: model.isCoAuthored ? VideoDetailSummarySpacingPolicy.compactOwnerToActions : 10
+            ) {
                 ownerSection
                 ScrollView(.horizontal, showsIndicators: false) {
                     actionsGroup
@@ -867,14 +872,14 @@ struct VideoDetailActionStrip: View, Equatable {
         let coAuthors = model.resolvedStaffMembers
         if coAuthors.count >= 2 {
             let horizontalBleed = PlaybackDetailContentMetrics.horizontalPadding(
-                for: LibraryStore.standardPageHorizontalInset)
+                for: standardHorizontalInset)
             VideoDetailCoAuthorStripView(
                 members: coAuthors,
                 primaryOwnerMID: model.owner?.mid,
                 currentUserMID: model.currentUserMID,
                 style: .detail,
                 leadingBleedInset: horizontalBleed,
-                trailingBleedInset: dynamicTypeSize.isAccessibilitySize ? horizontalBleed : 0,
+                trailingBleedInset: horizontalBleed,
                 isFollowing: { model.isFollowing(mid: $0) },
                 isMutatingFollow: { model.isMutatingFollow(mid: $0) },
                 onFollowMID: { mid in

@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前版本 `2.3`（Build `1322`，已合入 `feat/repost-to-dynamic`、PR #106 与 PR #108 并同步 `origin/main`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前版本 `2.3`（Build `1323` 本地提交待推；远端 `origin/main` 为 Build `1322` `2ac2f5f5`）
 - **最新已发布版本**：`2.3`（Build `1305`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.70 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`60b910497b24b0b9c64dfa55663e475656891d007b2841ca8ada8216b93d858c`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3）
+
+### Duo 外屏联合投稿贯穿与宽屏两行布局修复（2026-12-28，2.3 Build 1323 · 分支 `main` 本地提交）
+- **分支与基线**　直接基于 `main`（`2ac2f5f5`，Build `1322`）开发并本地提交，6 项构建配置同步递进至 `2.3`（Build `1323`），未推送远端。
+- **已实现**　① **Duo 外屏联合投稿行贯穿屏幕**（`VideoDetailRelatedCollectionViewHost.swift`、`VideoDetailActionsNativeCollectionViewCell.swift`、`VideoDetailInfoAndActionStrip.swift`）：为 `UICollectionViewCompositionalLayout` 的 `.summary` 区段显式设置 `section.contentInsetsReference = .none`，避免 Duo 外屏右侧竖栏产生的 `safeAreaInsets.right` 缩窄 `.summary` cell 宽度并裁切 `coAuthorStripView` 及其触控区；同时在 `VideoDetailActionsNativeCollectionViewCell` 中以 `max(contentView.bounds.width, layout.contentWidth + layout.inset * 2)` 兜底全宽，SwiftUI 回退路径改读 `@Environment(\.videoDetailStandardHorizontalInset)` 消除硬编码边距；② **Duo 内屏横屏 / iPad 横屏联合投稿分两行显示**（`VideoDetailActionsNativeCollectionViewCell.swift`、`VideoDetailInfoAndActionStrip.swift`）：在宽屏 `usesWideOwnerStrip` 模式下，当视频为联合投稿（`model.isCoAuthored`）时，不再与操作按钮挤在同一行，而是拆为第一行全宽贯穿联合投稿横滑条（`horizontalInsets = (0, inset, 0, inset)`）+ 第二行点赞/投币/收藏/转发/更多/弹幕操作按钮（间距 `VideoDetailSummarySpacingPolicy.compactOwnerToActions`）；单 UP 视频保持原有单行宽屏布局不变；③ `biliTests/VideoDetailCoAuthorTests.swift` 新增 Duo 内屏横屏分栏宽列（`671pt`）两行拆分 vs 单 UP 单行、以及 Duo 外屏（`466pt`）全宽贯穿布局断言。
+- **已验证**　在 `iPhone Duo`（iOS 27.1）串行回归 `VideoDetailCoAuthorTests`（6/6）与 `VideoDetailOwnerMenuTests`（6/6）共 **12/12 通过（0 失败）**，并将 Debug Build `1323`（`cc.bili`）安装并拉起至 `iPhone Duo` 模拟器。
+- **待验证**　待用户在 `iPhone Duo` 模拟器实测验证外屏多 UP 联合投稿行贯穿屏幕与内屏横屏两行布局观感；真机 `RCe2027` 当前仍为 Build `1322`（`2ac2f5f5`），尚未安装 Build `1323` 或推送至 GitHub。
 
 ### 合入 PR #106 与 PR #108 并同步推送至 GitHub `main`（2026-12-28，2.3 Build 1322 · 已合入 `main` 并推送 GitHub）
 - **分支与合并**　在独立 worktree `.worktrees/repost-to-dynamic`（分支 `feat/repost-to-dynamic`，接续 `3b922afd`）按用户指令依次合入 PR #106（`feature/hls-loading-recovery` `d52d8dac`，合并提交 `00bbfcd0`）与 PR #108（`fix/landscape-video-offset` `de5b4921`，合并提交 `f7abd45a`），将 6 项构建配置递进至 `2.3`（Build `1322`），并按用户指令将整个 `feat/repost-to-dynamic`（Build `1309–1322`：站内转发与删除自己动态、全局视频播放模式与返回应用续播、原生下拉刷新灵敏度、双播放页联合投稿 UP 主、PR #106 与 PR #108）快进合入 `main` 并推送至 `origin/main`。

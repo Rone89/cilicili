@@ -90,11 +90,13 @@ struct VideoDetailNativeActionsLayout {
     let inset: CGFloat
     let contentWidth: CGFloat
     let usesWideOwnerStrip: Bool
+    let stacksWideOwnerAndActions: Bool
     let isAccessibilityDynamicType: Bool
     let usesPlainStyle: Bool
     let showsCounts: Bool
     let stripHeight: CGFloat
     let wideOwnerRowHeight: CGFloat
+    let wideOwnerActionSpacing: CGFloat
     let compactOwnerRowHeight: CGFloat
     let compactOwnerActionSpacing: CGFloat
     let diagnosticsFrame: CGRect?
@@ -185,6 +187,8 @@ struct VideoDetailNativeActionsLayout {
             ceil(subheadlineSemiboldFont.lineHeight) + (hasSubtitle ? (2 + ceil(captionFont.lineHeight)) : 0)
         let wideOwnerRowHeight = max(rowHeight, ownerTextBlockHeight + 8)
         let compactOwnerActionSpacing = VideoDetailSummarySpacingPolicy.compactOwnerToActions
+        let stacksWideOwnerAndActions = isAccessibilityDynamicType || model.isCoAuthored
+        let wideOwnerActionSpacing: CGFloat = model.isCoAuthored ? compactOwnerActionSpacing : 10
         let hasOwner = owner != nil || model.isCoAuthored
         let compactOwnerRowHeight: CGFloat = {
             guard hasOwner else { return 0 }
@@ -194,7 +198,9 @@ struct VideoDetailNativeActionsLayout {
         }()
         let stripHeight: CGFloat = {
             if usesWideOwnerStrip {
-                return isAccessibilityDynamicType ? (wideOwnerRowHeight + 10 + rowHeight) : wideOwnerRowHeight
+                return stacksWideOwnerAndActions
+                    ? (wideOwnerRowHeight + wideOwnerActionSpacing + rowHeight)
+                    : wideOwnerRowHeight
             }
             if hasOwner {
                 return compactOwnerRowHeight + compactOwnerActionSpacing + rowHeight
@@ -278,11 +284,13 @@ struct VideoDetailNativeActionsLayout {
             inset: inset,
             contentWidth: contentWidth,
             usesWideOwnerStrip: usesWideOwnerStrip,
+            stacksWideOwnerAndActions: stacksWideOwnerAndActions,
             isAccessibilityDynamicType: isAccessibilityDynamicType,
             usesPlainStyle: usesPlain,
             showsCounts: effectiveShowsCounts,
             stripHeight: stripHeight,
             wideOwnerRowHeight: wideOwnerRowHeight,
+            wideOwnerActionSpacing: wideOwnerActionSpacing,
             compactOwnerRowHeight: compactOwnerRowHeight,
             compactOwnerActionSpacing: compactOwnerActionSpacing,
             diagnosticsFrame: diagnosticsFrame,
@@ -1225,6 +1233,11 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
     var isShowingCompactOwnerAvatarImageForTesting: Bool {
         wideOwnerAvatarView.isShowingLoadedAvatarImage || compactOwnerAvatarView.isShowingLoadedAvatarImage
     }
+    var coAuthorStripFrameForTesting: CGRect { coAuthorStripView.frame }
+    var coAuthorStripViewForTesting: VideoDetailNativeCoAuthorStripView { coAuthorStripView }
+    var wideActionsFrameInCellForTesting: CGRect {
+        wideActionsScrollView.convert(wideActionsScrollView.bounds, to: contentView)
+    }
 
     func configure(
         layout: VideoDetailNativeActionsLayout,
@@ -1467,10 +1480,7 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
             let avatarSide = layout.usesWideOwnerStrip
                 ? VideoDetailCoAuthorStripPolicy.wideAvatarSide
                 : VideoDetailCoAuthorStripPolicy.compactAvatarSide
-            let horizontalInsets: UIEdgeInsets =
-                (!layout.usesWideOwnerStrip || layout.isAccessibilityDynamicType)
-                ? UIEdgeInsets(top: 0, left: layout.inset, bottom: 0, right: layout.inset)
-                : UIEdgeInsets(top: 0, left: layout.inset, bottom: 0, right: 8)
+            let horizontalInsets = UIEdgeInsets(top: 0, left: layout.inset, bottom: 0, right: layout.inset)
             coAuthorStripView.configure(
                 members: coAuthors,
                 primaryOwnerMID: model.owner?.mid,
@@ -1968,8 +1978,9 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         if hasOwner {
             if layout.model.isCoAuthored {
                 wideOwnerContainerView.frame = .zero
+                let fullStripWidth = max(contentView.bounds.width, layout.contentWidth + layout.inset * 2)
                 coAuthorStripView.frame = CGRect(
-                    x: 0, y: 0, width: contentView.bounds.width, height: layout.compactOwnerRowHeight)
+                    x: 0, y: 0, width: fullStripWidth, height: layout.compactOwnerRowHeight)
             } else {
                 coAuthorStripView.frame = .zero
                 wideOwnerContainerView.frame = CGRect(
@@ -2112,11 +2123,15 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         let actionsWidth = CGFloat(buttonCount) * buttonSide + CGFloat(buttonCount - 1) * actionSpacing
 
         let ownerAreaMaxWidth: CGFloat
-        if layout.isAccessibilityDynamicType {
+        if layout.stacksWideOwnerAndActions {
             ownerAreaMaxWidth = layout.contentWidth
-            wideOwnerContainerView.frame = CGRect(x: 0, y: 0, width: layout.contentWidth, height: layout.wideOwnerRowHeight)
+            wideOwnerContainerView.frame =
+                layout.model.isCoAuthored
+                ? .zero
+                : CGRect(x: 0, y: 0, width: layout.contentWidth, height: layout.wideOwnerRowHeight)
             wideActionsScrollView.frame = CGRect(
-                x: 0, y: layout.wideOwnerRowHeight + 10, width: layout.contentWidth, height: buttonSide)
+                x: 0, y: layout.wideOwnerRowHeight + layout.wideOwnerActionSpacing, width: layout.contentWidth,
+                height: buttonSide)
             wideActionsScrollView.contentSize = CGSize(width: max(actionsWidth, layout.contentWidth), height: buttonSide)
             wideActionsGlassContainerView.frame = CGRect(x: 0, y: 0, width: actionsWidth, height: buttonSide)
         } else {
@@ -2131,11 +2146,9 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         }
 
         if layout.model.isCoAuthored {
-            let coAuthorWidth = layout.isAccessibilityDynamicType
-                ? contentView.bounds.width
-                : (layout.inset + ownerAreaMaxWidth)
+            let fullStripWidth = max(contentView.bounds.width, layout.contentWidth + layout.inset * 2)
             coAuthorStripView.frame = CGRect(
-                x: 0, y: 0, width: coAuthorWidth, height: layout.wideOwnerRowHeight)
+                x: 0, y: 0, width: fullStripWidth, height: layout.wideOwnerRowHeight)
         } else {
             coAuthorStripView.frame = .zero
             layoutCreatorIdentityContent(

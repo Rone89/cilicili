@@ -765,6 +765,7 @@ import UIKit
                             subitems: subitems)
                         group.interItemSpacing = .fixed(0)
                         let section = NSCollectionLayoutSection(group: group)
+                        section.contentInsetsReference = .none
                         section.contentInsets = NSDirectionalEdgeInsets(
                             top: self.props.context.topContentPadding, leading: 0, bottom: 0, trailing: 0)
                         return section
