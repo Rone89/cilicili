@@ -264,6 +264,7 @@ struct BiliPlayerSurfaceOverlayLayer: View {
     let state: BiliPlayerSurfaceChromeState
     let speedBoostModel: PlayerSpeedBoostModel
     let seekPreviewModel: PlayerSeekPreviewModel
+    var hidesLockedSpeedBoostIndicator = false
     var onUnlockSpeedBoost: (() -> Void)? = nil
     var body: some View {
         let topAccessoryPadding = max(0, state.contentInsets.top) + (state.presentation == .embedded ? 10 : 16)
@@ -329,7 +330,8 @@ struct BiliPlayerSurfaceOverlayLayer: View {
             }
             PlayerSpeedBoostOverlayHost(
                 speedBoostModel: speedBoostModel, topAccessoryPadding: topAccessoryPadding,
-                transition: overlayTransition, onUnlockSpeedBoost: onUnlockSpeedBoost
+                transition: overlayTransition, hidesLockedSpeedBoostIndicator: hidesLockedSpeedBoostIndicator,
+                onUnlockSpeedBoost: onUnlockSpeedBoost
             ).zIndex(8)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
             .onAppear {
@@ -437,9 +439,10 @@ private struct PlayerSpeedBoostOverlayHost: View {
     @ObservedObject var speedBoostModel: PlayerSpeedBoostModel
     let topAccessoryPadding: CGFloat
     let transition: AnyTransition
+    let hidesLockedSpeedBoostIndicator: Bool
     let onUnlockSpeedBoost: (() -> Void)?
     var body: some View {
-        if speedBoostModel.isIndicatorVisible {
+        if speedBoostModel.isIndicatorVisible(hidesLockedIndicator: hidesLockedSpeedBoostIndicator) {
             PlayerSpeedBoostIndicator(phase: speedBoostModel.phase, displayedRate: speedBoostModel.displayedRate,
                 displayedRateTitle: speedBoostModel.displayedRateTitle,
                 isLockTargetHighlighted: speedBoostModel.isLockTargetHighlighted, onUnlock: onUnlockSpeedBoost

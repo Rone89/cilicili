@@ -199,6 +199,9 @@ extension LibraryStore {
         updateValue(s, \.playerPinchFullscreenGestureEnabled,
             userDefaults.bool(forKey: Self.playerPinchFullscreenGestureKey),
             subject: s.playerPinchFullscreenGestureEnabledSubject, notifyObjectWillChange: n)
+        updateValue(s, \.hidesLockedSpeedBoostIndicator,
+            userDefaults.bool(forKey: Self.hidesLockedSpeedBoostIndicatorKey),
+            notifyObjectWillChange: n)
         updateValue(s, \.playbackCDNPreference,
             readRaw(Self.playbackCDNPreferenceKey, default: .automatic), notifyObjectWillChange: n)
         updateValue(s, \.playbackCustomCDNHost,

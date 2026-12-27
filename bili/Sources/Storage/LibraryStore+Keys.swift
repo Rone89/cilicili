@@ -21,6 +21,7 @@ extension LibraryStore {
     static let forceHardwareDecodeKey = PlaybackHardwareDecodePolicy.storageKey
     static let playerThreeZoneVerticalGestureKey = "cc.bili.playback.threeZoneVerticalGesture.v1"
     static let playerPinchFullscreenGestureKey = "cc.bili.player.pinchFullscreenGesture.v1"
+    nonisolated static let hidesLockedSpeedBoostIndicatorKey = "cc.bili.playback.hidesLockedSpeedBoostIndicator.v1"
     static let playbackCDNPreferenceKey = "cc.bili.playback.cdnPreference.v1"
     static let playbackCustomCDNHostKey = PlaybackCDNPreference.customHostStorageKey
     static let playbackCDNProbeRefreshPolicyKey = "cc.bili.playback.cdnProbeRefreshPolicy.v1"

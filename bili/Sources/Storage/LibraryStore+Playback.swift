@@ -15,6 +15,7 @@ import Observation
     var forceHardwareDecodeEnabled = PlaybackHardwareDecodePolicy.defaultValue
     var playerThreeZoneVerticalGestureEnabled = false
     var playerPinchFullscreenGestureEnabled = false
+    var hidesLockedSpeedBoostIndicator = false
     var playbackCDNPreference: PlaybackCDNPreference = .automatic
     var playbackCustomCDNHost: String?
     var playbackCDNProbeRefreshPolicy: PlaybackCDNProbeRefreshPolicy = .interval
@@ -38,6 +39,7 @@ extension LibraryStore {
     var cellularPreferredLiveQuality: Int? { playbackState.cellularPreferredLiveQuality }
     var videoCodecPreference: VideoCodecPreference { playbackState.videoCodecPreference }
     var forceHardwareDecodeEnabled: Bool { playbackState.forceHardwareDecodeEnabled }
+    var hidesLockedSpeedBoostIndicator: Bool { playbackState.hidesLockedSpeedBoostIndicator }
     var playbackCDNPreference: PlaybackCDNPreference { playbackState.playbackCDNPreference }
     var playbackCustomCDNHost: String? { playbackState.playbackCustomCDNHost }
     var playbackCDNProbeRefreshPolicy: PlaybackCDNProbeRefreshPolicy { playbackState.playbackCDNProbeRefreshPolicy }
@@ -149,6 +151,11 @@ extension LibraryStore {
             playbackState, \.playerPinchFullscreenGestureEnabled, isEnabled,
             key: Self.playerPinchFullscreenGestureKey,
             subject: playbackState.playerPinchFullscreenGestureEnabledSubject)
+    }
+    func setHidesLockedSpeedBoostIndicator(_ isEnabled: Bool) {
+        store(
+            playbackState, \.hidesLockedSpeedBoostIndicator, isEnabled,
+            key: Self.hidesLockedSpeedBoostIndicatorKey)
     }
     func setPlaybackCDNPreference(_ preference: PlaybackCDNPreference) {
         updateValue(playbackState, \.playbackCDNPreference, preference)

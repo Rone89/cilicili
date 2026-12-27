@@ -190,8 +190,10 @@ struct BiliPlayerView: View {
             holdCurrentFrameForSeek: holdCurrentFrameForSeek, prepareUserSeekWarmup: prepareUserSeekWarmupIfNeeded,
             resetPreparedScrubProgress: { lastPreparedScrubProgress = -1 }).context
         let state = BiliPlayerViewRenderState(context: context.renderContext, verticalSizeClass: verticalSizeClass)
-        let surface = BiliPlayerViewContent(context: context.renderContext, renderState: state)
-            .environment(\.playerNativeControlMetrics, state.controlMetrics)
+        let surface = BiliPlayerViewContent(
+            context: context.renderContext, renderState: state,
+            hidesLockedSpeedBoostIndicator: libraryStore.hidesLockedSpeedBoostIndicator
+        ).environment(\.playerNativeControlMetrics, state.controlMetrics)
         hostedSurface(surface).biliPlayerLifecycle(
                 isFullscreenActive: configuration.isFullscreenActive, presentation: configuration.presentation,
                 isLayoutTransitioning: configuration.isLayoutTransitioning,
@@ -252,6 +254,7 @@ private struct BiliPlayerViewContent: View {
     @Environment(\.colorScheme) private var inheritedColorScheme
     let context: BiliPlayerViewRenderContext
     let renderState: BiliPlayerViewRenderState
+    let hidesLockedSpeedBoostIndicator: Bool
     @State private var isMoreControlsPresented = false
     @State private var showsRateChoices = false
     @StateObject private var screenLockModel = PlayerFullscreenScreenLockModel()
@@ -263,6 +266,7 @@ private struct BiliPlayerViewContent: View {
                 .zIndex(0)
             BiliPlayerSurfaceOverlayLayer(
                 state: state, speedBoostModel: context.speedBoostModel, seekPreviewModel: context.seekPreviewModel,
+                hidesLockedSpeedBoostIndicator: hidesLockedSpeedBoostIndicator,
                 onUnlockSpeedBoost: renderState.speedBoostActions.unlock)
             BiliPlayerControlsOverlayLayer(state: state, playbackControls: AnyView(playbackControls),
                 scrubState: context.seekPreviewModel.scrubState)
@@ -279,6 +283,9 @@ private struct BiliPlayerViewContent: View {
             .onReceive(context.viewModel.$isFullscreenScreenLocked.removeDuplicates()) { locked in
                 if isScreenLocked != locked { isScreenLocked = locked }
                 if !locked { screenLockModel.reset() }
+            }
+            .onReceive(context.viewModel.$playbackRate.removeDuplicates()) { rate in
+                context.speedBoostModel.clearLockedStateIfRateChangedManually(to: rate)
             }
             .onChange(of: context.configuration.isFullscreenActive) { _, active in
                 if !active { resetFullscreenScreenLock() }

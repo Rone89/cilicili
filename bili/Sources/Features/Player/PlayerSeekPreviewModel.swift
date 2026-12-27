@@ -689,6 +689,13 @@ nonisolated enum PlayerSpeedBoostPolicy {
     static func formattedRateTitle(_ rate: Double) -> String {
         "\(rate.formatted(.number.precision(.fractionLength(0...2))))x"
     }
+    static func shouldShowIndicator(phase: PlayerSpeedBoostPhase, hidesLockedIndicator: Bool) -> Bool {
+        switch phase {
+        case .idle: false
+        case .locked: !hidesLockedIndicator
+        case .boosting, .restoring: true
+        }
+    }
 }
 
 @MainActor final class PlayerSpeedBoostModel: ObservableObject {
@@ -703,7 +710,20 @@ nonisolated enum PlayerSpeedBoostPolicy {
     private var restoreTransitionTask: Task<Void, Never>?
     private var restoreTransitionGeneration = 0
     private let transitionDurationNanoseconds: UInt64 = 140_000_000
-    var isIndicatorVisible: Bool { phase != .idle }
+    var isIndicatorVisible: Bool { isIndicatorVisible(hidesLockedIndicator: false) }
+    func isIndicatorVisible(hidesLockedIndicator: Bool) -> Bool {
+        PlayerSpeedBoostPolicy.shouldShowIndicator(phase: phase, hidesLockedIndicator: hidesLockedIndicator)
+    }
+    func clearLockedStateIfRateChangedManually(to rate: BiliPlaybackRate) {
+        guard phase == .locked, abs(rate.rawValue - displayedRateValue) > 0.001 else { return }
+        cancelRestoreTransition()
+        state = nil
+        boostedPlayerViewModel = nil
+        isLockTargetHighlighted = false
+        displayedRate = rate
+        displayedRateValue = rate.rawValue
+        setPhase(.idle)
+    }
     @discardableResult func beginIfNeeded(
         playerViewModel: PlayerStateViewModel, isSurfacePlaying: Bool, hidePlaybackControls: () -> Void) -> Bool {
         let baselineRate: BiliPlaybackRate

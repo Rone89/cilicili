@@ -163,6 +163,12 @@ struct MinePlaybackSettingsView: View {
                 get: { libraryStore.playerPinchFullscreenGestureEnabled },
                 set: { libraryStore.setPlayerPinchFullscreenGestureEnabled($0) }
             ).accessibilityIdentifier("mine.settings.playback.pinchFullscreenGesture")
+            MineSettingsToggle(
+                "锁定倍速时隐藏倍速提醒",
+                info: "开启后，长按上滑锁定倍速时不再常驻显示顶部倍速提醒；再次长按松手或手动切换倍速可恢复原倍速。",
+                get: { libraryStore.hidesLockedSpeedBoostIndicator },
+                set: { libraryStore.setHidesLockedSpeedBoostIndicator($0) }
+            ).accessibilityIdentifier("mine.settings.playback.hidesLockedSpeedBoostIndicator")
             MineSettingsMenuPicker(
                 "默认倍速", get: { libraryStore.defaultPlaybackRate }, set: { libraryStore.setDefaultPlaybackRate($0) }
             ) { ForEach(BiliPlaybackRate.allCases) { rate in Text(rate.title).tag(rate.rawValue) } }

@@ -328,7 +328,9 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
                             onLockedSingleTap: { screenLockModel.toggleUnlockButtonVisibility() }).zIndex(1)
                         BiliPlayerSurfaceOverlayLayer(
                             state: chromeState, speedBoostModel: renderContext.speedBoostModel,
-                            seekPreviewModel: renderContext.seekPreviewModel).zIndex(2)
+                            seekPreviewModel: renderContext.seekPreviewModel,
+                            hidesLockedSpeedBoostIndicator: dependencies.libraryStore.hidesLockedSpeedBoostIndicator
+                        ).zIndex(2)
                         BiliPlayerControlsOverlayLayer(state: chromeState,
                             playbackControls: AnyView(BiliPlayerNativeControlsHost(
                                     context: renderContext, renderState: renderState, actions: nativeActions,

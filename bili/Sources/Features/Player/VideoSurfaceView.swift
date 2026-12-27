@@ -1359,9 +1359,15 @@ extension NativePlayerSurfaceGestureController: UIGestureRecognizerDelegate {
 }
 
 private struct NativePlayerSurfaceGestureHUD: View {
+    @AppStorage(LibraryStore.hidesLockedSpeedBoostIndicatorKey)
+    private var storedHidesLockedSpeedBoostIndicator = false
     @ObservedObject var model: NativePlayerSurfaceGestureHUDModel
     @ObservedObject var speedBoostModel: PlayerSpeedBoostModel
+    var hidesLockedSpeedBoostIndicatorOverride: Bool? = nil
     let onUnlockSpeedBoost: () -> Void
+    private var hidesLockedSpeedBoostIndicator: Bool {
+        hidesLockedSpeedBoostIndicatorOverride ?? storedHidesLockedSpeedBoostIndicator
+    }
     var body: some View {
         ZStack {
             Group {
@@ -1375,7 +1381,7 @@ private struct NativePlayerSurfaceGestureHUD: View {
                 case nil: EmptyView()
                 }
             }.allowsHitTesting(false)
-            if speedBoostModel.isIndicatorVisible {
+            if speedBoostModel.isIndicatorVisible(hidesLockedIndicator: hidesLockedSpeedBoostIndicator) {
                 PlayerSpeedBoostIndicator(phase: speedBoostModel.phase, displayedRate: speedBoostModel.displayedRate,
                     displayedRateTitle: speedBoostModel.displayedRateTitle,
                     isLockTargetHighlighted: speedBoostModel.isLockTargetHighlighted, onUnlock: onUnlockSpeedBoost

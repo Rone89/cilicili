@@ -177,4 +177,60 @@ final class PlayerSpeedBoostPolicyTests: XCTestCase {
         XCTAssertEqual(item.audioTimePitchAlgorithm, .timeDomain)
         XCTAssertEqual(item.preferredForwardBufferDuration, 6.0, accuracy: 0.001)
     }
+
+    func testIndicatorVisibilityPolicyRespectsHidesLockedSetting() {
+        XCTAssertFalse(PlayerSpeedBoostPolicy.shouldShowIndicator(phase: .idle, hidesLockedIndicator: false))
+        XCTAssertFalse(PlayerSpeedBoostPolicy.shouldShowIndicator(phase: .idle, hidesLockedIndicator: true))
+        XCTAssertTrue(PlayerSpeedBoostPolicy.shouldShowIndicator(phase: .boosting, hidesLockedIndicator: false))
+        XCTAssertTrue(PlayerSpeedBoostPolicy.shouldShowIndicator(phase: .boosting, hidesLockedIndicator: true))
+        XCTAssertTrue(PlayerSpeedBoostPolicy.shouldShowIndicator(phase: .locked, hidesLockedIndicator: false))
+        XCTAssertFalse(PlayerSpeedBoostPolicy.shouldShowIndicator(phase: .locked, hidesLockedIndicator: true))
+        XCTAssertTrue(PlayerSpeedBoostPolicy.shouldShowIndicator(phase: .restoring, hidesLockedIndicator: false))
+        XCTAssertTrue(PlayerSpeedBoostPolicy.shouldShowIndicator(phase: .restoring, hidesLockedIndicator: true))
+    }
+
+    @MainActor func testHidesLockedSpeedBoostIndicatorSettingDefaultsOffPersistsAndClearsOnManualRateChange() throws {
+        let suiteName = "cc.bili.tests.hidesLockedSpeedBoostIndicator.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = LibraryStore(userDefaults: defaults)
+        XCTAssertFalse(store.hidesLockedSpeedBoostIndicator)
+
+        store.setHidesLockedSpeedBoostIndicator(true)
+        XCTAssertTrue(store.hidesLockedSpeedBoostIndicator)
+        XCTAssertTrue(LibraryStore(userDefaults: defaults).hidesLockedSpeedBoostIndicator)
+
+        let archive = SettingsBackupService.exportArchive(from: defaults)
+        XCTAssertEqual(archive.entries[LibraryStore.hidesLockedSpeedBoostIndicatorKey], .bool(true))
+
+        let searchIDs = MineSearchCatalog.search("锁定倍速").map(\.id)
+        XCTAssertTrue(searchIDs.contains("playback-settings"))
+
+        let player = PlayerStateViewModel(
+            videoURL: nil, audioURL: nil, title: "Hide Locked Indicator Probe", referer: "https://www.bilibili.com")
+        defer { player.stop() }
+        player.setPlaybackRate(.x10)
+        let model = PlayerSpeedBoostModel()
+        XCTAssertTrue(model.beginIfNeeded(playerViewModel: player, isSurfacePlaying: true, hidePlaybackControls: {}))
+        XCTAssertTrue(model.isIndicatorVisible(hidesLockedIndicator: true))
+
+        model.updateGestureOffset(horizontalOffset: 60, verticalOffset: -60, playerViewModel: player)
+        model.end(reason: .gestureEnded, playerViewModel: player, showPlaybackControls: {})
+        XCTAssertEqual(model.phase, .locked)
+        XCTAssertTrue(model.isIndicatorVisible(hidesLockedIndicator: false))
+        XCTAssertFalse(model.isIndicatorVisible(hidesLockedIndicator: true))
+
+        // Same rate notification does not drop locked state; switching to a different rate clears it cleanly.
+        model.clearLockedStateIfRateChangedManually(to: .x20)
+        XCTAssertEqual(model.phase, .locked)
+        player.setPlaybackRate(.x10)
+        model.clearLockedStateIfRateChangedManually(to: .x10)
+        XCTAssertEqual(model.phase, .idle)
+        XCTAssertEqual(player.playbackRate, .x10)
+
+        store.setHidesLockedSpeedBoostIndicator(false)
+        XCTAssertFalse(LibraryStore(userDefaults: defaults).hidesLockedSpeedBoostIndicator)
+    }
 }

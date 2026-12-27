@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1293`，已完成第十轮 P0（Build `1283`–`1285`）、P2 去重（Build `1286`–`1287`）与全部 8 座 2,000+ 行级生产大文件拆分（Build `1288`–`1293`，全仓 ≥2,000 行生产文件归零），未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1294`，已完成第十轮优化及 Issue #101 锁定倍速隐藏提醒开关，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-27：Issue #101 长按锁定倍速时隐藏倍速提醒开关，Build 1294）
+- **分支与提交**　`main`，基于 `65b678ae` 完成本地提交（未推送远端）。
+- **已实现**　响应 GitHub Issue #101：在 `LibraryStore` 新增 `hidesLockedSpeedBoostIndicator`（键 `cc.bili.playback.hidesLockedSpeedBoostIndicator.v1`，默认关闭，自动纳入设置备份导入/导出）；在「我的 → 播放设置 → 手势与播放参数」新增开关「锁定倍速时隐藏倍速提醒」（`mine.settings.playback.hidesLockedSpeedBoostIndicator`），并在 `MineSearchCatalog` 补充搜索关键词；在 `PlayerSpeedBoostPolicy` 新增 `shouldShowIndicator(phase:hidesLockedIndicator:)`，长按加速拖动中（`.boosting`）与恢复提示（`.restoring`）保持显示，开启开关后仅在锁定态（`.locked`）隐藏顶部常驻倍速胶囊，覆盖自定义叠加层（`BiliPlayerView` / `VideoDetailShellPlayerOverlayViews` / `LiveRoomSurfaceCoordinatorView`）与原生手势 HUD（`NativePlayerSurfaceGestureHUD`）；新增 `PlayerSpeedBoostModel.clearLockedStateIfRateChangedManually(to:)` 确保隐藏提示后无论是再次长按松手还是在倍速菜单手动切换倍速都能干净退出锁定态。同步递增 6 项构建配置至 `1294`，并在 `PlayerSpeedBoostPolicyTests` 补齐策略、持久化、备份、搜索与手动切倍速退出锁定态单测。
+- **已验证**　arm64 模拟器 Release `build`（`** BUILD SUCCEEDED **`，全仓仍仅剩 6 条既有弃用告警，改动文件 0 警告）与 Debug `build-for-testing`（`** TEST BUILD SUCCEEDED **`）通过；`iPhone Duo`（iOS 27.1）实跑 `PlayerSpeedBoostPolicyTests`、`PlayerSurfaceVerticalAdjustmentPolicyTests`、`SettingsBackupTests`、`LibraryStoreObservationIsolationTests` 共 **45/45 通过（0 失败、0 视图更新期发布警告）**。
+- **待办**　Build `1294` 尚未安装至真机 `RCe2027` 验收（机上当前为 Build `1293`）。
 
 ### 本轮更新（2026-12-27：第十轮收尾全部 ≥2,000 行生产大文件归零，Build 1292 – 1293）
 - **分支与提交**　`main`，基于 `5a38c436` 完成最后两批无损按域拆分本地提交（主代理全程直接开发与验收，未推送远端）：

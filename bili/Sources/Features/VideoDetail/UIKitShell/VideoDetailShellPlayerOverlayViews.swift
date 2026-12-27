@@ -460,7 +460,9 @@ struct SurfaceOnlyPlayerOverlayRoot: View {
                             state: surfaceOverlayChromeState(
                                 chromeState, context: renderContext, renderState: renderState),
                             speedBoostModel: renderContext.speedBoostModel,
-                            seekPreviewModel: renderContext.seekPreviewModel, onUnlockSpeedBoost: speedActions.unlock
+                            seekPreviewModel: renderContext.seekPreviewModel,
+                            hidesLockedSpeedBoostIndicator: dependencies.libraryStore.hidesLockedSpeedBoostIndicator,
+                            onUnlockSpeedBoost: speedActions.unlock
                         ).zIndex(2)
                         if isPortraitFeedChromeActive, !isScreenLocked {
                             let safeInsets = fullscreenSafeAreaInsets()
@@ -641,6 +643,8 @@ struct SurfaceOnlyPlayerOverlayRoot: View {
         }.onReceive(detailViewModel.$isShowingCastSelection.removeDuplicates()) { isShowing in
             guard isPortraitCastPresented != isShowing else { return }
             isPortraitCastPresented = isShowing
+        }.onReceive(viewModel.$playbackRate.removeDuplicates()) { rate in
+            speedBoostModel.clearLockedStateIfRateChangedManually(to: rate)
         }.onReceive(libraryStore.$duoBarAxis.removeDuplicates()) { axis in
             if portraitFeedDuoBarAxis != axis { portraitFeedDuoBarAxis = axis }
         }.onReceive(detailViewModel.portraitFeedTopToolbarModel.$verticalRailTrailingInset.removeDuplicates()) { inset in
