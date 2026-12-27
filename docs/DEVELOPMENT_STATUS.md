@@ -17,6 +17,11 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.3）
 
+### Blume 点播加载源码对照（2026-12-27）
+- **范围**　在 `main` 基线 `c3c11b59` 对照 Blume `6acd8484`，仅记录评估，应用与构建号未变。
+- **静态检查**　双方已有合并头部请求、CDN 竞速与拖动预热。本地 SIDX 解析跳过前置 box 后，计算媒体起点时遗漏了跳过的字节数。
+- **待验证**　建议先补带前置 box 的回归用例，再评估异常索引扩大读取范围与连续拖动时旧请求的流量。未构建、运行测试或真机对比，暂无性能结论。
+
 ### 发布 GitHub Release v2.3（2026-12-27，2.3 Build 1305）
 - **发布**　在 `main` 提交 `c64f5d25` 上创建并推送带注标签 `v2.3`（`Release v2.3 (Build 1305)`），发布正式 GitHub Release（`Latest`）：https://github.com/Rone89/cilicili/releases/tag/v2.3 。未修改应用代码或构建号。
 - **产物**　本地构建 `bili-release-unsigned.ipa`（`25.70 MiB`，Bundle ID `com.rayc.cilicili`，SHA-256 `60b910497b24b0b9c64dfa55663e475656891d007b2841ca8ada8216b93d858c`）与源码归档包 `cilicili-v2.3-source.zip`（`20.30 MiB`，SHA-256 `af54418003f30c01d2b43655fe9c2294f1de2205317990fcbe6b4c249eee5e30`），连同各自 `.sha256` 文件全部上传完毕。
