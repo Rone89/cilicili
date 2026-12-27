@@ -711,24 +711,16 @@ extension AVPlayerHLSBridgeEngine {
     func warmSeekTargetIfNeeded(_ displayTime: TimeInterval) {
         guard displayTime.isFinite, displayTime >= 0 else { return }
         guard let hlsBridge else { return }
-        seekWarmupGeneration &+= 1
-        let generation = seekWarmupGeneration
         let metricsID = source?.metricsID
         #if DEBUG
             let recoveryTraceID = debugRecoveryTraceID
             RecoveryTraceStore.shared.event(recoveryTraceID, "seekWarmStarted", fields: ["target": String(displayTime)])
+        #else
+            let recoveryTraceID: String? = nil
         #endif
-        seekWarmupTask?.cancel()
-        seekWarmupTask = Task(priority: .userInitiated) { [weak self] in
-            guard let self else { return }
-            #if DEBUG
-                await hlsBridge.warmSeekTarget(
-                    around: displayTime, metricsID: metricsID, recoveryTraceID: recoveryTraceID)
-            #else
-                await hlsBridge.warmSeekTarget(around: displayTime, metricsID: metricsID)
-            #endif
-            guard !Task.isCancelled, self.seekWarmupGeneration == generation else { return }
-            self.seekWarmupTask = nil
+        seekWarmups.update(hlsBridge.seekTargets(around: displayTime)) { target in
+            await hlsBridge.warmSeekTarget(target, around: displayTime, metricsID: metricsID,
+                recoveryTraceID: recoveryTraceID)
         }
     }
     #if DEBUG
@@ -1027,3 +1019,31 @@ extension URL {
     }
 }
 
+
+// Audio and video may cross segment boundaries at different times. Keep the lease
+// for each unchanged track so the range cache never loses its last consumer mid-seek.
+@MainActor final class HLSSeekWarmups {
+    private var tasks: [HLSSeekTarget: Task<Void, Never>] = [:]
+
+    deinit { for task in tasks.values { task.cancel() } }
+
+    func cancelAll() {
+        for task in tasks.values { task.cancel() }
+        tasks.removeAll()
+    }
+
+    func update(_ targets: [HLSSeekTarget], load: @escaping @Sendable (HLSSeekTarget) async -> Void) {
+        for key in tasks.keys where !targets.contains(key) {
+            tasks.removeValue(forKey: key)?.cancel()
+        }
+        for target in targets where tasks[target] == nil {
+            tasks[target] = Task(priority: .userInitiated) { [weak self] in
+                guard !Task.isCancelled else { return }
+                await load(target)
+                // A later seek may have returned to this key while cancellation was in flight.
+                guard !Task.isCancelled else { return }
+                self?.tasks[target] = nil
+            }
+        }
+    }
+}

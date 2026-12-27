@@ -70,8 +70,7 @@ import UIKit
     var seekProtectionReleaseTask: Task<Void, Never>?
     var seekProtectionTargetTime: TimeInterval?
     var seekProtectionAppliedAt: CFTimeInterval?
-    var seekWarmupTask: Task<Void, Never>?
-    var seekWarmupGeneration = 0
+    let seekWarmups = HLSSeekWarmups()
     var isLiveScrubSeekInFlight = false
     var pendingLiveScrubSeekDisplayTime: TimeInterval?
     var liveScrubSeekGeneration = 0
@@ -217,7 +216,6 @@ import UIKit
         itemNotificationObservers.removeAll()
         if let periodicTimeObserver { player.removeTimeObserver(periodicTimeObserver) }
         seekProtectionReleaseTask?.cancel()
-        seekWarmupTask?.cancel()
         terminalStallTask?.cancel()
         itemReadinessTimeoutTask?.cancel()
         firstFrameWatchdogTask?.cancel()
@@ -249,8 +247,6 @@ import UIKit
         manualPreferredPeakBitRate = nil
         lastRecordedAccessLogStallCount = 0
         lastPlaybackFailureReason = nil
-        seekWarmupTask?.cancel()
-        seekWarmupTask = nil
         resetSeekProtectionAndWatchdogs()
         applyTargetAudioState()
         onLoadingProgressChange?(0.18)

@@ -130,15 +130,28 @@ struct LocalHLSBridge: Sendable {
     nonisolated func alignedSeekTime(near playbackTime: TimeInterval) -> TimeInterval? {
         seekPlanner?.alignedSeekTime(near: playbackTime)
     }
+    nonisolated func seekTargets(around playbackTime: TimeInterval) -> [HLSSeekTarget] {
+        guard let seekPlanner else { return [] }
+        let session = ObjectIdentifier(server)
+        var targets = [HLSSeekTarget]()
+        if let video = seekPlanner.video {
+            targets.append(HLSSeekTarget(session: session, isVideo: true, ranges: video.warmRanges(around: playbackTime)))
+        }
+        targets.append(HLSSeekTarget(session: session, isVideo: false,
+            ranges: seekPlanner.audio.warmRanges(around: playbackTime)))
+        return targets
+    }
     nonisolated func warmSeekTarget(
-        around playbackTime: TimeInterval, metricsID: String?, recoveryTraceID: String? = nil) async {
-        guard let seekPlanner else { return }
+        _ target: HLSSeekTarget, around playbackTime: TimeInterval, metricsID: String?, recoveryTraceID: String?
+    ) async {
+        guard let seekPlanner, target.session == ObjectIdentifier(server) else { return }
         #if DEBUG
-            await seekPlanner.warm(around: playbackTime, metricsID: metricsID, recoveryScope: server.recoveryScope,
-                recoveryTraceID: recoveryTraceID)
+            let scope = server.recoveryScope
         #else
-            await seekPlanner.warm(around: playbackTime, metricsID: metricsID)
+            let scope: RecoveryRangeScope? = nil
         #endif
+        await seekPlanner.warm(target, around: playbackTime, metricsID: metricsID, recoveryScope: scope,
+            recoveryTraceID: recoveryTraceID)
     }
     nonisolated static func prewarmSharedProxyListener() {
         LocalHLSSharedListenerHub.shared.prewarm()
@@ -1714,6 +1727,12 @@ nonisolated private final class HLSContinuationResumeGate: Sendable {
     }
 }
 
+nonisolated struct HLSSeekTarget: Hashable, Sendable {
+    let session: ObjectIdentifier
+    let isVideo: Bool
+    let ranges: [HTTPByteRange]
+}
+
 private struct HLSBridgeSeekPlanner: Sendable {
     let video: HLSBridgeSeekMap?
     let audio: HLSBridgeSeekMap
@@ -1722,41 +1741,19 @@ private struct HLSBridgeSeekPlanner: Sendable {
         (video ?? audio).alignedSeekTime(near: playbackTime)
     }
     nonisolated func warm(
-        around playbackTime: TimeInterval, metricsID: String?, recoveryScope: RecoveryRangeScope? = nil,
-        recoveryTraceID: String? = nil) async {
-        guard !Task.isCancelled else { return }
+        _ target: HLSSeekTarget, around playbackTime: TimeInterval, metricsID: String?,
+        recoveryScope: RecoveryRangeScope?, recoveryTraceID: String?
+    ) async {
+        guard !Task.isCancelled, let map = target.isVideo ? video : audio else { return }
         let start = CACurrentMediaTime()
-        let videoRanges = video?.warmRanges(around: playbackTime) ?? []
-        let audioRanges = audio.warmRanges(around: playbackTime)
-        guard !videoRanges.isEmpty || !audioRanges.isEmpty else { return }
-        await withTaskGroup(of: Bool.self) { group in
-            if !videoRanges.isEmpty, !Task.isCancelled {
-                group.addTask(priority: .utility) {
-                    guard let video else { return false }
-                    return await Self.warm(
-                        ranges: videoRanges, map: video, headers: headers, track: "video", recoveryScope: recoveryScope,
-                        recoveryTraceID: recoveryTraceID)
-                }
-            }
-            if !audioRanges.isEmpty, !Task.isCancelled {
-                group.addTask(priority: .utility) {
-                    await Self.warm(
-                        ranges: audioRanges, map: audio, headers: headers, track: "audio", recoveryScope: recoveryScope,
-                        recoveryTraceID: recoveryTraceID)
-                }
-            }
-            var didWarm = false
-            for await result in group where result {
-                guard !Task.isCancelled else { return }
-                didWarm = true
-            }
-            guard didWarm else { return }
-            let elapsed = PlayerMetricsLog.elapsedMilliseconds(since: start)
-            await MainActor.run {
-                PlayerMetricsLog.record(.mediaCache, metricsID: metricsID ?? "hls-seek-warm", message:
-                        "seekWarm target=\(String(format: "%.2fs", playbackTime)) elapsed=\(String(format: "%.0fms", elapsed))"
-                )
-            }
+        let track = target.isVideo ? "video" : "audio"
+        let didWarm = await Self.warm(ranges: target.ranges, map: map, headers: headers, track: track,
+            recoveryScope: recoveryScope, recoveryTraceID: recoveryTraceID)
+        guard didWarm, !Task.isCancelled else { return }
+        let elapsed = PlayerMetricsLog.elapsedMilliseconds(since: start)
+        await MainActor.run {
+            PlayerMetricsLog.record(.mediaCache, metricsID: metricsID ?? "hls-seek-warm", message:
+                "seekWarm target=\(String(format: "%.2fs", playbackTime)) elapsed=\(String(format: "%.0fms", elapsed)) track=\(track)")
         }
     }
     private nonisolated static func warm(

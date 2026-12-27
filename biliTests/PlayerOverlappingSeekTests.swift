@@ -4,6 +4,35 @@ import XCTest
 @testable import bili
 
 @MainActor final class PlayerOverlappingSeekTests: XCTestCase {
+    func testSeekWarmupsKeepAudioAndCancelOnlyObsoleteVideoUntilReset() async throws {
+        let warmups = HLSSeekWarmups()
+        defer { warmups.cancelAll() }
+        let probe = SeekWarmupProbe()
+        let session = ObjectIdentifier(probe)
+        let audio = HLSSeekTarget(session: session, isVideo: false, ranges: [.init(start: 0, endInclusive: 99)])
+        let first = HLSSeekTarget(session: session, isVideo: true, ranges: audio.ranges)
+        let next = HLSSeekTarget(session: session, isVideo: true, ranges: [.init(start: 100, endInclusive: 199)])
+        warmups.update([first, audio]) { await probe.load($0) }
+        try await wait { probe.started.count == 2 }
+        warmups.update([next, audio]) { await probe.load($0) }
+        try await wait { probe.cancelled.contains(first) && probe.started.contains(next) }
+        XCTAssertEqual(probe.started.filter { $0 == audio }.count, 1)
+        XCTAssertEqual(probe.cancelled, [first])
+        warmups.cancelAll()
+        try await wait { probe.cancelled.count == 3 }
+        XCTAssertEqual(Set(probe.cancelled), [first, next, audio])
+    }
+
+    @MainActor private final class SeekWarmupProbe {
+        var started = [HLSSeekTarget]()
+        var cancelled = [HLSSeekTarget]()
+        func load(_ target: HLSSeekTarget) async {
+            started.append(target)
+            do { try await Task.sleep(for: .seconds(30)) }
+            catch { cancelled.append(target) }
+        }
+    }
+
     func testScriptedContinuousCommitsPreservePlayingIntentAndIgnoreOlderCompletions() async throws {
         let (player, engine, surface, metricsID) = makePlayer(playing: true)
         let requests = HeldInteractiveSeeks()
