@@ -1167,6 +1167,19 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
         withVelocity velocity: CGPoint,
         targetContentOffset: UnsafeMutablePointer<CGPoint>
     ) {
+        let pullDistance = -(scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
+        if pullRefreshTriggerState.consumeReleaseTrigger(
+            pullDistance: pullDistance,
+            isRefreshing: refreshControl.isRefreshing || refreshTask != nil,
+            sensitivity: props.nativePullRefreshSensitivity
+        ) {
+            // Run before UIKit creates its deceleration spring: `beginRefreshing()` synchronously adds
+            // +60pt to `adjustedContentInset.top` without shifting `contentOffset.y`, and handing UIKit
+            // the new `-adjustedContentInset.top` target lets a single native spring settle smoothly.
+            refreshControl.beginRefreshing()
+            targetContentOffset.pointee.y = -scrollView.adjustedContentInset.top
+            handlePullToRefresh()
+        }
         // velocity is in pt/ms -> 1.8 pt/ms == 1800 pt/s
         if abs(velocity.y) >= 1.8 {
             setFastScrollSuppressed(true, immediate: true)
@@ -1178,18 +1191,7 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        let pullDistance = -(scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
-        if pullRefreshTriggerState.consumeReleaseTrigger(
-            pullDistance: pullDistance,
-            isRefreshing: refreshControl.isRefreshing || refreshTask != nil,
-            sensitivity: props.nativePullRefreshSensitivity
-        ) {
-            NativePullRefreshReleaseTrigger.beginRefreshingSmoothly(
-                in: scrollView,
-                refreshControl: refreshControl,
-                reduceMotion: props.style.reduceMotion)
-            handlePullToRefresh()
-        }
+        pullRefreshTriggerState.reset()
         if !decelerate {
             setFastScrollSuppressed(false, immediate: true)
         }

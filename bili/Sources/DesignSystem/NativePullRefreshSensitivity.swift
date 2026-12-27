@@ -19,11 +19,13 @@ nonisolated enum NativePullRefreshSensitivity: String, CaseIterable, Identifiabl
     }
 
     /// Custom pull-down trigger depth in points; `nil` delegates completely to UIKit's built-in threshold.
+    /// Both shortened thresholds stay strictly above UIRefreshControl's 60pt resting height so releasing
+    /// remains naturally overscrolled and UIKit's own spring bounce settles smoothly without fighting `setContentOffset`.
     var triggerDistance: CGFloat? {
         switch self {
         case .systemDefault: nil
-        case .sensitive: 72
-        case .ultraSensitive: 52
+        case .sensitive: 80
+        case .ultraSensitive: 64
         }
     }
 
@@ -41,7 +43,9 @@ nonisolated enum NativePullRefreshDragEvent: Equatable, Sendable {
 }
 
 nonisolated struct NativePullRefreshTriggerState: Equatable, Sendable {
-    static let disarmRatio: CGFloat = 0.72
+    /// Minimum pull depth at finger release matching UIRefreshControl's resting 60pt height so the
+    /// scroll view is always naturally overscrolled past `-adjustedContentInset.top` when settling.
+    static let minimumReleasePullDistance: CGFloat = 60
 
     private(set) var isArmedForRelease = false
 
@@ -64,7 +68,7 @@ nonisolated struct NativePullRefreshTriggerState: Equatable, Sendable {
             return .none
         }
         if isArmedForRelease {
-            if pullDistance < threshold * Self.disarmRatio {
+            if pullDistance < Self.minimumReleasePullDistance {
                 isArmedForRelease = false
             }
             return .none
@@ -76,8 +80,7 @@ nonisolated struct NativePullRefreshTriggerState: Equatable, Sendable {
         return .none
     }
 
-    /// Consumes the armed trigger once the user lifts their finger so `UIRefreshControl.beginRefreshing()`
-    /// runs cleanly outside the active pan gesture with zero mid-drag inset snap.
+    /// Consumes the armed trigger at finger release (`scrollViewWillEndDragging` / `panGesture.ended`).
     mutating func consumeReleaseTrigger(
         pullDistance: CGFloat,
         isRefreshing: Bool,
@@ -86,10 +89,10 @@ nonisolated struct NativePullRefreshTriggerState: Equatable, Sendable {
         let wasArmed = isArmedForRelease
         isArmedForRelease = false
         guard wasArmed,
-            let threshold = sensitivity.triggerDistance,
+            sensitivity.triggerDistance != nil,
             !isRefreshing,
             pullDistance.isFinite,
-            pullDistance >= threshold * Self.disarmRatio
+            pullDistance >= Self.minimumReleasePullDistance
         else {
             return false
         }
@@ -98,28 +101,6 @@ nonisolated struct NativePullRefreshTriggerState: Equatable, Sendable {
 
     mutating func reset() {
         isArmedForRelease = false
-    }
-}
-
-@MainActor enum NativePullRefreshReleaseTrigger {
-    static func beginRefreshingSmoothly(
-        in scrollView: UIScrollView,
-        refreshControl: UIRefreshControl,
-        reduceMotion: Bool
-    ) {
-        let releaseOffset = scrollView.contentOffset
-        refreshControl.beginRefreshing()
-        // If UIKit synchronously shifted contentOffset when adjusting inset for refreshControl,
-        // restore the exact release offset on this frame to avoid a 1-frame jump, then glide smoothly.
-        if abs(scrollView.contentOffset.y - releaseOffset.y) > 0.5 {
-            scrollView.setContentOffset(releaseOffset, animated: false)
-        }
-        let restingRefreshOffsetY = -scrollView.adjustedContentInset.top
-        if abs(scrollView.contentOffset.y - restingRefreshOffsetY) > 0.5 {
-            scrollView.setContentOffset(
-                CGPoint(x: releaseOffset.x, y: restingRefreshOffsetY),
-                animated: !reduceMotion)
-        }
     }
 }
 
@@ -275,10 +256,9 @@ private struct NativePullRefreshSensitivityObserverView: UIViewRepresentable {
             sensitivity: sensitivity
         )
         guard shouldTrigger else { return }
-        NativePullRefreshReleaseTrigger.beginRefreshingSmoothly(
-            in: scrollView,
-            refreshControl: refreshControl,
-            reduceMotion: UIAccessibility.isReduceMotionEnabled)
+        // Let UIRefreshControl expand adjustedContentInset.top synchronously (+60pt) while keeping
+        // the current overscrolled offset untouched so UIKit's native spring settles without fighting.
+        refreshControl.beginRefreshing()
         refreshControl.sendActions(for: .valueChanged)
     }
 

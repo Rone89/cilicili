@@ -15,12 +15,12 @@ import XCTest
         XCTAssertFalse(state.isArmedForRelease)
         XCTAssertFalse(state.consumeReleaseTrigger(pullDistance: 120, isRefreshing: false, sensitivity: .systemDefault))
 
-        // Sensitive arms once at 72pt and not below.
+        // Sensitive arms once at 80pt and not below.
         XCTAssertEqual(
-            state.evaluateDrag(pullDistance: 71.5, isDragging: true, isRefreshing: false, sensitivity: .sensitive),
+            state.evaluateDrag(pullDistance: 79.5, isDragging: true, isRefreshing: false, sensitivity: .sensitive),
             .none)
         XCTAssertEqual(
-            state.evaluateDrag(pullDistance: 72, isDragging: true, isRefreshing: false, sensitivity: .sensitive),
+            state.evaluateDrag(pullDistance: 80, isDragging: true, isRefreshing: false, sensitivity: .sensitive),
             .armed)
         XCTAssertTrue(state.isArmedForRelease)
 
@@ -30,16 +30,16 @@ import XCTest
             .none)
 
         // Releasing while armed triggers once and disarms.
-        XCTAssertTrue(state.consumeReleaseTrigger(pullDistance: 80, isRefreshing: false, sensitivity: .sensitive))
+        XCTAssertTrue(state.consumeReleaseTrigger(pullDistance: 82, isRefreshing: false, sensitivity: .sensitive))
         XCTAssertFalse(state.isArmedForRelease)
-        XCTAssertFalse(state.consumeReleaseTrigger(pullDistance: 80, isRefreshing: false, sensitivity: .sensitive))
+        XCTAssertFalse(state.consumeReleaseTrigger(pullDistance: 82, isRefreshing: false, sensitivity: .sensitive))
 
-        // Ultra-sensitive arms at 52pt.
+        // Ultra-sensitive arms at 64pt (above UIRefreshControl's 60pt resting height).
         XCTAssertEqual(
-            state.evaluateDrag(pullDistance: 51.9, isDragging: true, isRefreshing: false, sensitivity: .ultraSensitive),
+            state.evaluateDrag(pullDistance: 63.5, isDragging: true, isRefreshing: false, sensitivity: .ultraSensitive),
             .none)
         XCTAssertEqual(
-            state.evaluateDrag(pullDistance: 52, isDragging: true, isRefreshing: false, sensitivity: .ultraSensitive),
+            state.evaluateDrag(pullDistance: 64, isDragging: true, isRefreshing: false, sensitivity: .ultraSensitive),
             .armed)
     }
 
@@ -52,19 +52,19 @@ import XCTest
             .none)
         XCTAssertFalse(state.isArmedForRelease)
 
-        // Arming and pushing back up cancels before release.
+        // Arming and pushing back up below 60pt cancels before release.
         XCTAssertEqual(
-            state.evaluateDrag(pullDistance: 60, isDragging: true, isRefreshing: false, sensitivity: .ultraSensitive),
+            state.evaluateDrag(pullDistance: 66, isDragging: true, isRefreshing: false, sensitivity: .ultraSensitive),
             .armed)
         XCTAssertEqual(
-            state.evaluateDrag(pullDistance: 20, isDragging: true, isRefreshing: false, sensitivity: .ultraSensitive),
+            state.evaluateDrag(pullDistance: 40, isDragging: true, isRefreshing: false, sensitivity: .ultraSensitive),
             .none)
         XCTAssertFalse(state.isArmedForRelease)
-        XCTAssertFalse(state.consumeReleaseTrigger(pullDistance: 20, isRefreshing: false, sensitivity: .ultraSensitive))
+        XCTAssertFalse(state.consumeReleaseTrigger(pullDistance: 40, isRefreshing: false, sensitivity: .ultraSensitive))
 
         // If UIKit natively begins refreshing during a deep drag, release must not double-trigger.
         XCTAssertEqual(
-            state.evaluateDrag(pullDistance: 60, isDragging: true, isRefreshing: false, sensitivity: .ultraSensitive),
+            state.evaluateDrag(pullDistance: 66, isDragging: true, isRefreshing: false, sensitivity: .ultraSensitive),
             .armed)
         XCTAssertEqual(
             state.evaluateDrag(pullDistance: 120, isDragging: true, isRefreshing: true, sensitivity: .ultraSensitive),
@@ -133,9 +133,8 @@ import XCTest
 
         try await Task.sleep(for: .milliseconds(150))
 
-        // Verify release trigger smoothly begins refreshing and fires SwiftUI's `.refreshable` closure once.
-        NativePullRefreshReleaseTrigger.beginRefreshingSmoothly(
-            in: scrollView, refreshControl: refreshControl, reduceMotion: true)
+        // Verify release trigger begins refreshing and fires SwiftUI's `.refreshable` closure once.
+        refreshControl.beginRefreshing()
         refreshControl.sendActions(for: .valueChanged)
 
         for _ in 0..<20 {
@@ -181,25 +180,26 @@ import XCTest
         XCTAssertEqual(valueChangedCount, 0)
         XCTAssertFalse(refreshControl.isRefreshing)
 
-        // Dragging below 72pt -> must not arm or trigger on release.
+        // Dragging below 80pt -> must not arm or trigger on release.
         scrollView.stubbedIsDragging = true
-        scrollView.contentOffset = CGPoint(x: 0, y: -60)
+        scrollView.contentOffset = CGPoint(x: 0, y: -70)
         scrollView.stubbedIsDragging = false
         observer.handleDragEnded()
         XCTAssertEqual(valueChangedCount, 0)
         XCTAssertFalse(refreshControl.isRefreshing)
 
-        // Dragging to 74pt -> arms, but MUST NOT call beginRefreshing() mid-drag (avoids inset jump!).
+        // Dragging to 84pt -> arms, but MUST NOT call beginRefreshing() mid-drag (avoids inset jump!).
         scrollView.stubbedIsDragging = true
-        scrollView.contentOffset = CGPoint(x: 0, y: -74)
+        scrollView.contentOffset = CGPoint(x: 0, y: -84)
         XCTAssertEqual(valueChangedCount, 0)
         XCTAssertFalse(refreshControl.isRefreshing)
 
-        // Finger lifts -> triggers cleanly once!
+        // Finger lifts -> triggers cleanly once without shifting contentOffset synchronously!
         scrollView.stubbedIsDragging = false
         observer.handleDragEnded()
         XCTAssertEqual(valueChangedCount, 1)
         XCTAssertTrue(refreshControl.isRefreshing)
+        XCTAssertEqual(scrollView.contentOffset.y, -84, accuracy: 0.5)
 
         // Releasing again while already refreshing does not double-trigger.
         observer.handleDragEnded()
