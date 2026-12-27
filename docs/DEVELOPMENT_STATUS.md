@@ -4,9 +4,9 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前版本 `2.3`（Build `1323` 本地提交待推；远端 `origin/main` 为 Build `1322` `2ac2f5f5`）
-- **最新已发布版本**：`2.3`（Build `1305`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3
-- **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.70 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`60b910497b24b0b9c64dfa55663e475656891d007b2841ca8ada8216b93d858c`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前版本 `2.3.1`（Build `1324`，已发布正式 Release `v2.3.1` 并同步 `origin/main`）
+- **最新已发布版本**：`2.3.1`（Build `1324`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.1
+- **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）
 - **开发环境与约束**：
   - Xcode `27.1`，共享缓存 `build/DerivedData/Xcode-27`（通过 `python3 Scripts/build-cache.py run -- ...` 持锁复用）
   - 默认本地测试模拟器：`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）；`iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）仅在明确要求测试 Duo 时使用
@@ -15,10 +15,15 @@
 
 ---
 
-## 近期开发与发版记录（v2.0.3 – v2.3）
+## 近期开发与发版记录（v2.0.3 – v2.3.1）
 
-### Duo 外屏联合投稿贯穿与宽屏两行布局修复（2026-12-28，2.3 Build 1323 · 分支 `main` 本地提交）
-- **分支与基线**　直接基于 `main`（`2ac2f5f5`，Build `1322`）开发并本地提交，6 项构建配置同步递进至 `2.3`（Build `1323`），未推送远端。
+### 发布 GitHub Release v2.3.1（2026-12-28，2.3.1 Build 1324）
+- **发布**　在 `main` 提交 `c30b6f96`（将 6 项构建配置同步升至 `MARKETING_VERSION = 2.3.1`、`CURRENT_PROJECT_VERSION = 1324`）上创建并推送带注标签 `v2.3.1`（`Release v2.3.1 (Build 1324)`），发布正式 GitHub Release（`Latest`）：https://github.com/Rone89/cilicili/releases/tag/v2.3.1 。
+- **产物**　通过共享缓存构建 `bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID `com.rayc.cilicili`，SHA-256 `eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）并打包源码归档 `cilicili-v2.3.1-source.zip`（`20.36 MiB`，SHA-256 `7d097d0bb2822af27d58173b952119c04cd4a1a916f13176e338ac9cfbbf02fe`），连同各自 `.sha256` 文件全部上传完毕。
+- **更新范围与待验**　汇总 `v2.3..v2.3.1` 共 `35` 次提交（Build `1306`–`1324`：视频播放页 UI 与无障碍精修、站内转发与删除自己动态、全局播放模式与返回应用续播、原生下拉刷新灵敏度、双播放页联合投稿 UP 主及 Duo 外屏贯穿/宽屏两行适配、PR #106 点播加载恢复与 PR #108 横屏对齐）。真机 `RCe2027` 当前仍为 `2.3`（Build `1322`），Build `1324` 正式包待真机安装验收。
+
+### Duo 外屏联合投稿贯穿与宽屏两行布局修复（2026-12-28，2.3 Build 1323 · 已合入 `v2.3.1`）
+- **分支与基线**　在 `main` 提交 `f02b1f0a` 完成修复并推送至 `origin/main`（随 `v2.3.1` 一并发布）。
 - **已实现**　① **Duo 外屏联合投稿行贯穿屏幕**（`VideoDetailRelatedCollectionViewHost.swift`、`VideoDetailActionsNativeCollectionViewCell.swift`、`VideoDetailInfoAndActionStrip.swift`）：为 `UICollectionViewCompositionalLayout` 的 `.summary` 区段显式设置 `section.contentInsetsReference = .none`，避免 Duo 外屏右侧竖栏产生的 `safeAreaInsets.right` 缩窄 `.summary` cell 宽度并裁切 `coAuthorStripView` 及其触控区；同时在 `VideoDetailActionsNativeCollectionViewCell` 中以 `max(contentView.bounds.width, layout.contentWidth + layout.inset * 2)` 兜底全宽，SwiftUI 回退路径改读 `@Environment(\.videoDetailStandardHorizontalInset)` 消除硬编码边距；② **Duo 内屏横屏 / iPad 横屏联合投稿分两行显示**（`VideoDetailActionsNativeCollectionViewCell.swift`、`VideoDetailInfoAndActionStrip.swift`）：在宽屏 `usesWideOwnerStrip` 模式下，当视频为联合投稿（`model.isCoAuthored`）时，不再与操作按钮挤在同一行，而是拆为第一行全宽贯穿联合投稿横滑条（`horizontalInsets = (0, inset, 0, inset)`）+ 第二行点赞/投币/收藏/转发/更多/弹幕操作按钮（间距 `VideoDetailSummarySpacingPolicy.compactOwnerToActions`）；单 UP 视频保持原有单行宽屏布局不变；③ `biliTests/VideoDetailCoAuthorTests.swift` 新增 Duo 内屏横屏分栏宽列（`671pt`）两行拆分 vs 单 UP 单行、以及 Duo 外屏（`466pt`）全宽贯穿布局断言。
 - **已验证**　在 `iPhone Duo`（iOS 27.1）串行回归 `VideoDetailCoAuthorTests`（6/6）与 `VideoDetailOwnerMenuTests`（6/6）共 **12/12 通过（0 失败）**，并将 Debug Build `1323`（`cc.bili`）安装并拉起至 `iPhone Duo` 模拟器。
 - **待验证**　待用户在 `iPhone Duo` 模拟器实测验证外屏多 UP 联合投稿行贯穿屏幕与内屏横屏两行布局观感；真机 `RCe2027` 当前仍为 Build `1322`（`2ac2f5f5`），尚未安装 Build `1323` 或推送至 GitHub。
