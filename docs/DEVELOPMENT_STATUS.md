@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1291`，已完成第十轮 P0（Build `1283`–`1285`）、P2 去重（Build `1286`–`1287`）与四座超大文件拆分（Build `1288`–`1291`），未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1293`，已完成第十轮 P0（Build `1283`–`1285`）、P2 去重（Build `1286`–`1287`）与全部 8 座 2,000+ 行级生产大文件拆分（Build `1288`–`1293`，全仓 ≥2,000 行生产文件归零），未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,13 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-27：第十轮收尾全部 ≥2,000 行生产大文件归零，Build 1292 – 1293）
+- **分支与提交**　`main`，基于 `5a38c436` 完成最后两批无损按域拆分本地提交（主代理全程直接开发与验收，未推送远端）：
+  - **`cc3032a2`（Build `1292`）**：拆分播放器双核——`PlayerRenderingEngine.swift`（2,137 行 → 4 文件：`PlayerRenderingEngine` 403、`PlayerMetricsAndDiagnosticsLog` 440、`PlayerPerformanceModelsAndFormatter` 421、`PlayerPerformanceStore` 880）与 `AVPlayerHLSBridgeEngine.swift`（1,999 行 → 5 文件：`AVPlayerHLSBridgeEngine` 411、`+SurfaceAndRecovery` 443、`+PlaybackAndSeeking` 459、`+FrameSamplingAndBuffering` 430、`+ObservationAndReadiness` 305）。
+  - **`1083d2b1`（Build `1293`）**：拆分首页与详情最后两座 2,000+ 行大文件——`HomeFeedNativeCollectionViewCells.swift`（2,112 行 → 5 文件：`HomeFeedNativeStyleAndLayout` 321、`HomeFeedNativeCoverAndCellBase` 372、`HomeFeedNativeCollectionViewCells` 538、`HomeFeedNativeAuxiliaryCells` 674、`HomeFeedNativeContextMenuBuilder` 217）与 `VideoDetailSwiftUIContainer.swift`（2,000 行 → 4 文件：`VideoDetailSwiftUIContainerModel` 646、`+BindingsAndSheetDriver` 469、`VideoDetailSwiftUIContainer` 431、`VideoDetailSwiftUIContainerViewController` 473）。
+- **已验证**　两批均通过 arm64 模拟器 Release `build` 与 Debug `build-for-testing`（全仓 Release 仍仅剩 6 条既有 API 弃用告警，18 个拆分文件 **0 警告**）；`iPhone Duo`（iOS 27.1）串行实跑：Build `1292` 19 套播放器/恢复/音频/性能关联单测 **207/207 通过**，Build `1293` 6 套首页卡片/详情容器/TabBar 关联单测 **168/168 通过**（1 项 iPad 专用跳过，**0 失败、0 视图更新期发布警告**）。全仓 `>= 2,000` 行生产文件由 **7 个彻底降至 0 个**（仅剩 1 个 `#if DEBUG` 测试夹具 `UITestFixtureRootView.swift`）。
+- **待办**　Build `1293` 尚未安装至真机 `RCe2027` 集中验收（机上当前为 Build `1285`），亦尚未在 Build `1293` 执行全量 `biliTests` 回归；后续可按需继续拆分 1,800–1,996 行次级大文件、安装真机或推送发版。
 
 ### 本轮更新（2026-12-27：第十轮详情页两大壳体拆分 `VideoDetailShellContentView` 与 `PortraitFeedViews`，Build 1290 – 1291）
 - **分支与提交**　`main`，基于 `a9e5ea57` 完成两批无损拆分本地提交（由主代理全程直接开发与验收，未推送远端）：
