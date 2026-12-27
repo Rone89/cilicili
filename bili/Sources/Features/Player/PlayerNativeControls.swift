@@ -63,7 +63,7 @@ nonisolated struct PlayerNativeControlMetrics: Equatable {
     var horizontalEdgeInset: CGFloat = 20
     var maxChromeWidth: CGFloat? = nil
     static let portrait = PlayerNativeControlMetrics(
-        controlHeight: 34, progressControlHeight: 26, sliderVisualScale: 0.90, iconSize: 15,
+        controlHeight: 36, progressControlHeight: 26, sliderVisualScale: 0.90, iconSize: 15.5,
         timeFont: .caption.monospacedDigit(), stackSpacing: 6, groupSpacing: 12, controlSpacing: 10, timeLabelWidth: 108,
         qualityButtonMaxWidth: 112, qualityHorizontalPadding: 9)
     static let livePortrait = PlayerNativeControlMetrics(
@@ -115,13 +115,13 @@ nonisolated struct PlayerNativeControlMetrics: Equatable {
         }
         if width >= 414 {
             return PlayerNativeControlMetrics(
-                controlHeight: isLive ? 36 : 34, progressControlHeight: 26, sliderVisualScale: 0.90, iconSize: 15,
+                controlHeight: 36, progressControlHeight: 26, sliderVisualScale: 0.90, iconSize: 15.5,
                 timeFont: .caption.monospacedDigit(), stackSpacing: 6, groupSpacing: 12, controlSpacing: 10,
                 timeLabelWidth: 108, qualityButtonMaxWidth: 112, qualityHorizontalPadding: 9)
         }
         return PlayerNativeControlMetrics(
-            controlHeight: isLive ? 34 : 32, progressControlHeight: 24, sliderVisualScale: 0.86, iconSize: 14,
-            timeFont: .caption2.monospacedDigit(), stackSpacing: 6, groupSpacing: 10, controlSpacing: 12,
+            controlHeight: 36, progressControlHeight: 24, sliderVisualScale: 0.86, iconSize: 15,
+            timeFont: .caption2.monospacedDigit(), stackSpacing: 6, groupSpacing: 10, controlSpacing: 10,
             timeLabelWidth: 104, qualityButtonMaxWidth: 68, qualityHorizontalPadding: 8, horizontalEdgeInset: 16)
     }
     func sized(controlHeight: CGFloat, iconSize: CGFloat) -> PlayerNativeControlMetrics {
@@ -308,6 +308,7 @@ struct PlayerNativeEdgeTimestampLabel: View {
         case current
         case duration
     }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var clock: PlayerPlaybackClock
     let metrics: PlayerNativeControlMetrics
     let kind: Kind
@@ -322,8 +323,10 @@ struct PlayerNativeEdgeTimestampLabel: View {
     var body: some View {
         Text(displayText).font(metrics.timeFont.weight(isEmphasized ? .semibold : .medium))
             .foregroundStyle(Color.white.opacity(isEmphasized ? 1.0 : 0.88))
+            .scaleEffect(isEmphasized ? 1.08 : 1.0)
             .shadow(color: .black.opacity(0.45), radius: 2, y: 1).lineLimit(1).fixedSize(horizontal: true,
                 vertical: false)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: isEmphasized)
             .allowsHitTesting(false).accessibilityLabel(kind == .current ? "当前时间 \(displayText)" : "总时长 \(displayText)")
     }
 }
@@ -397,9 +400,8 @@ struct PlayerPortraitFeedEntrySymbol: View {
 }
 
 nonisolated enum PlayerPortraitFeedEntryLayoutPolicy {
-    /// With the extra button the row tightens its gaps, so it fits a 375 pt wide iPhone with the quality and
-    /// subtitle controls showing.
-    static let maximumRowSpacing: CGFloat = 8
+    /// Keep >= 10 pt gap so 36 pt buttons with 44 pt expanded hit targets never overlap on narrow iPhones.
+    static let maximumRowSpacing: CGFloat = 10
     static func rowSpacing(controlSpacing: CGFloat, showsEntry: Bool) -> CGFloat {
         showsEntry ? min(controlSpacing, maximumRowSpacing) : controlSpacing
     }
@@ -759,8 +761,9 @@ nonisolated enum PlayerNativeProgressTrackStylePolicy {
 }
 
 struct PlayerNativeProgressSlider: View {
-    static let bottomEdgeIdleTrackHeight: CGFloat = 8.0
-    static let bottomEdgeEditingTrackHeight: CGFloat = 13.0
+    static let bottomEdgeIdleTrackHeight: CGFloat = 4.0
+    static let bottomEdgeHighContrastIdleTrackHeight: CGFloat = 5.0
+    static let bottomEdgeEditingTrackHeight: CGFloat = 10.0
     static let bottomEdgeLayoutHeight: CGFloat = 28.0
     static let bottomEdgeHitHeight: CGFloat = 44.0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -787,6 +790,11 @@ struct PlayerNativeProgressSlider: View {
     private var trackHeight: CGFloat {
         if usesCompactTrack, style == .bottomEdgeHairline {
             return isVisuallyEditing ? 8.0 : 3.5
+        }
+        if style == .bottomEdgeHairline, !isVisuallyEditing,
+            reduceTransparency || colorSchemeContrast == .increased
+        {
+            return Self.bottomEdgeHighContrastIdleTrackHeight
         }
         return Self.resolvedTrackHeight(for: style, isEditing: isVisuallyEditing, sliderVisualScale: sliderVisualScale)
     }

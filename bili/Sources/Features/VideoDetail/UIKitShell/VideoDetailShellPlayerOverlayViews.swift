@@ -1523,7 +1523,7 @@ private struct VideoDetailFullscreenStatusBarView: View {
                 Text(title).font(.system(size: metrics.controlHeight >= 40 ? 14 : 13, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.98)).lineLimit(1).truncationMode(.tail).shadow(
                         color: .black.opacity(0.45), radius: 2, y: 1
-                    ).padding(.horizontal, 12).frame(height: capsuleHeight).biliPlayerLegibleClearGlass(
+                    ).padding(.horizontal, 12).frame(height: capsuleHeight).biliPlayerClearGlass(
                         interactive: false, in: Capsule()
                     ).allowsHitTesting(false)
             }

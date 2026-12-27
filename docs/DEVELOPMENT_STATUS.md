@@ -17,6 +17,12 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.3）
 
+### 视频播放页 UI 优化（2026-12-27，2.3 Build 1306 · worktree `feat/video-player-ui-polish`）
+- **分支与工作树**　在独立 worktree `.worktrees/video-player-ui-polish`（分支 `feat/video-player-ui-polish`，基于 `c3c11b59`）完成用户精选的 10 项 Apple HIG + Taste 优化（保留竖屏投屏钮、原有三连圆钮角标样式与计数格式），同步递增 6 项构建配置至 `1306`。未推送远端、未合并主分支。
+- **已实现**　① 色彩无障碍校准（`ThemeAndFormatters.swift`）：樱花粉亮色文本校准至 `#C82860`（5.74:1）、主按钮填充校准至 `#D9386E`（配白字 4.91:1）、深色文本校准至 `#FF6B98`（6.41:1）；② 暂停折叠迷你条（`VideoDetailPausedCollapsedBar.swift`）按钮热区升至 `44×44 pt` 且标题/副标接入 Dynamic Type 防裁切；③ 播放器浮层（`PlayerNativeControls.swift` / `BiliPlayerSurfaceOverlayLayer.swift` / `VideoDetailShellPlayerOverlayViews.swift`）：底部进度条静息收细 `8→4 pt`、拖动弹簧膨胀至 `10 pt` 并放大时间码，底缘暗晕增强至 `0→58%` 保护亮画面 Clear 玻璃可读性，横屏顶栏标题与时间·电量统一 Clear 玻璃材质，竖屏控条按钮升至 `36 pt` 且间距 `≥ 10 pt` 消除热区重叠；④ 详情内容区（`VideoDetailInfoNativeCollectionViewCell.swift` / `VideoDetailActionsNativeCollectionViewCell.swift` / `VideoDetailInfoAndActionStrip.swift` / `VideoDetailView.swift`）：竖屏新增独立创作者身份栏（36 pt 头像 + 昵称 + 粉丝副标 + 单点关注主按钮），标题元信息行恢复纯净，下方保留 4 钮圆形三连+角标行不重复头像；⑤ 合集/分P 卡片（`VideoDetailCompactEntryNativeCollectionViewCell.swift`）去掉冗余「合集」前缀与 `>` 箭头、进度改为胶囊徽章、上下集步进热区扩至 `44×44 pt`；⑥ 相关推荐（`VideoDetailRelatedSectionAndActions.swift` / `VideoDetailRelatedCollectionViewHost.swift`）去除行间细灰分割线并改为 `12 pt` 垂直留白与 `10 pt` 连续圆角封面；⑦ 播放设置（`VideoDetailPlaybackSettingsMenu.swift`）将 8 宫格拆为高频 4 格 + 「小窗与画面」分组，并将「应用外画中画 / 应用内小窗」润色为「系统画中画 / 返回变小窗」。同步更新并补齐 `AppleHIGPartOneAccessibilityTests`、`PlayerFormalPlaybackConfigurationTests` 与 `VideoDetailOwnerMenuTests` 回归断言。
+- **已验证（编译与静态检查）**　通用 iOS 模拟器 `Debug` `build-for-testing` 与 `git diff --check` 通过（`** TEST BUILD SUCCEEDED **`，全部 13 个改动生产文件 **0 新增编译/Swift 6 告警**）。
+- **待验（测试与真机）**　本机无默认 `iPhone 18 Pro Max`（iOS 27.0）模拟器，遵循纪律未擅自在 `iPhone Duo`（iOS 27.1）执行 XCTest；待用户授权后运行关联单测套件或通过 `make device-install` 安装至真机 `RCe2027` 验收明暗画面、横竖屏与动态字体观感。
+
 ### 发布 GitHub Release v2.3（2026-12-27，2.3 Build 1305）
 - **发布**　在 `main` 提交 `c64f5d25` 上创建并推送带注标签 `v2.3`（`Release v2.3 (Build 1305)`），发布正式 GitHub Release（`Latest`）：https://github.com/Rone89/cilicili/releases/tag/v2.3 。未修改应用代码或构建号。
 - **产物**　本地构建 `bili-release-unsigned.ipa`（`25.70 MiB`，Bundle ID `com.rayc.cilicili`，SHA-256 `60b910497b24b0b9c64dfa55663e475656891d007b2841ca8ada8216b93d858c`）与源码归档包 `cilicili-v2.3-source.zip`（`20.30 MiB`，SHA-256 `af54418003f30c01d2b43655fe9c2294f1de2205317990fcbe6b4c249eee5e30`），连同各自 `.sha256` 文件全部上传完毕。

@@ -24,10 +24,10 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertFalse(PlayerNativeProgressStyle.standard.usesEdgeToEdgeBottomAlignment)
         XCTAssertEqual(
             PlayerNativeProgressSlider.resolvedTrackHeight(
-                for: .bottomEdgeHairline, isEditing: false, sliderVisualScale: 0.82), 8.0, accuracy: 0.001)
+                for: .bottomEdgeHairline, isEditing: false, sliderVisualScale: 0.82), 4.0, accuracy: 0.001)
         XCTAssertEqual(
             PlayerNativeProgressSlider.resolvedTrackHeight(
-                for: .bottomEdgeHairline, isEditing: true, sliderVisualScale: 0.82), 13.0, accuracy: 0.001)
+                for: .bottomEdgeHairline, isEditing: true, sliderVisualScale: 0.82), 10.0, accuracy: 0.001)
         XCTAssertEqual(PlayerNativeProgressSlider.bottomEdgeLayoutHeight, 28.0, accuracy: 0.001)
         XCTAssertEqual(PlayerNativeProgressSlider.bottomEdgeHitHeight, 44.0, accuracy: 0.001)
         XCTAssertEqual(
@@ -79,18 +79,18 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         let duoCover = PlayerNativeControlMetrics.adaptive(
             for: CGSize(width: 381, height: 214), horizontalSizeClass: .compact, verticalSizeClass: .regular,
             isFullscreen: false)
-        XCTAssertEqual(duoCover.controlHeight, 32)
+        XCTAssertEqual(duoCover.controlHeight, 36)
         XCTAssertEqual(duoCover.horizontalEdgeInset, 16)
         XCTAssertNil(duoCover.maxChromeWidth)
         let compactPhone = PlayerNativeControlMetrics.adaptive(
             for: CGSize(width: 390, height: 220), horizontalSizeClass: .compact, verticalSizeClass: .regular,
             isFullscreen: false)
-        XCTAssertEqual(compactPhone.controlHeight, 32)
+        XCTAssertEqual(compactPhone.controlHeight, 36)
         XCTAssertEqual(compactPhone.horizontalEdgeInset, 16)
         let proMaxInline = PlayerNativeControlMetrics.adaptive(
             for: CGSize(width: 440, height: 248), horizontalSizeClass: .compact, verticalSizeClass: .regular,
             isFullscreen: false)
-        XCTAssertEqual(proMaxInline.controlHeight, 34)
+        XCTAssertEqual(proMaxInline.controlHeight, 36)
         XCTAssertEqual(proMaxInline.horizontalEdgeInset, 20)
         let portraitFullscreen = PlayerNativeControlMetrics.adaptive(
             for: CGSize(width: 440, height: 956), horizontalSizeClass: .compact, verticalSizeClass: .regular,

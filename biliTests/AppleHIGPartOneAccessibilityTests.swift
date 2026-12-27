@@ -72,14 +72,27 @@ final class AppleHIGPartOneAccessibilityTests: XCTestCase {
             let filledDarkColor = AppThemeTintColor.filledSurfaceUIColor(for: preset.hex).resolvedColor(with: darkTraits)
             let filledHCColor = AppThemeTintColor.filledSurfaceUIColor(for: preset.hex).resolvedColor(
                 with: lightHighContrastTraits)
-            XCTAssertEqual(filledLightColor, lightColor, "\(preset.name) normal light tint and fill should stay unified")
-            XCTAssertEqual(filledDarkColor, darkColor, "\(preset.name) normal dark tint and fill should stay unified")
-            XCTAssertGreaterThanOrEqual(
-                AppThemeTintColor.wcagContrastRatio(between: .white, and: filledLightColor), 3.5,
-                "\(preset.name) white text on normal light filled below UI floor")
-            XCTAssertGreaterThanOrEqual(
-                AppThemeTintColor.wcagContrastRatio(between: .white, and: filledDarkColor), 3.1,
-                "\(preset.name) white text on normal dark filled below large-text AA floor")
+            if preset.hex == AppThemeTintColor.defaultHex {
+                XCTAssertGreaterThanOrEqual(
+                    ratioLightWhite, 4.5, "\(preset.name) light text on white should meet WCAG AA 4.5:1")
+                XCTAssertGreaterThanOrEqual(
+                    ratioLightGrouped, 4.5, "\(preset.name) light text on grouped background should meet WCAG AA 4.5:1")
+                XCTAssertGreaterThanOrEqual(
+                    AppThemeTintColor.wcagContrastRatio(between: .white, and: filledLightColor), 4.5,
+                    "\(preset.name) white text on light filled CTA should meet WCAG AA 4.5:1")
+                XCTAssertGreaterThanOrEqual(
+                    AppThemeTintColor.wcagContrastRatio(between: .white, and: filledDarkColor), 4.5,
+                    "\(preset.name) white text on dark filled CTA should meet WCAG AA 4.5:1")
+            } else {
+                XCTAssertEqual(filledLightColor, lightColor, "\(preset.name) normal light tint and fill should stay unified")
+                XCTAssertEqual(filledDarkColor, darkColor, "\(preset.name) normal dark tint and fill should stay unified")
+                XCTAssertGreaterThanOrEqual(
+                    AppThemeTintColor.wcagContrastRatio(between: .white, and: filledLightColor), 3.5,
+                    "\(preset.name) white text on normal light filled below UI floor")
+                XCTAssertGreaterThanOrEqual(
+                    AppThemeTintColor.wcagContrastRatio(between: .white, and: filledDarkColor), 3.1,
+                    "\(preset.name) white text on normal dark filled below large-text AA floor")
+            }
             XCTAssertGreaterThanOrEqual(
                 AppThemeTintColor.wcagContrastRatio(between: .white, and: filledHCColor), 4.5,
                 "\(preset.name) white text on high-contrast filled failed WCAG AA")

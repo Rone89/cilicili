@@ -110,4 +110,29 @@ import XCTest
         XCTAssertEqual(runtime.commentBodyCollapseLineLimit, library.commentBodyCollapseLineLimit)
         XCTAssertEqual(runtime.commentInlineReplyExpandThreshold, library.commentInlineReplyExpandThreshold)
     }
+    @MainActor func testVideoPlayerUIPolishLayoutAndAccessibilityInvariants() {
+        XCTAssertGreaterThanOrEqual(VideoDetailNativeCompactEntryLayoutCalculator.stepButtonTouchSide, 44)
+        XCTAssertEqual(VideoDetailRelatedStyle.rowVerticalPadding, 6)
+        XCTAssertEqual(VideoDetailRelatedStyle.coverCornerRadius, 10)
+        XCTAssertGreaterThanOrEqual(PlayerControlEdgeScrimPolicy.bottomMaxOpacity, 0.55)
+        XCTAssertGreaterThanOrEqual(PlayerPortraitFeedEntryLayoutPolicy.maximumRowSpacing, 10)
+
+        let compactActions = VideoDetailCompactFourActionStripLayout(contentWidth: 353)
+        XCTAssertEqual(compactActions.contentGroupWidth, 353, accuracy: 0.001)
+        XCTAssertGreaterThan(compactActions.actionSpacing, 20)
+
+        let placeholderModel = VideoDetailActionStripModel(
+            owner: VideoOwner(mid: 7, name: "测试UP", face: nil), ownerFanCountText: "粉丝 -",
+            canFavorite: true, shareURL: nil, shareSubject: "", shareMessage: "", contentWidth: 353,
+            isFollowing: false, isLiked: false, isCoined: false, isFavorited: false, coinCount: 0,
+            isMutatingLike: false, isMutatingCoin: false, isMutatingFavorite: false, isMutatingFollow: false)
+        XCTAssertNil(placeholderModel.displayOwnerFanSubtitle)
+
+        let populatedModel = VideoDetailActionStripModel(
+            owner: VideoOwner(mid: 7, name: "测试UP", face: nil), ownerFanCountText: "128万粉丝",
+            canFavorite: true, shareURL: nil, shareSubject: "", shareMessage: "", contentWidth: 353,
+            isFollowing: false, isLiked: false, isCoined: false, isFavorited: false, coinCount: 0,
+            isMutatingLike: false, isMutatingCoin: false, isMutatingFavorite: false, isMutatingFollow: false)
+        XCTAssertEqual(populatedModel.displayOwnerFanSubtitle, "128万粉丝")
+    }
 }

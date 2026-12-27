@@ -216,7 +216,6 @@ private struct VideoDetailInitialContent: View {
 }
 
 struct VideoDetailSummaryCard: View {
-    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
     let viewModel: VideoDetailViewModel
     let contentWidth: CGFloat
     let showsNetworkDiagnosticsButton: Bool
@@ -227,8 +226,6 @@ struct VideoDetailSummaryCard: View {
     let onShowCoinPicker: () -> Void
     var onOpenDanmakuComposer: (() -> Void)? = nil
     var body: some View {
-        let usesWideOwnerStrip = VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(
-            contentWidth: contentWidth, isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay)
         let actionHandlers = VideoDetailActionStripHandlers.make(
             viewModel: viewModel,
             onShowFavoriteFolders: onShowFavoriteFolders,
@@ -238,7 +235,7 @@ struct VideoDetailSummaryCard: View {
             if showsVideoInfo {
                 VideoDetailInfoBlock(
                     store: viewModel.descriptionRenderStore, defaultExpanded: defaultExpandDescription,
-                    hidesOwnerInMetadata: usesWideOwnerStrip, omitsExpandedContent: defaultExpandDescription,
+                    hidesOwnerInMetadata: true, omitsExpandedContent: defaultExpandDescription,
                     contentWidth: contentWidth)
             }
             VideoDetailActionStripContainer(

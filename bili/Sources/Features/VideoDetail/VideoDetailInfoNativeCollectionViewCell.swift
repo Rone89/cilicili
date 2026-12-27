@@ -225,8 +225,7 @@ struct VideoDetailExpandedContentLayout {
         let allowsCollapse = !defaultExpanded
         let effectiveExpanded = !allowsCollapse || isExpanded
         let presentation = VideoDetailInfoPresentation(store: store, isExpanded: effectiveExpanded)
-        let usesWideOwnerStrip = VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(
-            contentWidth: contentWidth, isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay)
+        _ = isDuoUnfoldedInnerDisplay
         let titleExceedsCollapsed =
             allowsCollapse && !presentation.hasExpandedContent
             ? titleExceedsCollapsedLineLimit(text: presentation.titleText, font: titleFont, width: contentWidth)
@@ -244,7 +243,7 @@ struct VideoDetailExpandedContentLayout {
         let titleRowHeight = max(titleHeight, canToggle ? chevronHeight : 0)
 
         let metaAttr = makeMetadataAttributedString(
-            presentation: presentation, hidesOwnerInMetadata: usesWideOwnerStrip,
+            presentation: presentation, hidesOwnerInMetadata: true,
             contentSizeCategory: contentSizeCategory)
         let metaY = titleRowHeight + titleMetaSpacing
         let metaHeight = max(ceil(captionFont.lineHeight), 18)
