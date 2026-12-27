@@ -209,40 +209,26 @@ struct VideoDetailSummaryBlock {
             descriptionStore: viewModel.descriptionRenderStore,
             defaultExpanded: runtimeSettings.defaultExpandDescriptionEnabled,
             commentTimestampJumpContext: viewModel.commentTimestampJumpContext)
+        let actionHandlers = VideoDetailActionStripHandlers.make(
+            viewModel: viewModel,
+            onShowFavoriteFolders: onShowFavoriteFolders,
+            onShowCoinPicker: onShowCoinPicker,
+            onOpenDanmakuComposer: onOpenDanmakuComposer)
         let nativeActionsSpec = VideoDetailNativeActionsSpec(
             descriptionStore: viewModel.descriptionRenderStore,
             interactionStore: viewModel.interactionRenderStore,
             placeholderStore: viewModel.playbackRenderStore.placeholderStore,
             aid: detail.aid,
             showsNetworkDiagnosticsButton: runtimeSettings.showsNetworkDiagnosticsButton,
-            onFollow: { [weak viewModel] in
-                Haptics.light()
-                Task { [weak viewModel] in if await viewModel?.toggleFollow() == true { Haptics.success() } }
-            },
-            onLike: { [weak viewModel] in
-                Haptics.light()
-                Task { [weak viewModel] in if await viewModel?.toggleLike() == true { Haptics.success() } }
-            },
-            onCoin: {
-                Haptics.medium()
-                onShowCoinPicker()
-            },
-            onFavorite: {
-                Haptics.light()
-                onShowFavoriteFolders()
-            },
-            onTripleAction: { [weak viewModel] in
-                Haptics.medium()
-                Task { [weak viewModel] in
-                    if await viewModel?.performTripleAction() == true { Haptics.success() }
-                }
-            },
-            onOpenDanmakuComposer: onOpenDanmakuComposer,
+            onFollow: actionHandlers.onFollow,
+            onLike: actionHandlers.onLike,
+            onCoin: actionHandlers.onCoin,
+            onFavorite: actionHandlers.onFavorite,
+            onTripleAction: actionHandlers.onTripleAction,
+            onOpenDanmakuComposer: actionHandlers.onOpenDanmakuComposer,
             onShowNetworkDiagnostics: onShowNetworkDiagnostics,
-            onRetryPlayURL: { [weak viewModel] in Task { [weak viewModel] in await viewModel?.retryPlayURL() } },
-            onNoticeMessage: { [weak viewModel] message in
-                viewModel?.interactionMessage = message
-            })
+            onRetryPlayURL: actionHandlers.onRetryPlayURL,
+            onNoticeMessage: actionHandlers.onNoticeMessage)
         var blocks: [VideoDetailSummaryBlock] = [
             VideoDetailSummaryBlock(
                 id: .info, estimatedHeight: 92, content: AnyView(EmptyView()), nativeInfo: nativeInfoSpec),

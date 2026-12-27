@@ -677,3 +677,317 @@ nonisolated enum CommentThreadedLayout {
     }
     func clear() { entries.removeAll() }
 }
+
+// MARK: - Shared Comment Thread Host Helpers (Video Detail & Dynamic)
+
+nonisolated enum CommentReplyThreadPresentationPolicy {
+    static let repliesLoadedAnchorScrollDelayMs = 180
+    static let repliesLoadingAnchorScrollDelayMs = 120
+    static let dialogLoadedFocusScrollDelayMs = 140
+    static let dialogLoadingFocusScrollDelayMs = 90
+
+    static func blockedMIDs(from rawMIDs: some Sequence<Int64>) -> Set<Int> {
+        Set(rawMIDs.compactMap { Int(exactly: $0) })
+    }
+
+    static func totalReplyCount(rootReplyCount: Int?, loadedCount: Int) -> Int {
+        max(rootReplyCount ?? 0, loadedCount)
+    }
+
+    static func anchorScrollDelayMilliseconds(isLoaded: Bool) -> Int {
+        isLoaded ? repliesLoadedAnchorScrollDelayMs : repliesLoadingAnchorScrollDelayMs
+    }
+
+    static func dialogFocusScrollDelayMilliseconds(isLoaded: Bool) -> Int {
+        isLoaded ? dialogLoadedFocusScrollDelayMs : dialogLoadingFocusScrollDelayMs
+    }
+
+    static func treeStateSnapshot(
+        replyCount: Int,
+        hasMoreReplies: Bool,
+        hasFoldCard: Bool,
+        state: LoadingState
+    ) -> (loadedCount: Int, hasMore: Bool, hasFoldCard: Bool, isFailed: Bool) {
+        let isFailed = if case .failed = state { true } else { false }
+        return (replyCount, hasMoreReplies, hasFoldCard, isFailed)
+    }
+
+    static func shouldTriggerDialogFocusScroll(focusReplyID: Int, replyIDs: [Int]) -> Bool {
+        replyIDs.contains(focusReplyID)
+    }
+}
+
+enum CommentReplyComposerSource {
+    case explicit((Comment) -> Void)
+    case environment
+}
+
+struct CommentRepliesThreadTableHostView: View {
+    @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.commentContentOwnerMID) private var commentContentOwnerMID
+    @Environment(\.commentLikeTarget) private var commentLikeTarget
+    @Environment(\.commentTimestampJumpContext) private var commentTimestampJumpContext
+    @Environment(\.commentModerationContext) private var moderationContext
+    @Environment(\.commentActionCoordinator) private var commentActionCoordinator
+    @Environment(\.openAppURLAction) private var openAppURL
+    @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
+    @Environment(\.videoCommentReplyComposerAction) private var environmentReplyToComment
+    @Environment(\.commentReplyChainProvider) private var replyChainProvider
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let rootComment: Comment
+    let snapshot: VideoDetailCommentThreadRepliesSnapshot
+    let selectedSort: CommentSort
+    let blockedAuthorMIDs: Set<Int>
+    let horizontalPadding: CGFloat
+    let highlightedReplyID: Int?
+    let isActiveScreen: Bool
+    let accessibilityIdentifier: String?
+    let replyComposerSource: CommentReplyComposerSource
+    let treeStateProvider: @MainActor () -> (loadedCount: Int, hasMore: Bool, hasFoldCard: Bool, isFailed: Bool)
+    let selectSort: (CommentSort) -> Void
+    let showDialog: (Comment) -> Void
+    let reload: () -> Void
+    let loadMore: () -> Void
+    let loadMoreAsync: @MainActor () async -> Void
+    let loadFolded: () -> Void
+    let loadFoldedAsync: @MainActor () async -> Void
+
+    @StateObject private var treeCoordinator: CommentReplyTreeCoordinator
+    @State private var didCompleteLoadedAnchorScroll = false
+    @State private var anchorHighlightTrigger = 0
+    @State private var scrollTargetID: Int?
+    @State private var scrollRequestToken = 0
+    @State private var scrollAnimated = true
+
+    init(
+        rootComment: Comment,
+        snapshot: VideoDetailCommentThreadRepliesSnapshot,
+        selectedSort: CommentSort,
+        blockedAuthorMIDs: Set<Int>,
+        horizontalPadding: CGFloat,
+        highlightedReplyID: Int?,
+        isActiveScreen: Bool,
+        defaultViewMode: CommentReplySheetViewMode,
+        accessibilityIdentifier: String? = nil,
+        replyComposerSource: CommentReplyComposerSource = .environment,
+        treeStateProvider: @escaping @MainActor () -> (loadedCount: Int, hasMore: Bool, hasFoldCard: Bool, isFailed: Bool),
+        selectSort: @escaping (CommentSort) -> Void,
+        showDialog: @escaping (Comment) -> Void,
+        reload: @escaping () -> Void,
+        loadMore: @escaping () -> Void,
+        loadMoreAsync: @escaping @MainActor () async -> Void,
+        loadFolded: @escaping () -> Void,
+        loadFoldedAsync: @escaping @MainActor () async -> Void
+    ) {
+        self.rootComment = rootComment
+        self.snapshot = snapshot
+        self.selectedSort = selectedSort
+        self.blockedAuthorMIDs = blockedAuthorMIDs
+        self.horizontalPadding = horizontalPadding
+        self.highlightedReplyID = highlightedReplyID
+        self.isActiveScreen = isActiveScreen
+        self.accessibilityIdentifier = accessibilityIdentifier
+        self.replyComposerSource = replyComposerSource
+        self.treeStateProvider = treeStateProvider
+        self.selectSort = selectSort
+        self.showDialog = showDialog
+        self.reload = reload
+        self.loadMore = loadMore
+        self.loadMoreAsync = loadMoreAsync
+        self.loadFolded = loadFolded
+        self.loadFoldedAsync = loadFoldedAsync
+        _treeCoordinator = StateObject(wrappedValue: CommentReplyTreeCoordinator(initialMode: defaultViewMode))
+    }
+
+    var body: some View {
+        let totalReplyCount = CommentReplyThreadPresentationPolicy.totalReplyCount(
+            rootReplyCount: rootComment.replyCount, loadedCount: snapshot.replies.count)
+        let treeNodes: [CommentReplyTreeNode] =
+            treeCoordinator.isTreeMode
+            ? treeCoordinator.visibleNodes(
+                replies: snapshot.replies, rootID: rootComment.rpid, blockedMIDs: blockedAuthorMIDs)
+            : []
+        let resolvedReplyAction: ((Comment) -> Void)? =
+            switch replyComposerSource {
+            case .explicit(let action): action
+            case .environment: environmentReplyToComment?.closure
+            }
+        let cellEnvironment = VideoDetailCommentThreadCellEnvironment(
+            dependencies: dependencies,
+            libraryStore: dependencies.libraryStore,
+            appTintColor: appTintColor,
+            ownerMID: commentContentOwnerMID,
+            commentLikeTarget: commentLikeTarget,
+            commentTimestampJumpContext: commentTimestampJumpContext,
+            commentModerationContext: moderationContext,
+            commentActionCoordinator: commentActionCoordinator,
+            openAppURL: openAppURL?.closure,
+            openVideoOwnerRoute: openVideoOwnerRoute?.closure,
+            replyToComment: resolvedReplyAction,
+            replyChainProvider: replyChainProvider?.closure,
+            reduceMotion: reduceMotion
+        )
+
+        VideoDetailCommentThreadTableViewHost(
+            mode: .replies(
+                rootComment: rootComment,
+                snapshot: snapshot,
+                totalReplyCount: totalReplyCount,
+                selectedSort: selectedSort,
+                isTreeMode: treeCoordinator.isTreeMode,
+                isLoadingAllForTree: treeCoordinator.isLoadingAllForTree,
+                treeProgress: treeCoordinator.loadProgress,
+                treeNodes: treeNodes,
+                collapsedNodeIDs: treeCoordinator.collapsedNodeIDs,
+                highlightedReplyID: highlightedReplyID,
+                anchorHighlightTrigger: anchorHighlightTrigger,
+                focusedNodeID: treeCoordinator.focusedNodeID,
+                focusScrollRevision: treeCoordinator.focusScrollRevision,
+                scrollTargetID: scrollTargetID,
+                scrollRequestToken: scrollRequestToken,
+                scrollAnimated: scrollAnimated,
+                selectSort: selectSort,
+                showDialog: showDialog,
+                onToggleCollapse: { id in treeCoordinator.toggleCollapse(nodeID: id) },
+                onFocusParent: { node in treeCoordinator.focusParent(of: node) },
+                reload: reload,
+                loadMore: loadMore,
+                loadFolded: loadFolded
+            ),
+            horizontalPadding: horizontalPadding,
+            cellEnvironment: cellEnvironment,
+            accessibilityIdentifier: accessibilityIdentifier
+        )
+        .ignoresSafeArea(.container, edges: [.top, .bottom])
+        .task(id: "\(isActiveScreen)-\(highlightedReplyID ?? -1)-\(snapshot.state)-\(snapshot.replies.count)") {
+            guard isActiveScreen, let targetID = highlightedReplyID, !didCompleteLoadedAnchorScroll,
+                snapshot.replies.contains(where: { $0.id == targetID })
+            else { return }
+            let isLoaded = snapshot.state == .loaded
+            if treeCoordinator.isTreeMode {
+                treeCoordinator.expandAncestors(of: targetID, in: snapshot.replies, rootID: rootComment.rpid)
+            }
+            let delayMs = CommentReplyThreadPresentationPolicy.anchorScrollDelayMilliseconds(isLoaded: isLoaded)
+            try? await Task.sleep(for: .milliseconds(delayMs))
+            guard !Task.isCancelled else { return }
+            if isLoaded { didCompleteLoadedAnchorScroll = true }
+            scrollTargetID = targetID
+            scrollAnimated = !reduceMotion
+            scrollRequestToken &+= 1
+            if isLoaded {
+                anchorHighlightTrigger &+= 1
+            }
+        }
+        .onChange(of: treeCoordinator.focusScrollRevision) { _, _ in
+            guard let targetID = treeCoordinator.focusedNodeID else { return }
+            scrollTargetID = targetID
+            scrollAnimated = !reduceMotion
+            scrollRequestToken &+= 1
+        }
+        .commentTreeLoadConfirmation(coordinator: treeCoordinator) {
+            treeCoordinator.startLoadingAllAndEnableTree(
+                totalCount: totalReplyCount,
+                stateProvider: treeStateProvider,
+                loadMore: loadMoreAsync,
+                loadFolded: loadFoldedAsync
+            )
+        }
+    }
+}
+
+struct CommentDialogThreadTableHostView: View {
+    @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.commentContentOwnerMID) private var commentContentOwnerMID
+    @Environment(\.commentLikeTarget) private var commentLikeTarget
+    @Environment(\.commentTimestampJumpContext) private var commentTimestampJumpContext
+    @Environment(\.commentModerationContext) private var moderationContext
+    @Environment(\.commentActionCoordinator) private var commentActionCoordinator
+    @Environment(\.openAppURLAction) private var openAppURL
+    @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
+    @Environment(\.videoCommentReplyComposerAction) private var environmentReplyToComment
+    @Environment(\.commentReplyChainProvider) private var replyChainProvider
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let rootComment: Comment
+    let focusReply: Comment
+    let snapshot: VideoDetailCommentThreadDialogSnapshot
+    let horizontalPadding: CGFloat
+    var replyComposerSource: CommentReplyComposerSource = .environment
+    let reload: () -> Void
+    let loadMore: () -> Void
+
+    @State private var didScrollOnLoad = false
+    @State private var scrollTargetID: Int?
+    @State private var scrollRequestToken = 0
+    @State private var scrollAnimated = false
+
+    var body: some View {
+        let replyIDs = snapshot.items.map(\.id)
+        let resolvedReplyAction: ((Comment) -> Void)? =
+            switch replyComposerSource {
+            case .explicit(let action): action
+            case .environment: environmentReplyToComment?.closure
+            }
+        let cellEnvironment = VideoDetailCommentThreadCellEnvironment(
+            dependencies: dependencies,
+            libraryStore: dependencies.libraryStore,
+            appTintColor: appTintColor,
+            ownerMID: commentContentOwnerMID,
+            commentLikeTarget: commentLikeTarget,
+            commentTimestampJumpContext: commentTimestampJumpContext,
+            commentModerationContext: moderationContext,
+            commentActionCoordinator: commentActionCoordinator,
+            openAppURL: openAppURL?.closure,
+            openVideoOwnerRoute: openVideoOwnerRoute?.closure,
+            replyToComment: resolvedReplyAction,
+            replyChainProvider: replyChainProvider?.closure,
+            reduceMotion: reduceMotion
+        )
+
+        VideoDetailCommentThreadTableViewHost(
+            mode: .dialog(
+                rootComment: rootComment,
+                focusReply: focusReply,
+                snapshot: snapshot,
+                scrollTargetID: scrollTargetID,
+                scrollRequestToken: scrollRequestToken,
+                scrollAnimated: scrollAnimated,
+                reload: reload,
+                loadMore: loadMore
+            ),
+            horizontalPadding: horizontalPadding,
+            cellEnvironment: cellEnvironment
+        )
+        .ignoresSafeArea(.container, edges: [.top, .bottom])
+        .onAppear {
+            requestFocusScrollIfPresent(replyIDs: replyIDs, animated: false)
+        }
+        .onChange(of: replyIDs) { _, newIDs in
+            requestFocusScrollIfPresent(replyIDs: newIDs, animated: true)
+        }
+        .task(id: "\(focusReply.id)-\(snapshot.state)-\(replyIDs.count)") {
+            guard !didScrollOnLoad,
+                CommentReplyThreadPresentationPolicy.shouldTriggerDialogFocusScroll(
+                    focusReplyID: focusReply.id, replyIDs: replyIDs)
+            else { return }
+            let isLoaded = snapshot.state == .loaded
+            let delayMs = CommentReplyThreadPresentationPolicy.dialogFocusScrollDelayMilliseconds(isLoaded: isLoaded)
+            try? await Task.sleep(for: .milliseconds(delayMs))
+            guard !Task.isCancelled else { return }
+            if isLoaded { didScrollOnLoad = true }
+            requestFocusScrollIfPresent(replyIDs: replyIDs, animated: isLoaded)
+        }
+    }
+
+    private func requestFocusScrollIfPresent(replyIDs: [Int], animated: Bool) {
+        guard CommentReplyThreadPresentationPolicy.shouldTriggerDialogFocusScroll(
+            focusReplyID: focusReply.id, replyIDs: replyIDs)
+        else { return }
+        scrollTargetID = focusReply.id
+        scrollAnimated = animated
+        scrollRequestToken &+= 1
+    }
+}

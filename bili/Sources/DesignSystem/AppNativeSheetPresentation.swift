@@ -601,30 +601,27 @@ private struct AppAdaptiveVideoSheetItemModifier<Item: Identifiable, SheetConten
     }
 }
 
-private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: ViewModifier {
-    @Environment(\.appContentColorScheme) private var appContentColorScheme
-    @Environment(\.colorScheme) private var inheritedColorScheme
-    @Binding var isPresented: Bool
-    let context: AppVideoSheetContext
-    let kind: AppSheetPresentationKind
-    let allowBackgroundInteraction: Bool
-    let shortContentFraction: CGFloat
-    let customDetents: Set<PresentationDetent>?
-    let selectedDetent: Binding<PresentationDetent>?
-    let overrideColorScheme: ColorScheme?
-    let dragIndicatorVisibility: Visibility
-    let prefersSystemPageSizingOnIPad: Bool
-    let anchorsToSplitCommentsColumn: Bool
-    let anchorsToSplitPlayerColumn: Bool
-    let splitSelectionItemCount: Int?
-    weak var splitCommentsAnchorView: UIView?
-    let sheetContent: () -> SheetContent
+nonisolated struct AppVideoSheetResolution: Equatable {
+    let usesSplitCommentsSheet: Bool
+    let usesSplitPlayerSheet: Bool
+    let belowHeight: CGFloat?
+    let stackedBelowSpec: AppStackedBelowVideoSheetSpec?
+    let portraitMaxFraction: CGFloat?
+    let detents: Set<PresentationDetent>
+    let interactionDetent: PresentationDetent?
+    let splitSheetWidth: CGFloat
+    let splitSheetHeight: CGFloat?
 
-    func body(content: Content) -> some View {
-        let resolvedSheetColorScheme = overrideColorScheme ?? AppSheetAppearancePolicy.resolvedColorScheme(
-            appContentColorScheme: appContentColorScheme,
-            inheritedColorScheme: inheritedColorScheme
-        )
+    static func resolve(
+        context: AppVideoSheetContext,
+        kind: AppSheetPresentationKind,
+        shortContentFraction: CGFloat,
+        customDetents: Set<PresentationDetent>?,
+        hasSelectedDetent: Bool,
+        anchorsToSplitCommentsColumn: Bool,
+        anchorsToSplitPlayerColumn: Bool,
+        selectionItemCount: Int?
+    ) -> Self {
         let usesSplitCommentsSheet =
             anchorsToSplitCommentsColumn && context.adaptiveMode == .twoColumnSplit && !context.usesFullscreenLayout
         let usesSplitPlayerSheet =
@@ -634,12 +631,12 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
             && !context.usesFullscreenLayout
         let belowHeight = context.belowVideoDetentHeight
         let stackedBelowSpec: AppStackedBelowVideoSheetSpec? =
-            (!usesSplitCommentsSheet && !usesSplitPlayerSheet && customDetents == nil && selectedDetent == nil)
+            (!usesSplitCommentsSheet && !usesSplitPlayerSheet && customDetents == nil && !hasSelectedDetent)
             ? belowHeight.map {
                 AppSheetSizingPolicy.stackedBelowVideoSheetSpec(
                     kind: kind,
                     belowVideoHeight: $0,
-                    selectionItemCount: splitSelectionItemCount,
+                    selectionItemCount: selectionItemCount,
                     requiresDualDetentForEdgeAttachment: context.requiresDualDetentForBelowVideoEdgeAttachment
                 )
             } : nil
@@ -670,72 +667,148 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
         let splitSheetWidth = max((context.resolvedSplitCommentsWidth - 12).rounded(), 300)
         let splitSheetHeight: CGFloat? = context.containerHeight > 200
             ? (context.containerHeight - 16).rounded() : nil
+        return Self(
+            usesSplitCommentsSheet: usesSplitCommentsSheet,
+            usesSplitPlayerSheet: usesSplitPlayerSheet,
+            belowHeight: belowHeight,
+            stackedBelowSpec: stackedBelowSpec,
+            portraitMaxFraction: portraitMaxFraction,
+            detents: detents,
+            interactionDetent: interactionDetent,
+            splitSheetWidth: splitSheetWidth,
+            splitSheetHeight: splitSheetHeight
+        )
+    }
+}
 
-        content
-            .sheet(isPresented: $isPresented) {
-                let baseSheet = sheetContent()
-                    .softTopScrollEdgeContainer()
-                    .appSynchronizedSheetAppearance(colorScheme: resolvedSheetColorScheme)
-                    .environment(\.appAdaptiveVideoSheetManagedDetents, true)
-                    .environment(\.videoDetailSplitColumnOverlay, nil)
-                    .environment(\.videoDetailSplitSheetDismiss, nil)
-                if usesSplitPlayerSheet {
-                    baseSheet.modifier(
-                        AppSplitPlayerSheetPresentationModifier(
-                            context: context,
-                            kind: kind,
-                            selectionItemCount: splitSelectionItemCount
-                        )
-                    )
-                } else if let stackedBelowSpec {
-                    baseSheet.modifier(
-                        AppStackedBelowVideoSheetPresentationModifier(
-                            spec: stackedBelowSpec,
-                            allowBackgroundInteraction: allowBackgroundInteraction,
-                            fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil,
-                            usesCompactTopBarChrome: context.isDuoDisplay
-                        )
-                    )
-                } else {
-                    let detentedBase: AnyView = if let selectedDetent {
-                        AnyView(baseSheet.presentationDetents(detents, selection: selectedDetent))
-                    } else {
-                        AnyView(baseSheet.presentationDetents(detents))
-                    }
-                    let configured = detentedBase
-                        .modifier(AppSheetScrollInteractionModifier(prefersScrolls: portraitMaxFraction != nil))
-                        .presentationDragIndicator(dragIndicatorVisibility)
-                        .modifier(
-                            AppSheetBackgroundInteractionModifier(
-                                enabled: allowBackgroundInteraction || usesSplitCommentsSheet,
-                                availableDetents: detents,
-                                upThroughDetent: interactionDetent
-                            )
-                        )
-                    if usesSplitCommentsSheet {
-                        configured.modifier(
-                            AppSplitCommentsSheetPresentationModifier(
-                                columnWidth: context.resolvedSplitCommentsWidth,
-                                targetWidth: splitSheetWidth,
-                                targetHeight: splitSheetHeight,
-                                anchorView: splitCommentsAnchorView
-                            )
-                        )
-                    } else if prefersSystemPageSizingOnIPad
-                        && !context.isDuoDisplay
-                        && UIDevice.current.userInterfaceIdiom == .pad
-                    {
-                        configured
-                            .presentationSizing(.page)
-                    } else {
-                        configured
-                            .environment(\.usesSplitCommentsTopBarChrome, context.isDuoDisplay)
-                            .appFullWidthSheetPresentation(
-                                fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil
-                            )
-                    }
-                }
+private struct AppConfiguredVideoSheetContent<SheetContent: View>: View {
+    let context: AppVideoSheetContext
+    let kind: AppSheetPresentationKind
+    let resolution: AppVideoSheetResolution
+    let resolvedSheetColorScheme: ColorScheme
+    let allowBackgroundInteraction: Bool
+    let selectedDetent: Binding<PresentationDetent>?
+    let dragIndicatorVisibility: Visibility
+    let prefersSystemPageSizingOnIPad: Bool
+    let splitSelectionItemCount: Int?
+    weak var splitCommentsAnchorView: UIView?
+    let sheetContent: () -> SheetContent
+
+    var body: some View {
+        let baseSheet = sheetContent()
+            .softTopScrollEdgeContainer()
+            .appSynchronizedSheetAppearance(colorScheme: resolvedSheetColorScheme)
+            .environment(\.appAdaptiveVideoSheetManagedDetents, true)
+            .environment(\.videoDetailSplitColumnOverlay, nil)
+            .environment(\.videoDetailSplitSheetDismiss, nil)
+        if resolution.usesSplitPlayerSheet {
+            baseSheet.modifier(
+                AppSplitPlayerSheetPresentationModifier(
+                    context: context,
+                    kind: kind,
+                    selectionItemCount: splitSelectionItemCount
+                )
+            )
+        } else if let stackedBelowSpec = resolution.stackedBelowSpec {
+            baseSheet.modifier(
+                AppStackedBelowVideoSheetPresentationModifier(
+                    spec: stackedBelowSpec,
+                    allowBackgroundInteraction: allowBackgroundInteraction,
+                    fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil,
+                    usesCompactTopBarChrome: context.isDuoDisplay
+                )
+            )
+        } else {
+            let detentedBase: AnyView = if let selectedDetent {
+                AnyView(baseSheet.presentationDetents(resolution.detents, selection: selectedDetent))
+            } else {
+                AnyView(baseSheet.presentationDetents(resolution.detents))
             }
+            let configured = detentedBase
+                .modifier(AppSheetScrollInteractionModifier(prefersScrolls: resolution.portraitMaxFraction != nil))
+                .presentationDragIndicator(dragIndicatorVisibility)
+                .modifier(
+                    AppSheetBackgroundInteractionModifier(
+                        enabled: allowBackgroundInteraction || resolution.usesSplitCommentsSheet,
+                        availableDetents: resolution.detents,
+                        upThroughDetent: resolution.interactionDetent
+                    )
+                )
+            if resolution.usesSplitCommentsSheet {
+                configured.modifier(
+                    AppSplitCommentsSheetPresentationModifier(
+                        columnWidth: context.resolvedSplitCommentsWidth,
+                        targetWidth: resolution.splitSheetWidth,
+                        targetHeight: resolution.splitSheetHeight,
+                        anchorView: splitCommentsAnchorView
+                    )
+                )
+            } else if prefersSystemPageSizingOnIPad
+                && !context.isDuoDisplay
+                && UIDevice.current.userInterfaceIdiom == .pad
+            {
+                configured.presentationSizing(.page)
+            } else {
+                configured
+                    .environment(\.usesSplitCommentsTopBarChrome, context.isDuoDisplay)
+                    .appFullWidthSheetPresentation(
+                        fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil
+                    )
+            }
+        }
+    }
+}
+
+private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: ViewModifier {
+    @Environment(\.appContentColorScheme) private var appContentColorScheme
+    @Environment(\.colorScheme) private var inheritedColorScheme
+    @Binding var isPresented: Bool
+    let context: AppVideoSheetContext
+    let kind: AppSheetPresentationKind
+    let allowBackgroundInteraction: Bool
+    let shortContentFraction: CGFloat
+    let customDetents: Set<PresentationDetent>?
+    let selectedDetent: Binding<PresentationDetent>?
+    let overrideColorScheme: ColorScheme?
+    let dragIndicatorVisibility: Visibility
+    let prefersSystemPageSizingOnIPad: Bool
+    let anchorsToSplitCommentsColumn: Bool
+    let anchorsToSplitPlayerColumn: Bool
+    let splitSelectionItemCount: Int?
+    weak var splitCommentsAnchorView: UIView?
+    let sheetContent: () -> SheetContent
+
+    func body(content: Content) -> some View {
+        let resolvedSheetColorScheme = overrideColorScheme ?? AppSheetAppearancePolicy.resolvedColorScheme(
+            appContentColorScheme: appContentColorScheme,
+            inheritedColorScheme: inheritedColorScheme
+        )
+        let resolution = AppVideoSheetResolution.resolve(
+            context: context,
+            kind: kind,
+            shortContentFraction: shortContentFraction,
+            customDetents: customDetents,
+            hasSelectedDetent: selectedDetent != nil,
+            anchorsToSplitCommentsColumn: anchorsToSplitCommentsColumn,
+            anchorsToSplitPlayerColumn: anchorsToSplitPlayerColumn,
+            selectionItemCount: splitSelectionItemCount
+        )
+
+        content.sheet(isPresented: $isPresented) {
+            AppConfiguredVideoSheetContent(
+                context: context,
+                kind: kind,
+                resolution: resolution,
+                resolvedSheetColorScheme: resolvedSheetColorScheme,
+                allowBackgroundInteraction: allowBackgroundInteraction,
+                selectedDetent: selectedDetent,
+                dragIndicatorVisibility: dragIndicatorVisibility,
+                prefersSystemPageSizingOnIPad: prefersSystemPageSizingOnIPad,
+                splitSelectionItemCount: splitSelectionItemCount,
+                splitCommentsAnchorView: splitCommentsAnchorView,
+                sheetContent: sheetContent
+            )
+        }
     }
 }
 
@@ -759,103 +832,33 @@ private struct AppFullWidthVideoSheetItemModifier<Item: Identifiable, SheetConte
             appContentColorScheme: appContentColorScheme,
             inheritedColorScheme: inheritedColorScheme
         )
-        let usesSplitCommentsSheet =
-            anchorsToSplitCommentsColumn && context.adaptiveMode == .twoColumnSplit && !context.usesFullscreenLayout
-        let usesSplitPlayerSheet =
-            !usesSplitCommentsSheet
-            && anchorsToSplitPlayerColumn
-            && context.adaptiveMode == .twoColumnSplit
-            && !context.usesFullscreenLayout
-        let belowHeight = context.belowVideoDetentHeight
-        let portraitMaxFraction =
-            (!usesSplitCommentsSheet && !usesSplitPlayerSheet)
-            ? context.portraitVideoSheetMaxFraction : nil
-        let detents: Set<PresentationDetent> =
-            if usesSplitCommentsSheet {
-                [.large]
-            } else {
-                customDetents ?? AppSheetSizingPolicy.resolveDetents(
-                    kind: kind,
-                    belowVideoHeight: belowHeight,
-                    shortContentFraction: shortContentFraction,
-                    maxFraction: portraitMaxFraction
-                )
-            }
-        let interactionDetent: PresentationDetent? =
-            if usesSplitCommentsSheet {
-                .large
-            } else {
-                belowHeight.map { .height($0) }
-                    ?? portraitMaxFraction.flatMap { fraction in
-                        let maxDetent = PresentationDetent.fraction(fraction)
-                        return detents.contains(maxDetent) ? maxDetent : .medium
-                    }
-            }
-        let splitSheetWidth = max((context.resolvedSplitCommentsWidth - 12).rounded(), 300)
-        let splitSheetHeight: CGFloat? = context.containerHeight > 200
-            ? (context.containerHeight - 16).rounded() : nil
 
-        content
-            .sheet(item: $item) { current in
-                let rawSheet = sheetContent(current)
-                    .softTopScrollEdgeContainer()
-                    .appSynchronizedSheetAppearance(colorScheme: resolvedSheetColorScheme)
-                    .environment(\.appAdaptiveVideoSheetManagedDetents, true)
-                    .environment(\.videoDetailSplitColumnOverlay, nil)
-                    .environment(\.videoDetailSplitSheetDismiss, nil)
-                if usesSplitPlayerSheet {
-                    rawSheet.modifier(
-                        AppSplitPlayerSheetPresentationModifier(
-                            context: context,
-                            kind: kind,
-                            selectionItemCount: splitSelectionItemCount?(current)
-                        )
-                    )
-                } else if !usesSplitCommentsSheet, customDetents == nil, let belowHeight {
-                    let stackedBelowSpec = AppSheetSizingPolicy.stackedBelowVideoSheetSpec(
-                        kind: kind,
-                        belowVideoHeight: belowHeight,
-                        selectionItemCount: splitSelectionItemCount?(current),
-                        requiresDualDetentForEdgeAttachment: context.requiresDualDetentForBelowVideoEdgeAttachment
-                    )
-                    rawSheet.modifier(
-                        AppStackedBelowVideoSheetPresentationModifier(
-                            spec: stackedBelowSpec,
-                            allowBackgroundInteraction: allowBackgroundInteraction,
-                            fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil,
-                            usesCompactTopBarChrome: context.isDuoDisplay
-                        )
-                    )
-                } else {
-                    let baseSheet = rawSheet
-                        .presentationDetents(detents)
-                        .modifier(AppSheetScrollInteractionModifier(prefersScrolls: portraitMaxFraction != nil))
-                        .presentationDragIndicator(.visible)
-                        .modifier(
-                            AppSheetBackgroundInteractionModifier(
-                                enabled: allowBackgroundInteraction || usesSplitCommentsSheet,
-                                availableDetents: detents,
-                                upThroughDetent: interactionDetent
-                            )
-                        )
-                    if usesSplitCommentsSheet {
-                        baseSheet.modifier(
-                            AppSplitCommentsSheetPresentationModifier(
-                                columnWidth: context.resolvedSplitCommentsWidth,
-                                targetWidth: splitSheetWidth,
-                                targetHeight: splitSheetHeight,
-                                anchorView: splitCommentsAnchorView
-                            )
-                        )
-                    } else {
-                        baseSheet
-                            .environment(\.usesSplitCommentsTopBarChrome, context.isDuoDisplay)
-                            .appFullWidthSheetPresentation(
-                                fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil
-                            )
-                    }
-                }
-            }
+        content.sheet(item: $item) { current in
+            let itemCount = splitSelectionItemCount?(current)
+            let resolution = AppVideoSheetResolution.resolve(
+                context: context,
+                kind: kind,
+                shortContentFraction: shortContentFraction,
+                customDetents: customDetents,
+                hasSelectedDetent: false,
+                anchorsToSplitCommentsColumn: anchorsToSplitCommentsColumn,
+                anchorsToSplitPlayerColumn: anchorsToSplitPlayerColumn,
+                selectionItemCount: itemCount
+            )
+            AppConfiguredVideoSheetContent(
+                context: context,
+                kind: kind,
+                resolution: resolution,
+                resolvedSheetColorScheme: resolvedSheetColorScheme,
+                allowBackgroundInteraction: allowBackgroundInteraction,
+                selectedDetent: nil,
+                dragIndicatorVisibility: .visible,
+                prefersSystemPageSizingOnIPad: false,
+                splitSelectionItemCount: itemCount,
+                splitCommentsAnchorView: splitCommentsAnchorView,
+                sheetContent: { sheetContent(current) }
+            )
+        }
     }
 }
 

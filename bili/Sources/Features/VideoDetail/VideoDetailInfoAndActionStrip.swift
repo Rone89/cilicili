@@ -1097,6 +1097,77 @@ private struct VideoDetailTripleLongPressModifier: ViewModifier {
     }
 }
 
+@MainActor struct VideoDetailActionStripHandlers {
+    let onFollow: () -> Void
+    let onLike: () -> Void
+    let onCoin: () -> Void
+    let onFavorite: () -> Void
+    let onTripleAction: () -> Void
+    let onOpenDanmakuComposer: (() -> Void)?
+    let onRetryPlayURL: () -> Void
+    let onNoticeMessage: (String) -> Void
+
+    static func make(
+        onToggleFollow: @escaping () async -> Bool,
+        onToggleLike: @escaping () async -> Bool,
+        onPerformTriple: @escaping () async -> Bool,
+        onRetryPlayURL: @escaping () async -> Void,
+        onShowFavoriteFolders: @escaping () -> Void,
+        onShowCoinPicker: @escaping () -> Void,
+        onOpenDanmakuComposer: (() -> Void)? = nil,
+        onNoticeMessage: @escaping (String) -> Void,
+        lightHaptic: @escaping @MainActor () -> Void = Haptics.light,
+        mediumHaptic: @escaping @MainActor () -> Void = Haptics.medium,
+        successHaptic: @escaping @MainActor () -> Void = Haptics.success
+    ) -> Self {
+        Self(
+            onFollow: {
+                lightHaptic()
+                Task { if await onToggleFollow() { successHaptic() } }
+            },
+            onLike: {
+                lightHaptic()
+                Task { if await onToggleLike() { successHaptic() } }
+            },
+            onCoin: {
+                mediumHaptic()
+                onShowCoinPicker()
+            },
+            onFavorite: {
+                lightHaptic()
+                onShowFavoriteFolders()
+            },
+            onTripleAction: {
+                mediumHaptic()
+                Task { if await onPerformTriple() { successHaptic() } }
+            },
+            onOpenDanmakuComposer: onOpenDanmakuComposer,
+            onRetryPlayURL: {
+                Task { await onRetryPlayURL() }
+            },
+            onNoticeMessage: onNoticeMessage
+        )
+    }
+
+    static func make(
+        viewModel: VideoDetailViewModel,
+        onShowFavoriteFolders: @escaping () -> Void,
+        onShowCoinPicker: @escaping () -> Void,
+        onOpenDanmakuComposer: (() -> Void)? = nil
+    ) -> Self {
+        make(
+            onToggleFollow: { [weak viewModel] in await viewModel?.toggleFollow() == true },
+            onToggleLike: { [weak viewModel] in await viewModel?.toggleLike() == true },
+            onPerformTriple: { [weak viewModel] in await viewModel?.performTripleAction() == true },
+            onRetryPlayURL: { [weak viewModel] in await viewModel?.retryPlayURL() },
+            onShowFavoriteFolders: onShowFavoriteFolders,
+            onShowCoinPicker: onShowCoinPicker,
+            onOpenDanmakuComposer: onOpenDanmakuComposer,
+            onNoticeMessage: { [weak viewModel] message in viewModel?.interactionMessage = message }
+        )
+    }
+}
+
 struct VideoDetailActionStripContainer: View {
     @ObservedObject var descriptionStore: VideoDetailDescriptionRenderStore
     @ObservedObject var store: VideoDetailInteractionRenderStore

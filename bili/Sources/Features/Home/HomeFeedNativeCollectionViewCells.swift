@@ -321,10 +321,108 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
 
 // MARK: - Press Highlight & Context Menu Protocol
 
+nonisolated struct HomeFeedPressVisualStyle: Equatable {
+    let pressedAlpha: CGFloat
+    let pressedScale: CGFloat
+    let duration: TimeInterval
+
+    static let videoCard = HomeFeedPressVisualStyle(pressedAlpha: 0.94, pressedScale: 0.985, duration: 0.12)
+    static let markerCard = HomeFeedPressVisualStyle(pressedAlpha: 0.88, pressedScale: 0.98, duration: 0.14)
+}
+
 @MainActor protocol HomeFeedPressHighlightableCell: UICollectionViewCell {
     var contextMenuPreviewView: UIView { get }
     var previewCornerRadius: CGFloat { get }
     func setPressedVisual(_ isPressed: Bool, reduceMotion: Bool)
+}
+
+fileprivate extension UICollectionViewCell {
+    @MainActor func applyHomeFeedPressedVisual(
+        _ isPressed: Bool,
+        to container: UIView,
+        reduceMotion: Bool,
+        style: HomeFeedPressVisualStyle = .videoCard
+    ) {
+        let apply = {
+            container.alpha = isPressed ? style.pressedAlpha : 1.0
+            container.transform =
+                (!reduceMotion && isPressed)
+                ? CGAffineTransform(scaleX: style.pressedScale, y: style.pressedScale) : .identity
+        }
+        if reduceMotion {
+            apply()
+        } else {
+            UIView.animate(
+                withDuration: style.duration, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction],
+                animations: apply)
+        }
+    }
+
+    @MainActor func configureHomeFeedInteractiveCardAccessibility() {
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+    }
+
+    @MainActor func registerForHomeFeedCardSurfaceTraitChanges(_ onChange: @escaping @MainActor (Self) -> Void) {
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) {
+            (cell: Self, _) in
+            onChange(cell)
+        }
+    }
+}
+
+@MainActor class HomeFeedNativeVideoCardCellBase: UICollectionViewCell, HomeFeedPressHighlightableCell {
+    let cardContainer = UIView()
+    let coverView = HomeFeedNativeCoverView()
+    let titleLabel = UILabel()
+    let upBadgeView = UIImageView()
+    let authorLabel = UILabel()
+
+    var contextMenuPreviewView: UIView { cardContainer }
+    var previewCornerRadius: CGFloat { 16 }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+        contentView.addSubview(cardContainer)
+        cardContainer.addSubview(coverView)
+
+        titleLabel.numberOfLines = 2
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.textColor = CommentPalette.bodyTextUI
+        cardContainer.addSubview(titleLabel)
+
+        upBadgeView.image = HomeFeedUPBadgeAsset.image
+        upBadgeView.tintColor = CommentPalette.secondaryMetaUI
+        upBadgeView.contentMode = .scaleAspectFit
+        cardContainer.addSubview(upBadgeView)
+
+        authorLabel.textColor = CommentPalette.authorNameUI
+        authorLabel.lineBreakMode = .byTruncatingTail
+        cardContainer.addSubview(authorLabel)
+
+        configureHomeFeedInteractiveCardAccessibility()
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        coverView.resetForReuse()
+        cardContainer.transform = .identity
+        cardContainer.alpha = 1
+        accessibilityCustomActions = nil
+    }
+
+    func setPressedVisual(_ isPressed: Bool, reduceMotion: Bool) {
+        applyHomeFeedPressedVisual(isPressed, to: cardContainer, reduceMotion: reduceMotion, style: .videoCard)
+    }
+
+    func applyVideoCardAccessibility(summary: String, actions: [UIAccessibilityCustomAction]) {
+        accessibilityLabel = summary
+        accessibilityCustomActions = actions.isEmpty ? nil : actions
+    }
 }
 
 // MARK: - Shared Pure UIKit Cover View
@@ -592,14 +690,9 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
 
 // MARK: - Double Column / Bordered Double Column Video Card Cell
 
-@MainActor final class HomeFeedDoubleColumnNativeCell: UICollectionViewCell, HomeFeedPressHighlightableCell {
+@MainActor final class HomeFeedDoubleColumnNativeCell: HomeFeedNativeVideoCardCellBase {
     static let reuseIdentifier = "HomeFeedDoubleColumnNativeCell"
 
-    private let cardContainer = UIView()
-    private let coverView = HomeFeedNativeCoverView()
-    private let titleLabel = UILabel()
-    private let upBadgeView = UIImageView()
-    private let authorLabel = UILabel()
     private let publishTimeLabel = UILabel()
 
     private var isBordered = false
@@ -620,33 +713,12 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
         let style: HomeFeedNativeStyleSnapshot
     }
 
-    var contextMenuPreviewView: UIView { cardContainer }
-    var previewCornerRadius: CGFloat { isBordered ? 16 : 15 }
+    override var previewCornerRadius: CGFloat { isBordered ? 16 : 15 }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = .clear
-        contentView.backgroundColor = .clear
-
         cardContainer.clipsToBounds = true
         cardContainer.layer.cornerCurve = .continuous
-        contentView.addSubview(cardContainer)
-
-        cardContainer.addSubview(coverView)
-
-        titleLabel.numberOfLines = 2
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.textColor = CommentPalette.bodyTextUI
-        cardContainer.addSubview(titleLabel)
-
-        upBadgeView.image = HomeFeedUPBadgeAsset.image
-        upBadgeView.tintColor = CommentPalette.secondaryMetaUI
-        upBadgeView.contentMode = .scaleAspectFit
-        cardContainer.addSubview(upBadgeView)
-
-        authorLabel.textColor = CommentPalette.authorNameUI
-        authorLabel.lineBreakMode = .byTruncatingTail
-        cardContainer.addSubview(authorLabel)
 
         publishTimeLabel.textColor = CommentPalette.secondaryMetaUI
         publishTimeLabel.lineBreakMode = .byTruncatingTail
@@ -656,39 +728,14 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
         publishTimeLabel.numberOfLines = 1
         cardContainer.addSubview(publishTimeLabel)
 
-        isAccessibilityElement = true
-        accessibilityTraits = .button
-
-        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) {
-            (cell: HomeFeedDoubleColumnNativeCell, _) in
+        registerForHomeFeedCardSurfaceTraitChanges { cell in
             cell.refreshCardSurfaceColors()
         }
     }
 
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
     override func prepareForReuse() {
         super.prepareForReuse()
         lastConfigureSignature = nil
-        coverView.resetForReuse()
-        cardContainer.transform = .identity
-        cardContainer.alpha = 1
-        accessibilityCustomActions = nil
-    }
-
-    func setPressedVisual(_ isPressed: Bool, reduceMotion: Bool) {
-        let apply = {
-            self.cardContainer.alpha = isPressed ? 0.94 : 1.0
-            self.cardContainer.transform =
-                (!reduceMotion && isPressed) ? CGAffineTransform(scaleX: 0.985, y: 0.985) : .identity
-        }
-        if reduceMotion {
-            apply()
-        } else {
-            UIView.animate(
-                withDuration: 0.12, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction],
-                animations: apply)
-        }
     }
 
     func configure(
@@ -713,8 +760,7 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
             coverAspectRatio: metrics.coverAspectRatio.ratio,
             style: style
         )
-        accessibilityLabel = display.accessibilitySummary
-        accessibilityCustomActions = accessibilityActions.isEmpty ? nil : accessibilityActions
+        applyVideoCardAccessibility(summary: display.accessibilitySummary, actions: accessibilityActions)
         guard signature != lastConfigureSignature else { return }
         lastConfigureSignature = signature
 
@@ -822,14 +868,9 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
 
 // MARK: - Single Column Video Card Cell (YouTube Style)
 
-@MainActor final class HomeFeedSingleColumnNativeCell: UICollectionViewCell, HomeFeedPressHighlightableCell {
+@MainActor final class HomeFeedSingleColumnNativeCell: HomeFeedNativeVideoCardCellBase {
     static let reuseIdentifier = "HomeFeedSingleColumnNativeCell"
 
-    private let cardContainer = UIView()
-    private let coverView = HomeFeedNativeCoverView()
-    private let titleLabel = UILabel()
-    private let upBadgeView = UIImageView()
-    private let authorLabel = UILabel()
     private let trailingMetaLabel = UILabel()
 
     private var coverAspectRatio: CGFloat = 16.0 / 9.0
@@ -853,65 +894,20 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
         let style: HomeFeedNativeStyleSnapshot
     }
 
-    var contextMenuPreviewView: UIView { cardContainer }
-    var previewCornerRadius: CGFloat { 16 }
-
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = .clear
-        contentView.backgroundColor = .clear
-
         cardContainer.backgroundColor = .clear
-        contentView.addSubview(cardContainer)
-        cardContainer.addSubview(coverView)
-
         titleLabel.numberOfLines = HomeSingleColumnTitlePolicy.defaultLineLimit
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.textColor = CommentPalette.bodyTextUI
-        cardContainer.addSubview(titleLabel)
-
-        upBadgeView.image = HomeFeedUPBadgeAsset.image
-        upBadgeView.tintColor = CommentPalette.secondaryMetaUI
-        upBadgeView.contentMode = .scaleAspectFit
-        cardContainer.addSubview(upBadgeView)
-
-        authorLabel.textColor = CommentPalette.authorNameUI
-        authorLabel.lineBreakMode = .byTruncatingTail
-        cardContainer.addSubview(authorLabel)
 
         trailingMetaLabel.textColor = CommentPalette.secondaryMetaUI
         trailingMetaLabel.lineBreakMode = .byTruncatingTail
         trailingMetaLabel.textAlignment = .right
         cardContainer.addSubview(trailingMetaLabel)
-
-        isAccessibilityElement = true
-        accessibilityTraits = .button
     }
-
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func prepareForReuse() {
         super.prepareForReuse()
         lastConfigureSignature = nil
-        coverView.resetForReuse()
-        cardContainer.transform = .identity
-        cardContainer.alpha = 1
-        accessibilityCustomActions = nil
-    }
-
-    func setPressedVisual(_ isPressed: Bool, reduceMotion: Bool) {
-        let apply = {
-            self.cardContainer.alpha = isPressed ? 0.94 : 1.0
-            self.cardContainer.transform =
-                (!reduceMotion && isPressed) ? CGAffineTransform(scaleX: 0.985, y: 0.985) : .identity
-        }
-        if reduceMotion {
-            apply()
-        } else {
-            UIView.animate(
-                withDuration: 0.12, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction],
-                animations: apply)
-        }
     }
 
     func configure(
@@ -944,8 +940,7 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
             isMultiColumn: isMultiColumn,
             style: style
         )
-        accessibilityLabel = display.accessibilitySummary
-        accessibilityCustomActions = accessibilityActions.isEmpty ? nil : accessibilityActions
+        applyVideoCardAccessibility(summary: display.accessibilitySummary, actions: accessibilityActions)
         guard signature != lastConfigureSignature else { return }
         lastConfigureSignature = signature
 
@@ -1038,14 +1033,9 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
 
 // MARK: - Bordered Single Column Compact Video Card Cell
 
-@MainActor final class HomeFeedBorderedSingleColumnNativeCell: UICollectionViewCell, HomeFeedPressHighlightableCell {
+@MainActor final class HomeFeedBorderedSingleColumnNativeCell: HomeFeedNativeVideoCardCellBase {
     static let reuseIdentifier = "HomeFeedBorderedSingleColumnNativeCell"
 
-    private let cardContainer = UIView()
-    private let coverView = HomeFeedNativeCoverView()
-    private let titleLabel = UILabel()
-    private let upBadgeView = UIImageView()
-    private let authorLabel = UILabel()
     private let viewIconView = UIImageView()
     private let viewCountLabel = UILabel()
     private let publishTimeLabel = UILabel()
@@ -1071,37 +1061,17 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
         let style: HomeFeedNativeStyleSnapshot
     }
 
-    var contextMenuPreviewView: UIView { cardContainer }
-    var previewCornerRadius: CGFloat { 20 }
+    override var previewCornerRadius: CGFloat { 20 }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = .clear
-        contentView.backgroundColor = .clear
-
         cardContainer.backgroundColor = .secondarySystemGroupedBackground
         cardContainer.layer.cornerRadius = 20
         cardContainer.layer.cornerCurve = .continuous
         cardContainer.layer.borderWidth = 0.5
         cardContainer.clipsToBounds = true
-        contentView.addSubview(cardContainer)
 
-        cardContainer.addSubview(coverView)
-
-        titleLabel.numberOfLines = 2
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.textColor = CommentPalette.bodyTextUI
-        cardContainer.addSubview(titleLabel)
-
-        upBadgeView.image = HomeFeedUPBadgeAsset.image
-        upBadgeView.tintColor = CommentPalette.secondaryMetaUI
-        upBadgeView.contentMode = .scaleAspectFit
-        cardContainer.addSubview(upBadgeView)
-
-        authorLabel.textColor = CommentPalette.authorNameUI
         authorLabel.numberOfLines = 1
-        authorLabel.lineBreakMode = .byTruncatingTail
-        cardContainer.addSubview(authorLabel)
 
         viewIconView.image = Self.playRectIcon
         viewIconView.tintColor = CommentPalette.secondaryMetaUI
@@ -1119,40 +1089,15 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
         publishTimeLabel.lineBreakMode = .byTruncatingTail
         cardContainer.addSubview(publishTimeLabel)
 
-        isAccessibilityElement = true
-        accessibilityTraits = .button
-
-        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) {
-            (cell: HomeFeedBorderedSingleColumnNativeCell, _) in
+        registerForHomeFeedCardSurfaceTraitChanges { cell in
             cell.refreshBorderColor()
         }
         refreshBorderColor()
     }
 
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
     override func prepareForReuse() {
         super.prepareForReuse()
         lastConfigureSignature = nil
-        coverView.resetForReuse()
-        cardContainer.transform = .identity
-        cardContainer.alpha = 1
-        accessibilityCustomActions = nil
-    }
-
-    func setPressedVisual(_ isPressed: Bool, reduceMotion: Bool) {
-        let apply = {
-            self.cardContainer.alpha = isPressed ? 0.94 : 1.0
-            self.cardContainer.transform =
-                (!reduceMotion && isPressed) ? CGAffineTransform(scaleX: 0.985, y: 0.985) : .identity
-        }
-        if reduceMotion {
-            apply()
-        } else {
-            UIView.animate(
-                withDuration: 0.12, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction],
-                animations: apply)
-        }
     }
 
     func configure(
@@ -1176,8 +1121,7 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
             coverSize: resolvedCoverSize,
             style: style
         )
-        accessibilityLabel = display.accessibilitySummary
-        accessibilityCustomActions = accessibilityActions.isEmpty ? nil : accessibilityActions
+        applyVideoCardAccessibility(summary: display.accessibilitySummary, actions: accessibilityActions)
         guard signature != lastConfigureSignature else { return }
         lastConfigureSignature = signature
 
@@ -1364,12 +1308,10 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
         pillSubLabel.textAlignment = .center
         pillContainer.addSubview(pillSubLabel)
 
-        isAccessibilityElement = true
-        accessibilityTraits = .button
+        configureHomeFeedInteractiveCardAccessibility()
         accessibilityLabel = "上次看到这里，轻点获取新推荐"
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) {
-            (cell: HomeFeedLastSeenMarkerNativeCell, _) in
+        registerForHomeFeedCardSurfaceTraitChanges { cell in
             cell.refreshColors()
         }
     }
@@ -1377,18 +1319,7 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func setPressedVisual(_ isPressed: Bool, reduceMotion: Bool) {
-        let apply = {
-            self.cardContainer.alpha = isPressed ? 0.88 : 1.0
-            self.cardContainer.transform =
-                (!reduceMotion && isPressed) ? CGAffineTransform(scaleX: 0.98, y: 0.98) : .identity
-        }
-        if reduceMotion {
-            apply()
-        } else {
-            UIView.animate(
-                withDuration: 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction],
-                animations: apply)
-        }
+        applyHomeFeedPressedVisual(isPressed, to: cardContainer, reduceMotion: reduceMotion, style: .markerCard)
     }
 
     func configure(metrics: HomeFeedLayoutMetrics, style: HomeFeedNativeStyleSnapshot) {

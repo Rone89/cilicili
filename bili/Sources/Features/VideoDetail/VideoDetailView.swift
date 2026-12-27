@@ -229,6 +229,11 @@ struct VideoDetailSummaryCard: View {
     var body: some View {
         let usesWideOwnerStrip = VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(
             contentWidth: contentWidth, isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay)
+        let actionHandlers = VideoDetailActionStripHandlers.make(
+            viewModel: viewModel,
+            onShowFavoriteFolders: onShowFavoriteFolders,
+            onShowCoinPicker: onShowCoinPicker,
+            onOpenDanmakuComposer: onOpenDanmakuComposer)
         VStack(alignment: .leading, spacing: 0) {
             if showsVideoInfo {
                 VideoDetailInfoBlock(
@@ -239,32 +244,13 @@ struct VideoDetailSummaryCard: View {
             VideoDetailActionStripContainer(
                 descriptionStore: viewModel.descriptionRenderStore, store: viewModel.interactionRenderStore,
                 contentWidth: contentWidth, aid: viewModel.detail.aid,
-                onFollow: { [weak viewModel] in
-                    Haptics.light()
-                    Task { [weak viewModel] in if await viewModel?.toggleFollow() == true { Haptics.success() } }
-                },
-                onLike: { [weak viewModel] in
-                    Haptics.light()
-                    Task { [weak viewModel] in if await viewModel?.toggleLike() == true { Haptics.success() } }
-                },
-                onCoin: {
-                    Haptics.medium()
-                    onShowCoinPicker()
-                },
-                onFavorite: {
-                    Haptics.light()
-                    onShowFavoriteFolders()
-                },
-                onTripleAction: { [weak viewModel] in
-                    Haptics.medium()
-                    Task { [weak viewModel] in
-                        if await viewModel?.performTripleAction() == true { Haptics.success() }
-                    }
-                },
-                onOpenDanmakuComposer: onOpenDanmakuComposer,
-                onNoticeMessage: { [weak viewModel] message in
-                    viewModel?.interactionMessage = message
-                })
+                onFollow: actionHandlers.onFollow,
+                onLike: actionHandlers.onLike,
+                onCoin: actionHandlers.onCoin,
+                onFavorite: actionHandlers.onFavorite,
+                onTripleAction: actionHandlers.onTripleAction,
+                onOpenDanmakuComposer: actionHandlers.onOpenDanmakuComposer,
+                onNoticeMessage: actionHandlers.onNoticeMessage)
             .padding(.top, showsVideoInfo ? VideoDetailSummarySpacingPolicy.infoToActions : 0)
             if showsVideoInfo && defaultExpandDescription {
                 VideoDetailExpandedDescriptionBlock(
@@ -278,7 +264,7 @@ struct VideoDetailSummaryCard: View {
             VideoDetailInteractionNotice(store: viewModel.interactionRenderStore)
             VideoDetailPlayURLNotice(
                 placeholderStore: viewModel.playbackRenderStore.placeholderStore,
-                retry: { [weak viewModel] in Task { [weak viewModel] in await viewModel?.retryPlayURL() } })
+                retry: actionHandlers.onRetryPlayURL)
         }
         .frame(width: contentWidth, alignment: .leading)
         .environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext)

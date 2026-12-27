@@ -34,6 +34,80 @@ struct VideoDetailNativeInfoMeasuredLayout {
     let headerAccessibilityLabel: String
 }
 
+struct VideoDetailExpandedContentLayout {
+    let showsChargingChip: Bool
+    let chargingChipWidth: CGFloat
+    let chargingChipHeight: CGFloat
+    let showsDescription: Bool
+    let descriptionY: CGFloat
+    let descriptionHeight: CGFloat
+    let descriptionAttributedText: NSAttributedString?
+    let endY: CGFloat
+}
+
+@MainActor enum VideoDetailExpandedContentLayoutCalculator {
+    static let chipDescriptionSpacing: CGFloat = 8
+
+    static func measure(
+        isChargingExclusive: Bool,
+        hasDescriptionContent: Bool,
+        descriptionText: String,
+        startY: CGFloat,
+        contentWidth: CGFloat,
+        captionFont: UIFont,
+        contentSizeCategory: UIContentSizeCategory,
+        appThemeTintColor: UIColor,
+        timestampDurationLimitSeconds: Int?
+    ) -> VideoDetailExpandedContentLayout {
+        var cursorY = startY
+        var showsChargingChip = false
+        var chargingChipWidth: CGFloat = 0
+        var chargingChipHeight: CGFloat = 0
+        var showsDescription = false
+        var descriptionY: CGFloat = 0
+        var descriptionHeight: CGFloat = 0
+        var descriptionAttr: NSAttributedString?
+
+        if isChargingExclusive {
+            showsChargingChip = true
+            let textWidth = ceil(("充电专属" as NSString).size(withAttributes: [.font: captionFont]).width)
+            chargingChipWidth = min(contentWidth, 9 + 12 + 4 + textWidth + 9)
+            chargingChipHeight = ceil(captionFont.lineHeight) + 10
+            cursorY += chargingChipHeight
+        }
+        if hasDescriptionContent {
+            if showsChargingChip { cursorY += chipDescriptionSpacing }
+            showsDescription = true
+            descriptionY = cursorY
+            let bodyFont = AppTypography.Role.videoDetailBody.uiFont(contentSizeCategory: contentSizeCategory)
+            let input = BiliEmoteRenderInput(
+                content: nil, inlineEmotes: [:], plainText: descriptionText, baseFont: bodyFont,
+                textColor: UIColor(CommentPalette.authorName), accentColor: appThemeTintColor,
+                linkColor: appThemeTintColor, leadingName: nil, leadingNameColor: .secondaryLabel,
+                leadingNameFont: nil, emoteSize: bodyFont.lineHeight, lineLimit: nil, lineSpacing: 3.5,
+                timestampDurationLimitSeconds: timestampDurationLimitSeconds)
+            let attr = BiliLinkedText.cachedAttributedString(for: input)
+            descriptionAttr = attr
+            let measured = attr.boundingRect(
+                with: CGSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+            descriptionHeight = max(ceil(measured.height), ceil(bodyFont.lineHeight))
+            cursorY += descriptionHeight
+        }
+
+        return VideoDetailExpandedContentLayout(
+            showsChargingChip: showsChargingChip,
+            chargingChipWidth: chargingChipWidth,
+            chargingChipHeight: chargingChipHeight,
+            showsDescription: showsDescription,
+            descriptionY: descriptionY,
+            descriptionHeight: descriptionHeight,
+            descriptionAttributedText: descriptionAttr,
+            endY: cursorY
+        )
+    }
+}
+
 @MainActor enum VideoDetailNativeInfoLayoutCalculator {
     static let bottomSpacingBridge: CGFloat = 0
     static let headerExpandedSpacing: CGFloat = VideoDetailSummarySpacingPolicy.metadataToInlineDescription
@@ -41,7 +115,6 @@ struct VideoDetailNativeInfoMeasuredLayout {
     private static let chevronHeight: CGFloat = 22
     private static let titleChevronSpacing: CGFloat = 6
     private static let titleMetaSpacing: CGFloat = VideoDetailSummarySpacingPolicy.titleToMetadata
-    private static let chipDescriptionSpacing: CGFloat = 8
     private static let sizingTitleLabel = UILabel()
 
     static func makeTitleAttributedString(
@@ -178,58 +251,41 @@ struct VideoDetailNativeInfoMeasuredLayout {
         let headerHeight = max(metaY + metaHeight, canToggle ? 44 : 0)
 
         let showsExpandedContent = !omitsExpandedContent && effectiveExpanded && presentation.hasExpandedContent
-        var cursorY = headerHeight
-        var showsChargingChip = false
-        var chargingChipHeight: CGFloat = 0
-        var chargingChipWidth: CGFloat = 0
-        var showsDescription = false
-        var descriptionY: CGFloat = 0
-        var descriptionHeight: CGFloat = 0
-        var descriptionAttr: NSAttributedString?
-
-        if showsExpandedContent {
-            cursorY += headerExpandedSpacing
-            if presentation.isChargingExclusive {
-                showsChargingChip = true
-                let textWidth = ceil(("充电专属" as NSString).size(withAttributes: [.font: captionFont]).width)
-                chargingChipWidth = min(contentWidth, 9 + 12 + 4 + textWidth + 9)
-                chargingChipHeight = ceil(captionFont.lineHeight) + 10
-                cursorY += chargingChipHeight
+        let expanded =
+            if showsExpandedContent {
+                VideoDetailExpandedContentLayoutCalculator.measure(
+                    isChargingExclusive: presentation.isChargingExclusive,
+                    hasDescriptionContent: presentation.hasDescriptionContent,
+                    descriptionText: presentation.descriptionText,
+                    startY: headerHeight + headerExpandedSpacing,
+                    contentWidth: contentWidth,
+                    captionFont: captionFont,
+                    contentSizeCategory: contentSizeCategory,
+                    appThemeTintColor: appThemeTintColor,
+                    timestampDurationLimitSeconds: timestampDurationLimitSeconds
+                )
+            } else {
+                VideoDetailExpandedContentLayout(
+                    showsChargingChip: false, chargingChipWidth: 0, chargingChipHeight: 0,
+                    showsDescription: false, descriptionY: 0, descriptionHeight: 0,
+                    descriptionAttributedText: nil, endY: headerHeight
+                )
             }
-            if presentation.hasDescriptionContent {
-                if showsChargingChip { cursorY += chipDescriptionSpacing }
-                showsDescription = true
-                descriptionY = cursorY
-                let bodyFont = AppTypography.Role.videoDetailBody.uiFont(contentSizeCategory: contentSizeCategory)
-                let input = BiliEmoteRenderInput(
-                    content: nil, inlineEmotes: [:], plainText: presentation.descriptionText, baseFont: bodyFont,
-                    textColor: UIColor(CommentPalette.authorName), accentColor: appThemeTintColor,
-                    linkColor: appThemeTintColor, leadingName: nil, leadingNameColor: .secondaryLabel,
-                    leadingNameFont: nil, emoteSize: bodyFont.lineHeight, lineLimit: nil, lineSpacing: 3.5,
-                    timestampDurationLimitSeconds: timestampDurationLimitSeconds)
-                let attr = BiliLinkedText.cachedAttributedString(for: input)
-                descriptionAttr = attr
-                let measured = attr.boundingRect(
-                    with: CGSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude),
-                    options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
-                descriptionHeight = max(ceil(measured.height), ceil(bodyFont.lineHeight))
-                cursorY += descriptionHeight
-            }
-        }
 
-        let totalHeight = ceil(cursorY + bottomSpacingBridge)
+        let totalHeight = ceil(expanded.endY + bottomSpacingBridge)
         let a11yLabel = "\(presentation.titleText)，\(presentation.metadataText)，\(effectiveExpanded ? "收起视频详情" : "展开视频详情")"
 
         return VideoDetailNativeInfoMeasuredLayout(
             totalHeight: totalHeight, inset: inset, contentWidth: contentWidth, isResolved: true,
             isExpanded: effectiveExpanded, canToggle: canToggle, titleWidth: titleWidth, titleHeight: titleHeight,
             metadataY: metaY, metadataHeight: metaHeight, headerHeight: headerHeight,
-            showsExpandedContent: showsExpandedContent, showsChargingChip: showsChargingChip,
-            chargingChipHeight: chargingChipHeight, chargingChipWidth: chargingChipWidth,
-            showsDescription: showsDescription, descriptionY: descriptionY, descriptionHeight: descriptionHeight,
-            titleAttributedText: titleAttr, metadataAttributedText: metaAttr,
-            descriptionAttributedText: descriptionAttr, titleText: presentation.titleText,
-            descriptionText: presentation.descriptionText, headerAccessibilityLabel: a11yLabel)
+            showsExpandedContent: showsExpandedContent, showsChargingChip: expanded.showsChargingChip,
+            chargingChipHeight: expanded.chargingChipHeight, chargingChipWidth: expanded.chargingChipWidth,
+            showsDescription: expanded.showsDescription, descriptionY: expanded.descriptionY,
+            descriptionHeight: expanded.descriptionHeight, titleAttributedText: titleAttr,
+            metadataAttributedText: metaAttr, descriptionAttributedText: expanded.descriptionAttributedText,
+            titleText: presentation.titleText, descriptionText: presentation.descriptionText,
+            headerAccessibilityLabel: a11yLabel)
     }
 
     private static func measureTextHeight(
@@ -556,7 +612,6 @@ struct VideoDetailNativeExpandedDescriptionLayout {
 @MainActor enum VideoDetailNativeExpandedDescriptionLayoutCalculator {
     static let topPadding: CGFloat = 0
     static let bottomPadding: CGFloat = 0
-    private static let chipDescriptionSpacing: CGFloat = 8
 
     static func measure(
         store: VideoDetailDescriptionRenderStore,
@@ -586,47 +641,24 @@ struct VideoDetailNativeExpandedDescriptionLayout {
 
         let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
         let captionFont = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits)
-        var cursorY = topPadding
-        var showsChargingChip = false
-        var chargingChipWidth: CGFloat = 0
-        var chargingChipHeight: CGFloat = 0
-        var showsDescription = false
-        var descriptionY: CGFloat = 0
-        var descriptionHeight: CGFloat = 0
-        var descriptionAttr: NSAttributedString?
-
-        if presentation.isChargingExclusive {
-            showsChargingChip = true
-            let textWidth = ceil(("充电专属" as NSString).size(withAttributes: [.font: captionFont]).width)
-            chargingChipWidth = min(contentWidth, 9 + 12 + 4 + textWidth + 9)
-            chargingChipHeight = ceil(captionFont.lineHeight) + 10
-            cursorY += chargingChipHeight
-        }
-        if presentation.hasDescriptionContent {
-            if showsChargingChip { cursorY += chipDescriptionSpacing }
-            showsDescription = true
-            descriptionY = cursorY
-            let bodyFont = AppTypography.Role.videoDetailBody.uiFont(contentSizeCategory: contentSizeCategory)
-            let input = BiliEmoteRenderInput(
-                content: nil, inlineEmotes: [:], plainText: presentation.descriptionText, baseFont: bodyFont,
-                textColor: UIColor(CommentPalette.authorName), accentColor: appThemeTintColor,
-                linkColor: appThemeTintColor, leadingName: nil, leadingNameColor: .secondaryLabel,
-                leadingNameFont: nil, emoteSize: bodyFont.lineHeight, lineLimit: nil, lineSpacing: 3.5,
-                timestampDurationLimitSeconds: timestampDurationLimitSeconds)
-            let attr = BiliLinkedText.cachedAttributedString(for: input)
-            descriptionAttr = attr
-            let measured = attr.boundingRect(
-                with: CGSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude),
-                options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
-            descriptionHeight = max(ceil(measured.height), ceil(bodyFont.lineHeight))
-            cursorY += descriptionHeight
-        }
+        let expanded = VideoDetailExpandedContentLayoutCalculator.measure(
+            isChargingExclusive: presentation.isChargingExclusive,
+            hasDescriptionContent: presentation.hasDescriptionContent,
+            descriptionText: presentation.descriptionText,
+            startY: topPadding,
+            contentWidth: contentWidth,
+            captionFont: captionFont,
+            contentSizeCategory: contentSizeCategory,
+            appThemeTintColor: appThemeTintColor,
+            timestampDurationLimitSeconds: timestampDurationLimitSeconds
+        )
 
         return VideoDetailNativeExpandedDescriptionLayout(
-            totalHeight: ceil(cursorY + bottomPadding), inset: inset, contentWidth: contentWidth, hasContent: true,
-            showsChargingChip: showsChargingChip, chargingChipWidth: chargingChipWidth,
-            chargingChipHeight: chargingChipHeight, showsDescription: showsDescription, descriptionY: descriptionY,
-            descriptionHeight: descriptionHeight, descriptionAttributedText: descriptionAttr,
+            totalHeight: ceil(expanded.endY + bottomPadding), inset: inset, contentWidth: contentWidth, hasContent: true,
+            showsChargingChip: expanded.showsChargingChip, chargingChipWidth: expanded.chargingChipWidth,
+            chargingChipHeight: expanded.chargingChipHeight, showsDescription: expanded.showsDescription,
+            descriptionY: expanded.descriptionY, descriptionHeight: expanded.descriptionHeight,
+            descriptionAttributedText: expanded.descriptionAttributedText,
             descriptionText: presentation.descriptionText)
     }
 }

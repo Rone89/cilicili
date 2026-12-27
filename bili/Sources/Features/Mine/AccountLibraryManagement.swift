@@ -534,6 +534,50 @@ nonisolated enum LibraryVideoOrder: String, CaseIterable, Identifiable {
     }
 }
 
+nonisolated enum AccountLibraryToolbarPolicy {
+    static func isRefreshDisabled(isLoggedIn: Bool, isLoading: Bool) -> Bool {
+        !isLoggedIn || isLoading
+    }
+}
+
+private struct AccountLibraryRefreshToolbarButton: View {
+    let isLoggedIn: Bool
+    let isLoading: Bool
+    let action: () async -> Void
+
+    var body: some View {
+        Button {
+            Haptics.light()
+            Task { await action() }
+        } label: {
+            if isLoading {
+                ProgressView().controlSize(.small)
+            } else {
+                Label("刷新", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+            }
+        }
+        .tint(.primary)
+        .foregroundStyle(.primary)
+        .accessibilityLabel("刷新")
+        .disabled(AccountLibraryToolbarPolicy.isRefreshDisabled(isLoggedIn: isLoggedIn, isLoading: isLoading))
+    }
+}
+
+private struct AccountLibraryToastOverlayModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding var notice: SearchActionFeedbackNotice?
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .bottom) {
+            if let notice {
+                AccountLibraryToastBanner(message: notice.message, isSuccess: notice.isSuccess) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { self.notice = nil }
+                }
+            }
+        }
+    }
+}
+
 struct LibraryVideoSortMenu: View {
     @Binding var order: LibraryVideoOrder
     let identifier: String
@@ -1444,25 +1488,10 @@ struct AccountLibraryListPage: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        Haptics.light()
-                        Task { await reload() }
-                    } label: {
-                        if state.isLoading {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Label("刷新", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
-                        }
-                    }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("刷新").disabled(
-                        !sessionStore.isLoggedIn || state.isLoading)
+                    AccountLibraryRefreshToolbarButton(
+                        isLoggedIn: sessionStore.isLoggedIn, isLoading: state.isLoading, action: reload)
                 }
-            }.overlay(alignment: .bottom) {
-                if let notice = rowActionNotice {
-                    AccountLibraryToastBanner(message: notice.message, isSuccess: notice.isSuccess) {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { rowActionNotice = nil }
-                    }
-                }
-            }.onAppear {
+            }.modifier(AccountLibraryToastOverlayModifier(notice: $rowActionNotice)).onAppear {
                 libraryRevision.bind(
                     store: viewModel.libraryManagement.api.libraryStore,
                     purpose: kind == .watchLater ? .historyRead : .interaction)
@@ -1868,25 +1897,10 @@ struct FavoriteFolderContentPage: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        Haptics.light()
-                        Task { await reload() }
-                    } label: {
-                        if state.isLoading {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Label("刷新", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
-                        }
-                    }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("刷新").disabled(
-                        !sessionStore.isLoggedIn || state.isLoading)
+                    AccountLibraryRefreshToolbarButton(
+                        isLoggedIn: sessionStore.isLoggedIn, isLoading: state.isLoading, action: reload)
                 }
-            }.overlay(alignment: .bottom) {
-                if let notice = rowActionNotice {
-                    AccountLibraryToastBanner(message: notice.message, isSuccess: notice.isSuccess) {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { rowActionNotice = nil }
-                    }
-                }
-            }.onAppear {
+            }.modifier(AccountLibraryToastOverlayModifier(notice: $rowActionNotice)).onAppear {
                 libraryRevision.bind(store: viewModel.libraryManagement.api.libraryStore, purpose: .interaction)
             }.task(id: managedTaskID) {
                 libraryRevision.bind(store: viewModel.libraryManagement.api.libraryStore, purpose: .interaction)
