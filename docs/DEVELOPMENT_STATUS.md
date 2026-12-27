@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1285`，已完成第十轮 P0 全部三项本地提交 `df3d8604` / `e734ce15` / `cd3bfff3` 并通过 19 套 352 项单测与真机安装，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1287`，已完成第十轮 P0（Build `1283`–`1285`）与 P2 全部两批重复代码合并（Build `1286`–`1287`），未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,13 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-27：第十轮 P2-A/P2-B 全仓重复代码合并，Build 1286 – 1287）
+- **分支与提交**　`main`，基于 `3dfb6c1e` 完成两批本地提交（均由 `Gemini Helium (XHigh)` 子代理开发、主代理独立审查与回归验收，未推送远端）：
+  - **P2-A（`9bf9a92c` · Build `1286`）**：合并 7 组 UI 与交互层重复——动态与视频评论楼中楼/对话宿主（`CommentReplyThreadPresentationPolicy` / `CommentRepliesThreadTableHostView` / `CommentDialogThreadTableHostView`）、首页三种原生卡片基类（`HomeFeedNativeVideoCardCellBase` / `HomeFeedPressVisualStyle`）、Sheet 呈现装配（`AppVideoSheetResolution` / `AppConfiguredVideoSheetContent`）、详情页展开信息测量（`VideoDetailExpandedContentLayoutCalculator`）、详情操作条回调装配（`VideoDetailActionStripHandlers`）、搜索与空间页悬浮玻璃提示（`FloatingGlassNoticeOverlay.swift`）、稍后再看与收藏夹刷新工具栏（`AccountLibraryRefreshToolbarButton`）；新增 `biliTests/P2UIDeduplicationTests.swift`（10 项测试）。
+  - **P2-B（`08ee2eaf` · Build `1287`）**：合并 7 组播放器/弹幕/直播/图片热路径重复（生产代码净减 **292 行**）——弹幕预热派发（`dispatchPrewarmBatch`）、`AVPlayerHLSBridgeEngine` 准备状态重置（`resetPlaybackStateForPrepare`）、直播延迟快照合并器（`DeferredSnapshotCoalescer`）、`HLSRemoteRangeStreaming` 统一 6 处看门狗循环及 `finishTransportCandidate`/`finishCandidate` 续传路径（净减 209 行并统一 `HLSRangeLocalConnectionError` 解包）、弹幕聚类去重循环（`DanmakuDuplicateMerger`）、远程图片取消与解码操作（`RemoteImageDecodePool.performDecode`）、直播 HLS 清单重写与预取调度（`rewritePlaylistAndSchedulePrefetch`）；新增 `biliTests/P2RuntimeDeduplicationTests.swift`（6 项测试，审查复跑中顺手修复渲染倍率与 `Task.yield()` 调度抖动）。
+- **已验证**　通用 iOS Simulator Release `build`（`** BUILD SUCCEEDED **`，全仓仍仅剩 6 条既有弃用告警，改动文件 0 警告）与 Debug `build-for-testing`（`** TEST BUILD SUCCEEDED **`，新增与改动文件 0 警告）均通过；全仓 ≥16 行实质重复块由 **35 处降至 15 处**（≥22 行大段重复全部清零）。`iPhone Duo`（iOS 27.1）串行实跑：P2-A 6 套关联单测 **121/121 通过**，P2-B 16 套热路径与去重单测 **220/220 通过**（**0 失败、0 视图更新期发布警告**）。
+- **待办**　Build `1287` 尚未安装至真机 `RCe2027` 验收（当前真机为 Build `1285`）；后续可按同一模式继续推进 P1/P3 大文件拆分与高耦合模块治理。
 
 ### 本轮更新（2026-12-27：第十轮 P0-C 视图更新期发布警告彻底清零与 P0 全量验收上机，Build 1285）
 - **分支与提交**　`main`，基于 `6cb5df0f` 的本地提交 `cd3bfff3`（`fix(swiftui): eliminate remaining view-update publish warnings across player and surface hosts (Build 1285)`），未推送远端。由 `Gemini Helium (XHigh)` 子代理开发、主代理独立审查与验收。
