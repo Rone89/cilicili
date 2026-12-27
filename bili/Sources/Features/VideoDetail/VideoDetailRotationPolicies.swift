@@ -174,8 +174,16 @@ nonisolated struct VideoDetailRotationRecoveryPolicy: Equatable {
         if !active { isLandscape = false }
         setStablePhase(isLandscape: isLandscape, isPortraitFullscreen: false)
     }
-    func beginChromePrewarm(for landscape: Bool) { prewarmLandscape = landscape }
-    func endChromePrewarm() { prewarmLandscape = nil }
+    private var chromePrewarmID: UUID?
+    func beginChromePrewarm(for landscape: Bool, id: UUID) {
+        chromePrewarmID = id
+        prewarmLandscape = landscape
+    }
+    func endChromePrewarm(id: UUID) {
+        guard chromePrewarmID == id else { return }
+        chromePrewarmID = nil
+        if prewarmLandscape != nil { prewarmLandscape = nil }
+    }
     @discardableResult func requestGeometryUpdate(
         to target: UIInterfaceOrientationMask, in scene: UIWindowScene?, onError: (@MainActor (Error) -> Void)? = nil
     ) -> Bool {

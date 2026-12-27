@@ -80,8 +80,7 @@ import UIKit
     private var didInstallNativeSystemControlsAccessories = false
     private var nativeFullScreenPresentationCancellable: AnyCancellable?
     private var cancellables = Set<AnyCancellable>()
-    private var rotationChromePrewarmGeneration = 0
-    private var isRotationChromePrewarming = false
+    private var rotationChromePrewarmID: UUID?
     private(set) var isRotationChromePrewarmed = false
     private(set) var isTornDown = false
     /// Portrait player paging (Issue #78); only installed on pages opened from the home portrait feed.
@@ -1419,6 +1418,7 @@ import UIKit
         state.requestPlaybackControlsHideForRotation()
     }
     #if DEBUG
+        var surfaceStateForTesting: State { state }
         var playbackControlsVisibilityForTesting: PlayerPlaybackControlsVisibilityModel { playbackControlsVisibility }
         func revealPlaybackControlsForTesting() { state.requestPlaybackControlsRevealForTesting() }
     #endif
@@ -1452,42 +1452,48 @@ import UIKit
     }
     func prewarmRotationChrome() {
         let isPortraitFeedActive = detailViewModel?.isPortraitFeedPresentationActive == true
-        guard !isRotationChromePrewarming, !state.isBareSurfaceTransitionActive,
+        guard !isTornDown, rotationChromePrewarmID == nil, !state.isBareSurfaceTransitionActive,
             PortraitFeedChromePolicy.shouldPrewarmRotationChrome(isPortraitFeedActive: isPortraitFeedActive)
         else { return }
         isRotationChromePrewarmed = false
-        isRotationChromePrewarming = true
-        rotationChromePrewarmGeneration &+= 1
-        let generation = rotationChromePrewarmGeneration
+        let id = UUID()
+        rotationChromePrewarmID = id
         let prewarmLandscape = !rotationCoordinator.isLandscape
         UIView.performWithoutAnimation {
             state.setBareSurfaceTransitionActive(true, retainsChromeTree: true)
-            rotationCoordinator.beginChromePrewarm(for: prewarmLandscape)
+            rotationCoordinator.beginChromePrewarm(for: prewarmLandscape, id: id)
         }
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.isRotationChromePrewarming, self.rotationChromePrewarmGeneration == generation else {
+            guard let self, self.rotationChromePrewarmID == id else {
                 return
             }
             self.layoutRotationChromePrewarm()
-            UIView.performWithoutAnimation { self.rotationCoordinator.endChromePrewarm() }
+            UIView.performWithoutAnimation { self.rotationCoordinator.endChromePrewarm(id: id) }
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.isRotationChromePrewarming, self.rotationChromePrewarmGeneration == generation
+                guard let self, self.rotationChromePrewarmID == id
                 else { return }
                 self.layoutRotationChromePrewarm()
                 UIView.performWithoutAnimation {
                     self.state.setBareSurfaceTransitionActive(false, retainsChromeTree: true)
                 }
-                self.isRotationChromePrewarming = false
+                self.rotationChromePrewarmID = nil
                 self.isRotationChromePrewarmed = true
             }
         }
     }
     func cancelRotationChromePrewarm() {
-        guard isRotationChromePrewarming else { return }
-        rotationChromePrewarmGeneration &+= 1
-        isRotationChromePrewarming = false
+        guard let id = rotationChromePrewarmID else { return }
+        rotationChromePrewarmID = nil
+        if isTornDown {
+            // SwiftUI is dismantling the host. Its private overlay state is being discarded.
+            // Only the shared coordinator needs cleanup, unless a replacement has taken over.
+            DispatchQueue.main.async { [weak rotationCoordinator] in
+                rotationCoordinator?.endChromePrewarm(id: id)
+            }
+            return
+        }
         UIView.performWithoutAnimation {
-            rotationCoordinator.endChromePrewarm()
+            rotationCoordinator.endChromePrewarm(id: id)
             state.setBareSurfaceTransitionActive(false, retainsChromeTree: true)
         }
     }

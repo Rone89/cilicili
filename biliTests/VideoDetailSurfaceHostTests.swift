@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import Combine
 import QuartzCore
 import SwiftUI
 import UIKit
@@ -745,6 +746,45 @@ import XCTest
         XCTAssertFalse(host.pausedHeaderClipContainerForTesting.isHidden)
         XCTAssertEqual(host.pausedHeaderFadeCoverForTesting.alpha, 1, accuracy: 0.001)
     }
+    func testDismantlingDuringChromePrewarmDefersPublishedCleanup() async throws {
+        let dependencies = AppDependencies()
+        let detail = try makeDetail(dependencies: dependencies)
+        let player = makePlayer()
+        defer { player.stop() }
+        let rotation = PlaybackRotationCoordinator()
+        let host = makeShellHost(player: player, detail: detail, dependencies: dependencies,
+            runtime: VideoDetailRuntimeSettingsStore(), rotationCoordinator: rotation)
+        host.prewarmRotationChrome()
+        XCTAssertEqual(rotation.prewarmLandscape, true)
+        var publishes = 0
+        let subscription = rotation.objectWillChange.merge(with: host.surfaceStateForTesting.objectWillChange)
+            .sink { publishes += 1 }
+        defer { subscription.cancel() }
+        VideoDetailShellSurfaceRepresentable.dismantleUIView(host, coordinator: .init())
+        XCTAssertEqual(publishes, 0)
+        await drainMainQueue()
+        XCTAssertNil(rotation.prewarmLandscape)
+        XCTAssertFalse(host.isRotationChromePrewarmed)
+    }
+
+    func testDismantledHostCannotCancelReplacementChromePrewarm() async throws {
+        let dependencies = AppDependencies()
+        let detail = try makeDetail(dependencies: dependencies)
+        let player = makePlayer()
+        defer { player.stop() }
+        let rotation = PlaybackRotationCoordinator()
+        let host = makeShellHost(player: player, detail: detail, dependencies: dependencies,
+            runtime: VideoDetailRuntimeSettingsStore(), rotationCoordinator: rotation)
+        host.prewarmRotationChrome()
+        host.tearDown()
+        let replacement = UUID()
+        rotation.beginChromePrewarm(for: true, id: replacement)
+        await drainMainQueue()
+        XCTAssertEqual(rotation.prewarmLandscape, true)
+        rotation.endChromePrewarm(id: replacement)
+        XCTAssertNil(rotation.prewarmLandscape)
+    }
+
     private func makeDetail(dependencies: AppDependencies) throws -> VideoDetailViewModel {
         let video = try JSONDecoder.bili.decode(
             VideoItem.self,
