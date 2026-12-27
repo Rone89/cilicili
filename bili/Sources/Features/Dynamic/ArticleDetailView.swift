@@ -622,11 +622,9 @@ struct DetailBottomInteractionToolbar: ToolbarContent {
     let idPrefix: String
     let initialIsLiked: Bool
     let initialLikeCount, commentCount: Int
-    let repostCount: Int?
     let multiAccountEnabled: () -> Bool
     let canComment, canLike, syncsExternalLikeState, appliesHitArea: Bool
     let openComment: () -> Void
-    let openRepost: (() -> Void)?
     var onLikeStateChange: ((DynamicLikeDisplayState) -> Void)?
     var onShowToast: ((String) -> Void)?
     let performLike: (Bool) async throws -> Void
@@ -635,12 +633,9 @@ struct DetailBottomInteractionToolbar: ToolbarContent {
     @State private var errorMessage: String?
     init(
         idPrefix: String, initialIsLiked: Bool, initialLikeCount: Int, commentCount: Int,
-        repostCount: Int? = nil,
         multiAccountEnabled: @escaping () -> Bool, canComment: Bool,
         canLike: Bool = true, syncsExternalLikeState: Bool = true, appliesHitArea: Bool = true,
-        openComment: @escaping () -> Void,
-        openRepost: (() -> Void)? = nil,
-        onLikeStateChange: ((DynamicLikeDisplayState) -> Void)? = nil,
+        openComment: @escaping () -> Void, onLikeStateChange: ((DynamicLikeDisplayState) -> Void)? = nil,
         onShowToast: ((String) -> Void)? = nil,
         performLike: @escaping (Bool) async throws -> Void
     ) {
@@ -648,14 +643,12 @@ struct DetailBottomInteractionToolbar: ToolbarContent {
         self.initialIsLiked = initialIsLiked
         self.initialLikeCount = initialLikeCount
         self.commentCount = commentCount
-        self.repostCount = repostCount
         self.multiAccountEnabled = multiAccountEnabled
         self.canComment = canComment
         self.canLike = canLike
         self.syncsExternalLikeState = syncsExternalLikeState
         self.appliesHitArea = appliesHitArea
         self.openComment = openComment
-        self.openRepost = openRepost
         self.onLikeStateChange = onLikeStateChange
         self.onShowToast = onShowToast
         self.performLike = performLike
@@ -670,9 +663,6 @@ struct DetailBottomInteractionToolbar: ToolbarContent {
             ToolbarSpacer(.flexible, placement: .bottomBar)
             ToolbarItemGroup(placement: .bottomBar) {
                 commentButton
-                if let openRepost {
-                    repostButton(action: openRepost)
-                }
                 likeButton
             }
         } else {
@@ -680,31 +670,8 @@ struct DetailBottomInteractionToolbar: ToolbarContent {
             ToolbarSpacer(.flexible, placement: .bottomBar)
             ToolbarItem(placement: .bottomBar) { commentButton }
             ToolbarSpacer(.flexible, placement: .bottomBar)
-            if let openRepost {
-                ToolbarItemGroup(placement: .bottomBar) {
-                    repostButton(action: openRepost)
-                    likeButton
-                }
-            } else {
-                ToolbarItem(placement: .bottomBar) { likeButton }
-            }
+            ToolbarItem(placement: .bottomBar) { likeButton }
         }
-    }
-    @ViewBuilder private func repostButton(action: @escaping () -> Void) -> some View {
-        let count = repostCount ?? 0
-        let base = Button {
-            Haptics.light()
-            action()
-        } label: {
-            Label("转发", systemImage: "arrow.2.squarepath").labelStyle(.iconOnly).font(.body)
-        }
-        .controlSize(.small)
-        .imageScale(.medium)
-        .foregroundStyle(.primary)
-        .tint(.primary)
-        .accessibilityLabel(count > 0 ? "转发动态，\(BiliFormatters.compactCount(count)) 次转发" : "转发动态")
-        .accessibilityIdentifier("\(idPrefix).repost")
-        if appliesHitArea { base.dynamicCommentHitArea(.control) } else { base }
     }
     @ViewBuilder private var commentButton: some View {
         let placeholderText = CommentComposerAccessPolicy.resolvedComposerPlaceholder(

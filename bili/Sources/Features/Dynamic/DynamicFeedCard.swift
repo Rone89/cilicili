@@ -482,6 +482,20 @@ private struct DynamicDetailView: View {
             }.refreshable { await commentsViewModel.reload() }.background(Color(.systemBackground)).toolbarBackground(
                 .automatic, for: .bottomBar
             ).toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        Haptics.light()
+                        repostComposerTarget = display.repostTarget
+                    } label: {
+                        Image(systemName: "arrow.2.squarepath")
+                    }
+                    .foregroundStyle(.primary)
+                    .tint(.primary)
+                    .accessibilityLabel(
+                        DynamicActionBarAccessibilityPolicy.repostAccessibilityLabel(count: currentRepostCount)
+                    )
+                    .accessibilityIdentifier("dynamic.detail.repost")
+                }
                 DetailMoreToolbarMenu(
                     shareURL: display.shareURL ?? URL(string: "https://t.bilibili.com/\(display.dynamicID)"),
                     shareLabel: "分享动态",
@@ -496,11 +510,9 @@ private struct DynamicDetailView: View {
                         idPrefix: "dynamic.detail.composer", initialIsLiked: item.isLiked,
                         initialLikeCount: display.initialLikeCount,
                         commentCount: commentsViewModel.displayedReplyCount ?? 0,
-                        repostCount: currentRepostCount,
                         multiAccountEnabled: { api.libraryStore.multiAccountEnabled },
                         canComment: commentsViewModel.canLoadComments,
                         openComment: { richCommentComposerTarget = .dynamic },
-                        openRepost: { repostComposerTarget = display.repostTarget },
                         onLikeStateChange: { currentLikeCount = $0.likeCount },
                         onShowToast: { commentActionCoordinator.showToast($0) },
                         performLike: { try await api.setDynamicLike(dynamicID: display.dynamicID, liked: $0) }
