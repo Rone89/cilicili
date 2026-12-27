@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1301`，已完成播放器时序、路由持有、CDN 观察与旋转预热清理修复，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1303`，已统一视频操作按钮的玻璃材质与图标视觉尺寸，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,11 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 播放器操作按钮（2026-12-27，Build 1302–1303）
+- **实现**　`main` 本地提交 `8e4ed123`。操作按钮使用 Clear 交互玻璃，移除额外暗底和 UIKit 黑色着色。保留标题、倍速、预览的可读性衬底和辅助功能适配。按可见轮廓校准图标，保留自适应按钮尺寸和点击区域。
+- **验证**　本轮获准使用 iPhone Duo（iOS 27.1），1302 采样原始图标与截图，1303 的 5 个相关测试类共 189 项通过，0 运行时告警。对照 `build/logs/icons-1302`、`build/logs/icons-1303` 中不同时间点的测试视频截图，暂停、发弹幕、齿轮和全屏图标高度约 44–46 像素。未跑全量。
+- **待验**　真机仍为 1301，待验证明暗视频下的可读性和横竖屏观感。未推送远端。
 
 ### 真机安装（2026-12-27，Build 1301）
 - **已安装**　`main` 基于 `2bc4339a`（功能提交 `77623054`）无签名构建 Release，保留本机 Release 产物标识，经 `SKIP_BUILD=1 make device-install` 重签、校验并安装至 RCe2027。设备列表确认 2.2.4（1301）已原位升级此前的 1126，另一份 1294 保留。未修改代码或构建号。
