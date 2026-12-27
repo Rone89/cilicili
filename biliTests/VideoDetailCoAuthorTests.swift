@@ -120,7 +120,8 @@ import XCTest
             VideoStaffMember(mid: 1004, title: "摄影", name: "夜行摄影机Pro", face: nil),
         ]
         var openedOwners: [VideoOwner] = []
-        let strip = VideoDetailNativeCoAuthorStripView(frame: CGRect(x: 0, y: 0, width: 358, height: 44))
+        let strip = VideoDetailNativeCoAuthorStripView(frame: CGRect(x: 0, y: 0, width: 390, height: 44))
+        let bleedInsets = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
         strip.configure(
             members: members,
             primaryOwnerMID: 1001,
@@ -128,6 +129,7 @@ import XCTest
             isFollowing: { $0 == 1002 },
             isMutatingFollow: { _ in false },
             avatarSide: VideoDetailCoAuthorStripPolicy.compactAvatarSide,
+            horizontalInsets: bleedInsets,
             nameFont: .systemFont(ofSize: 15, weight: .semibold),
             roleFont: .systemFont(ofSize: 12, weight: .regular),
             appTintColor: .systemPink,
@@ -139,6 +141,7 @@ import XCTest
         strip.layoutIfNeeded()
 
         XCTAssertEqual(strip.itemCountForTesting, 4)
+        XCTAssertNil(strip.layer.mask, "Co-author strip should render edge-to-edge without feather fade mask")
         for index in 0..<4 {
             // Name label top aligns with avatar top; role label bottom aligns with avatar bottom.
             XCTAssertLessThanOrEqual(strip.avatarAndNameTopDeltaForTesting(at: index), 1.0)
@@ -155,9 +158,11 @@ import XCTest
         strip.triggerNameTapForTesting(at: 1)
         XCTAssertEqual(openedOwners.map(\.mid), [1002])
 
-        // 4 co-authors exceed 358pt width -> horizontally scrollable so tab swipe yields cleanly.
+        // 4 co-authors exceed 358pt visible width inside 390pt full-bleed strip -> scrollable without fade mask.
         let scrollView = strip.scrollViewForTesting
-        XCTAssertGreaterThan(scrollView.contentSize.width, scrollView.bounds.width + 1)
+        XCTAssertEqual(scrollView.contentInset, bleedInsets)
+        XCTAssertEqual(scrollView.contentOffset.x, -16, accuracy: 0.5)
+        XCTAssertGreaterThan(scrollView.contentSize.width, scrollView.bounds.width - 32 + 1)
         XCTAssertTrue(scrollView.isScrollEnabled)
     }
 

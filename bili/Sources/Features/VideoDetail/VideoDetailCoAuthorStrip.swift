@@ -11,7 +11,6 @@ nonisolated enum VideoDetailCoAuthorStripPolicy {
     static let itemSpacing: CGFloat = 14
     static let maxNameTextWidth: CGFloat = 112
     static let rowHeight: CGFloat = 44
-    static let fadeMaskEdgeWidth: CGFloat = 22
 
     static func resolvedMembers(staff: [VideoStaffMember], primaryOwner: VideoOwner?) -> [VideoStaffMember] {
         guard staff.count >= 2 else { return [] }
@@ -71,17 +70,12 @@ struct VideoDetailCoAuthorStripView: View {
     let primaryOwnerMID: Int?
     let currentUserMID: Int?
     let style: VideoDetailCoAuthorStripStyle
+    var leadingBleedInset: CGFloat = 0
+    var trailingBleedInset: CGFloat = 0
     let isFollowing: (Int) -> Bool
     let isMutatingFollow: (Int) -> Bool
     let onFollowMID: (Int) -> Void
     let onOpenSpace: (VideoOwner) -> Void
-
-    @State private var fadeState = ScrollFadeState()
-
-    private struct ScrollFadeState: Equatable {
-        var fadesLeading = false
-        var fadesTrailing = false
-    }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -90,44 +84,16 @@ struct VideoDetailCoAuthorStripView: View {
                     coAuthorItem(member: member, index: index)
                 }
             }
-            .padding(.trailing, fadeState.fadesTrailing ? 8 : 0)
         }
+        .contentMargins(.leading, leadingBleedInset, for: .scrollContent)
+        .contentMargins(.trailing, trailingBleedInset, for: .scrollContent)
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .onScrollGeometryChange(for: ScrollFadeState.self) { geometry in
-            let maxOffset = geometry.contentSize.width - geometry.containerSize.width
-            guard maxOffset > 2 else { return ScrollFadeState() }
-            let offsetX = geometry.contentOffset.x + geometry.contentInsets.leading
-            return ScrollFadeState(
-                fadesLeading: offsetX > 3,
-                fadesTrailing: offsetX < maxOffset - 3)
-        } action: { _, next in
-            if fadeState != next { fadeState = next }
-        }
-        .mask {
-            edgeFadeMask
-        }
+        .padding(.leading, -leadingBleedInset)
+        .padding(.trailing, -trailingBleedInset)
         .frame(minHeight: VideoDetailCoAuthorStripPolicy.rowHeight, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(
             style == .portrait ? "ui.player.portraitFeed.coAuthorStrip" : "video.detail.coAuthorStrip")
-    }
-
-    @ViewBuilder private var edgeFadeMask: some View {
-        if !fadeState.fadesLeading && !fadeState.fadesTrailing {
-            Rectangle().fill(Color.black)
-        } else {
-            GeometryReader { proxy in
-                let width = max(proxy.size.width, 1)
-                let edgeFraction = min(VideoDetailCoAuthorStripPolicy.fadeMaskEdgeWidth / width, 0.20)
-                let stops: [Gradient.Stop] = [
-                    .init(color: fadeState.fadesLeading ? .clear : .black, location: 0),
-                    .init(color: .black, location: fadeState.fadesLeading ? edgeFraction : 0),
-                    .init(color: .black, location: fadeState.fadesTrailing ? (1 - edgeFraction) : 1),
-                    .init(color: fadeState.fadesTrailing ? .clear : .black, location: 1),
-                ]
-                LinearGradient(gradient: Gradient(stops: stops), startPoint: .leading, endPoint: .trailing)
-            }
-        }
     }
 
     private func coAuthorItem(member: VideoStaffMember, index: Int) -> some View {
@@ -324,11 +290,11 @@ private struct PortraitDarkMenuModifier: ViewModifier {
 
 // MARK: - UIKit Native Co-Author Strip (Used by VideoDetailActionsNativeCollectionViewCell)
 
-@MainActor final class VideoDetailNativeCoAuthorStripView: UIView, UIScrollViewDelegate {
+@MainActor final class VideoDetailNativeCoAuthorStripView: UIView {
     private let scrollView = UIScrollView()
-    private let fadeMaskLayer = CAGradientLayer()
     private var itemViews: [CoAuthorItemView] = []
     private var displayedMIDs: [Int] = []
+    private var horizontalInsets: UIEdgeInsets = .zero
     private var avatarSide: CGFloat = VideoDetailCoAuthorStripPolicy.compactAvatarSide
     private var nameFont: UIFont = .systemFont(ofSize: 15, weight: .semibold)
     private var roleFont: UIFont = .preferredFont(forTextStyle: .caption1)
@@ -340,17 +306,14 @@ private struct PortraitDarkMenuModifier: ViewModifier {
         accessibilityIdentifier = "video.detail.coAuthorStrip"
 
         scrollView.backgroundColor = .clear
+        scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.showsVerticalScrollIndicator = false
         scrollView.alwaysBounceVertical = false
         scrollView.alwaysBounceHorizontal = false
         scrollView.delaysContentTouches = false
         scrollView.clipsToBounds = true
-        scrollView.delegate = self
         addSubview(scrollView)
-
-        fadeMaskLayer.startPoint = CGPoint(x: 0, y: 0.5)
-        fadeMaskLayer.endPoint = CGPoint(x: 1, y: 0.5)
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -362,6 +325,7 @@ private struct PortraitDarkMenuModifier: ViewModifier {
         isFollowing: (Int) -> Bool,
         isMutatingFollow: (Int) -> Bool,
         avatarSide: CGFloat,
+        horizontalInsets: UIEdgeInsets = .zero,
         nameFont: UIFont,
         roleFont: UIFont,
         appTintColor: UIColor,
@@ -370,6 +334,8 @@ private struct PortraitDarkMenuModifier: ViewModifier {
         onFollowMID: @escaping (Int) -> Void,
         onOpenSpace: @escaping (VideoOwner) -> Void
     ) {
+        let insetsChanged = self.horizontalInsets != horizontalInsets
+        self.horizontalInsets = horizontalInsets
         self.avatarSide = avatarSide
         self.nameFont = nameFont
         self.roleFont = roleFont
@@ -408,8 +374,11 @@ private struct PortraitDarkMenuModifier: ViewModifier {
                 onOpenSpace: { onOpenSpace(member.owner) })
         }
 
-        if membersChanged {
-            scrollView.setContentOffset(.zero, animated: false)
+        if insetsChanged {
+            scrollView.contentInset = horizontalInsets
+        }
+        if membersChanged || insetsChanged {
+            scrollView.setContentOffset(CGPoint(x: -horizontalInsets.left, y: 0), animated: false)
         }
         setNeedsLayout()
     }
@@ -417,6 +386,9 @@ private struct PortraitDarkMenuModifier: ViewModifier {
     override func layoutSubviews() {
         super.layoutSubviews()
         scrollView.frame = bounds
+        if scrollView.contentInset != horizontalInsets {
+            scrollView.contentInset = horizontalInsets
+        }
         let rowHeight = max(bounds.height, VideoDetailCoAuthorStripPolicy.rowHeight)
         var cursorX: CGFloat = 0
         for (index, itemView) in itemViews.enumerated() {
@@ -427,51 +399,9 @@ private struct PortraitDarkMenuModifier: ViewModifier {
             itemView.setNeedsLayout()
             cursorX += width
         }
-        let trailingBreath: CGFloat = cursorX > bounds.width + 1 ? 8 : 0
-        scrollView.contentSize = CGSize(width: cursorX + trailingBreath, height: rowHeight)
-        scrollView.isScrollEnabled = scrollView.contentSize.width > bounds.width + 1
-        updateFadeMask()
-    }
-
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        updateFadeMask()
-    }
-
-    private func updateFadeMask() {
-        let maxOffset = scrollView.contentSize.width - scrollView.bounds.width
-        guard maxOffset > 1, bounds.width > 1 else {
-            layer.mask = nil
-            return
-        }
-        let offsetX = scrollView.contentOffset.x
-        let fadesLeading = offsetX > 3
-        let fadesTrailing = offsetX < maxOffset - 3
-        guard fadesLeading || fadesTrailing else {
-            layer.mask = nil
-            return
-        }
-        let edgeFraction = Double(min(VideoDetailCoAuthorStripPolicy.fadeMaskEdgeWidth / bounds.width, 0.20))
-        let opaque = UIColor.black.cgColor
-        let clear = UIColor.clear.cgColor
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        fadeMaskLayer.frame = bounds
-        fadeMaskLayer.colors = [
-            fadesLeading ? clear : opaque,
-            opaque,
-            opaque,
-            fadesTrailing ? clear : opaque,
-        ]
-        fadeMaskLayer.locations = [
-            0,
-            NSNumber(value: fadesLeading ? edgeFraction : 0),
-            NSNumber(value: fadesTrailing ? (1 - edgeFraction) : 1),
-            1,
-        ]
-        if layer.mask !== fadeMaskLayer {
-            layer.mask = fadeMaskLayer
-        }
-        CATransaction.commit()
+        scrollView.contentSize = CGSize(width: cursorX, height: rowHeight)
+        let visibleWidth = max(bounds.width - horizontalInsets.left - horizontalInsets.right, 0)
+        scrollView.isScrollEnabled = scrollView.contentSize.width > visibleWidth + 1
     }
 
     var scrollViewForTesting: UIScrollView { scrollView }

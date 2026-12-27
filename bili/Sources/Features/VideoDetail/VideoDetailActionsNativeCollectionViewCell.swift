@@ -1051,7 +1051,7 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         stripHostView.addSubview(wideOwnerContainerView)
 
         coAuthorStripView.isHidden = true
-        wideOwnerContainerView.addSubview(coAuthorStripView)
+        contentView.addSubview(coAuthorStripView)
 
         wideOwnerProfileControl.backgroundColor = .clear
         wideOwnerProfileControl.addTarget(self, action: #selector(handleWideOwnerProfileTap), for: .touchUpInside)
@@ -1467,6 +1467,10 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
             let avatarSide = layout.usesWideOwnerStrip
                 ? VideoDetailCoAuthorStripPolicy.wideAvatarSide
                 : VideoDetailCoAuthorStripPolicy.compactAvatarSide
+            let horizontalInsets: UIEdgeInsets =
+                (!layout.usesWideOwnerStrip || layout.isAccessibilityDynamicType)
+                ? UIEdgeInsets(top: 0, left: layout.inset, bottom: 0, right: layout.inset)
+                : UIEdgeInsets(top: 0, left: layout.inset, bottom: 0, right: 8)
             coAuthorStripView.configure(
                 members: coAuthors,
                 primaryOwnerMID: model.owner?.mid,
@@ -1474,6 +1478,7 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
                 isFollowing: { model.isFollowing(mid: $0) },
                 isMutatingFollow: { model.isMutatingFollow(mid: $0) },
                 avatarSide: avatarSide,
+                horizontalInsets: horizontalInsets,
                 nameFont: layout.subheadlineSemiboldFont,
                 roleFont: layout.captionFont,
                 appTintColor: tintColor,
@@ -1961,11 +1966,14 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         let hasOwner = (layout.model.owner?.mid ?? 0) > 0 || layout.model.isCoAuthored
         let actionsY: CGFloat
         if hasOwner {
-            wideOwnerContainerView.frame = CGRect(
-                x: 0, y: 0, width: layout.contentWidth, height: layout.compactOwnerRowHeight)
             if layout.model.isCoAuthored {
-                coAuthorStripView.frame = wideOwnerContainerView.bounds
+                wideOwnerContainerView.frame = .zero
+                coAuthorStripView.frame = CGRect(
+                    x: 0, y: 0, width: contentView.bounds.width, height: layout.compactOwnerRowHeight)
             } else {
+                coAuthorStripView.frame = .zero
+                wideOwnerContainerView.frame = CGRect(
+                    x: 0, y: 0, width: layout.contentWidth, height: layout.compactOwnerRowHeight)
                 layoutCreatorIdentityContent(
                     in: wideOwnerContainerView.bounds,
                     layout: layout,
@@ -1976,6 +1984,7 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
             actionsY = layout.compactOwnerRowHeight + layout.compactOwnerActionSpacing
         } else {
             wideOwnerContainerView.frame = .zero
+            coAuthorStripView.frame = .zero
             actionsY = 0
         }
 
@@ -2122,8 +2131,13 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         }
 
         if layout.model.isCoAuthored {
-            coAuthorStripView.frame = wideOwnerContainerView.bounds
+            let coAuthorWidth = layout.isAccessibilityDynamicType
+                ? contentView.bounds.width
+                : (layout.inset + ownerAreaMaxWidth)
+            coAuthorStripView.frame = CGRect(
+                x: 0, y: 0, width: coAuthorWidth, height: layout.wideOwnerRowHeight)
         } else {
+            coAuthorStripView.frame = .zero
             layoutCreatorIdentityContent(
                 in: wideOwnerContainerView.bounds,
                 layout: layout,

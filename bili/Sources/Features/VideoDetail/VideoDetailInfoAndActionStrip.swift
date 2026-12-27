@@ -637,11 +637,15 @@ struct VideoDetailActionStrip: View, Equatable {
     @ViewBuilder private var compactCreatorIdentityRow: some View {
         let coAuthors = model.resolvedStaffMembers
         if coAuthors.count >= 2 {
+            let horizontalBleed = PlaybackDetailContentMetrics.horizontalPadding(
+                for: LibraryStore.standardPageHorizontalInset)
             VideoDetailCoAuthorStripView(
                 members: coAuthors,
                 primaryOwnerMID: model.owner?.mid,
                 currentUserMID: model.currentUserMID,
                 style: .detail,
+                leadingBleedInset: horizontalBleed,
+                trailingBleedInset: horizontalBleed,
                 isFollowing: { model.isFollowing(mid: $0) },
                 isMutatingFollow: { model.isMutatingFollow(mid: $0) },
                 onFollowMID: { mid in
@@ -862,11 +866,15 @@ struct VideoDetailActionStrip: View, Equatable {
     @ViewBuilder private var wideOwnerIdentityAndFollowControl: some View {
         let coAuthors = model.resolvedStaffMembers
         if coAuthors.count >= 2 {
+            let horizontalBleed = PlaybackDetailContentMetrics.horizontalPadding(
+                for: LibraryStore.standardPageHorizontalInset)
             VideoDetailCoAuthorStripView(
                 members: coAuthors,
                 primaryOwnerMID: model.owner?.mid,
                 currentUserMID: model.currentUserMID,
                 style: .detail,
+                leadingBleedInset: horizontalBleed,
+                trailingBleedInset: dynamicTypeSize.isAccessibilitySize ? horizontalBleed : 0,
                 isFollowing: { model.isFollowing(mid: $0) },
                 isMutatingFollow: { model.isMutatingFollow(mid: $0) },
                 onFollowMID: { mid in

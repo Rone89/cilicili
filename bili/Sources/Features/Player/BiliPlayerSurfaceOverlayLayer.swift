@@ -199,7 +199,9 @@ struct BiliPlayerControlsOverlayLayer: View {
                             .padding(.bottom, state.controlsBottomLift + bottomInset)
                     } else {
                         let bottomPad: CGFloat = bottomInset > 0 ? 4 : (usesFullscreenChromeSpacing ? 10 : 8)
-                        playbackControls.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        playbackControls.environment(\.playerBottomEdgeButtonRowInsets,
+                            EdgeInsets(top: 0, leading: leadingPad, bottom: 0, trailing: trailingPad)
+                        ).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                             .padding(.leading, leadingPad).padding(.trailing, trailingPad)
                             .padding(.bottom, bottomPad + state.controlsBottomLift + bottomInset)
                     }

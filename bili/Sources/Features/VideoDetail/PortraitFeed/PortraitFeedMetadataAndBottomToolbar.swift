@@ -5,6 +5,7 @@ import UIKit
 struct PortraitFeedUploaderRow: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.playerBottomEdgeButtonRowInsets) private var bottomEdgeInsets
     @ObservedObject var store: VideoDetailDescriptionRenderStore
     @ObservedObject var interactionStore: VideoDetailInteractionRenderStore
     let onFollow: () -> Void
@@ -30,6 +31,8 @@ struct PortraitFeedUploaderRow: View {
                         primaryOwnerMID: primaryOwnerMID,
                         currentUserMID: store.currentUserMID,
                         style: .portrait,
+                        leadingBleedInset: bottomEdgeInsets.leading,
+                        trailingBleedInset: bottomEdgeInsets.trailing + PortraitFeedChromePolicy.uploaderTrailingClearance,
                         isFollowing: { mid in
                             interaction.isFollowing(mid: mid, primaryOwnerMID: primaryOwnerMID)
                         },
