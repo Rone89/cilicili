@@ -153,6 +153,7 @@ import UIKit
     var allowsAutomaticPictureInPictureFromInline = true
     var shouldPausePlaybackAfterPictureInPictureStops = false
     var pictureInPictureStartRetryTask, pictureInPictureInlineRecoveryTask: Task<Void, Never>?
+    var pictureInPicturePreferenceGeneration = 0
     var pictureInPictureStartRetryGeneration = 0
     var pictureInPicturePossibleObservation: NSKeyValueObservation?
     var pictureInPictureMiniPlayerStartTimeoutTask: Task<Void, Never>?

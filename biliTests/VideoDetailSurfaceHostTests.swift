@@ -855,6 +855,51 @@ import XCTest
         XCTAssertEqual(activations, 1)
     }
 
+    func testDeferredPiPReversalsKeepLatestSetting() async {
+        for initial in [false, true] {
+            let player = makePlayer()
+            player.setPictureInPictureEnabled(initial)
+            let host = DirectUIKitPlayerSurfaceHostView(
+                viewModel: player, isPictureInPictureEnabled: initial, prefersNativePlaybackSurface: false,
+                defersPublishedStateUpdates: true)
+            defer { host.tearDown(); player.stop() }
+            host.setPictureInPictureEnabled(!initial)
+            host.setPictureInPictureEnabled(initial)
+            await drainMainQueue()
+            XCTAssertEqual(player.isPictureInPictureEnabled, initial)
+            host.setPictureInPictureEnabled(!initial)
+            XCTAssertEqual(player.isPictureInPictureEnabled, initial)
+            await drainMainQueue()
+            XCTAssertEqual(player.isPictureInPictureEnabled, !initial)
+        }
+    }
+
+    func testDeferredPiPDoesNotSurvivePlayerReplacementOrTeardown() async {
+        let first = makePlayer()
+        let second = makePlayer()
+        second.wantsAutoplay = false
+        defer { first.stop(); second.stop() }
+        let host = DirectUIKitPlayerSurfaceHostView(
+            viewModel: first, isPictureInPictureEnabled: true, prefersNativePlaybackSurface: false,
+            defersPublishedStateUpdates: true)
+        host.setPlayerViewModel(second)
+        host.tearDown()
+        await drainMainQueue()
+        XCTAssertFalse(first.isPictureInPictureEnabled)
+        XCTAssertFalse(second.isPictureInPictureEnabled)
+    }
+
+    func testDeferredPiPRespectsNewerImmediateSetting() async {
+        let player = makePlayer()
+        let host = DirectUIKitPlayerSurfaceHostView(
+            viewModel: player, isPictureInPictureEnabled: true, prefersNativePlaybackSurface: false,
+            defersPublishedStateUpdates: true)
+        defer { host.tearDown(); player.stop() }
+        player.setPictureInPictureEnabled(false)
+        await drainMainQueue()
+        XCTAssertFalse(player.isPictureInPictureEnabled)
+    }
+
     private func makePlayer() -> PlayerStateViewModel {
         PlayerStateViewModel(
             videoURL: nil, audioURL: nil, title: "Surface geometry probe", referer: "https://www.bilibili.com",

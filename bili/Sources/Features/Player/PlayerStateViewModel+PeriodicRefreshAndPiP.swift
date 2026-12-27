@@ -1353,7 +1353,19 @@ extension PlayerStateViewModel {
             failure?()
         }
     }
+    func schedulePictureInPictureEnabled(_ enabled: Bool, from surface: VideoSurfaceContainerView) {
+        // Even a request matching the current value supersedes an earlier queued change.
+        pictureInPicturePreferenceGeneration &+= 1
+        let generation = pictureInPicturePreferenceGeneration
+        guard isPictureInPictureEnabled != (enabled && playbackContentMode == .video) else { return }
+        DispatchQueue.main.async { [weak self, weak surface] in
+            guard let self, self.pictureInPicturePreferenceGeneration == generation,
+                let surface, self.surfaceView === surface, surface.isBound(to: self) else { return }
+            self.setPictureInPictureEnabled(enabled)
+        }
+    }
     func setPictureInPictureEnabled(_ isEnabled: Bool) {
+        pictureInPicturePreferenceGeneration &+= 1
         let effectiveIsEnabled = isEnabled && playbackContentMode == .video
         guard isPictureInPictureEnabled != effectiveIsEnabled else { return }
         isPictureInPictureEnabled = effectiveIsEnabled

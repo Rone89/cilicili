@@ -200,6 +200,28 @@ final class P0ViewUpdateAndEnvironmentActionTests: XCTestCase {
         )
     }
 
+    @MainActor func testVideoSurfaceViewReversesPendingPiPChange() async throws {
+        for initial in [false, true] {
+            let player = PlayerStateViewModel(
+                videoURL: nil, audioURL: nil, title: "PiP reversal", referer: "https://www.bilibili.com")
+            player.setPictureInPictureEnabled(initial)
+            func surface(_ enabled: Bool) -> VideoSurfaceView {
+                VideoSurfaceView(viewModel: player, prefersNativePlaybackControls: false,
+                    isPictureInPictureEnabled: enabled)
+            }
+            let (window, tearDown) = try makeHostedWindow(rootView: surface(!initial))
+            defer { tearDown(); player.stop() }
+            let controller = try XCTUnwrap(window.rootViewController as? UIHostingController<VideoSurfaceView>)
+            controller.rootView = surface(initial)
+            controller.view.setNeedsLayout()
+            controller.view.layoutIfNeeded()
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            XCTAssertEqual(player.isPictureInPictureEnabled, initial)
+        }
+    }
+
     @MainActor func testVideoSurfaceViewHostingDefersPiPStatePublish() async throws {
         let player = PlayerStateViewModel(
             videoURL: nil, audioURL: nil, title: "VideoSurfaceView Test", referer: "https://www.bilibili.com")

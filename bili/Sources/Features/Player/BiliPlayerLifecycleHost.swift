@@ -689,12 +689,15 @@ struct BiliPlayerViewRuntimeContextBuilder {
     private func handleAppear() {
         guard !viewModel.isTerminated, allowsPlaybackActivation else { return }
         let desiredPiP = isPictureInPictureEnabled
+        let pipGeneration = viewModel.pictureInPicturePreferenceGeneration
         let desiredGravity = videoGravity
         let desiredRate = BiliPlaybackRate(rawValue: libraryStore.defaultPlaybackRate) ?? .x10
         visibilityActions.syncSecondaryControlsPresentation(configuration.isSecondaryControlsPresented)
         surfaceState.scheduleAppearance(for: viewModel, allowsActivation: configuration.allowsPlaybackActivation) {
             targetViewModel in
-            targetViewModel.setPictureInPictureEnabled(desiredPiP)
+            if targetViewModel.pictureInPicturePreferenceGeneration == pipGeneration {
+                targetViewModel.setPictureInPictureEnabled(desiredPiP)
+            }
             targetViewModel.setVideoGravity(desiredGravity)
             targetViewModel.setPlaybackRate(desiredRate)
             if targetViewModel.wantsAutoplay { targetViewModel.play() }

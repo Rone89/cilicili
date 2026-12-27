@@ -22,7 +22,7 @@ struct VideoSurfaceView: UIViewRepresentable {
         view.configureBoundsRefresh(for: viewModel)
         applyNativeControlsPreferences(to: view)
         view.setPlayerViewModel(viewModel, prefersNativePlaybackControls: prefersNativePlaybackControls)
-        schedulePictureInPictureEnabledSync(for: viewModel)
+        viewModel.schedulePictureInPictureEnabled(isPictureInPictureEnabled, from: view)
         viewModel.attachSurface(view, prefersNativePlaybackControls: prefersNativePlaybackControls,
             preservesReadinessDuringSurfaceHandoff: view.isLiveSurfaceHandoffActive,
             defersPublishedStateUpdates: true)
@@ -41,7 +41,7 @@ struct VideoSurfaceView: UIViewRepresentable {
         uiView.configureBoundsRefresh(for: viewModel)
         applyNativeControlsPreferences(to: uiView)
         uiView.setPlayerViewModel(viewModel, prefersNativePlaybackControls: prefersNativePlaybackControls)
-        schedulePictureInPictureEnabledSync(for: viewModel)
+        viewModel.schedulePictureInPictureEnabled(isPictureInPictureEnabled, from: uiView)
         viewModel.attachSurface(uiView, prefersNativePlaybackControls: prefersNativePlaybackControls,
             preservesReadinessDuringSurfaceHandoff: uiView.isLiveSurfaceHandoffActive,
             defersPublishedStateUpdates: true)
@@ -51,15 +51,6 @@ struct VideoSurfaceView: UIViewRepresentable {
         if disablesImplicitLayoutAnimations || usesLiveSurfaceDuringLayoutTransition {
             uiView.scheduleCoordinatedSurfaceLayoutRefresh(for: viewModel)
         } else { uiView.cancelCoordinatedSurfaceLayoutRefresh() }
-    }
-    private func schedulePictureInPictureEnabledSync(for viewModel: PlayerStateViewModel) {
-        let desired = isPictureInPictureEnabled
-        let effective = desired && viewModel.playbackContentMode == .video
-        guard viewModel.isPictureInPictureEnabled != effective else { return }
-        DispatchQueue.main.async { [weak viewModel] in
-            guard let viewModel, !viewModel.isTerminated else { return }
-            viewModel.setPictureInPictureEnabled(desired)
-        }
     }
     private func applyNativeControlsPreferences(to view: VideoSurfaceContainerView) {
         let resolvedShowsControls = prefersNativePlaybackControls

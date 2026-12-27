@@ -61,13 +61,8 @@ extension UIView {
     }
     @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
     private func syncPictureInPictureEnabledOnViewModel(_ targetViewModel: PlayerStateViewModel, isEnabled: Bool) {
-        let effective = isEnabled && targetViewModel.playbackContentMode == .video
-        guard targetViewModel.isPictureInPictureEnabled != effective else { return }
         if defersPublishedStateUpdates {
-            DispatchQueue.main.async { [weak targetViewModel] in
-                guard let targetViewModel, !targetViewModel.isTerminated else { return }
-                targetViewModel.setPictureInPictureEnabled(isEnabled)
-            }
+            targetViewModel.schedulePictureInPictureEnabled(isEnabled, from: surfaceView)
         } else {
             targetViewModel.setPictureInPictureEnabled(isEnabled)
         }
