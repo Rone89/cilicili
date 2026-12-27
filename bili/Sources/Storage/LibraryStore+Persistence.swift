@@ -435,6 +435,9 @@ extension LibraryStore {
             notifyObjectWillChange: n)
         updateValue(s, \.homeVideoPlaybackMode,
             readRaw(Self.homeVideoPlaybackModeKey, default: Self.defaultHomeVideoPlaybackMode), notifyObjectWillChange: n)
+        updateValue(s, \.nativePullRefreshSensitivity,
+            readRaw(Self.nativePullRefreshSensitivityKey, default: Self.defaultNativePullRefreshSensitivity),
+            notifyObjectWillChange: n)
         updateValue(s, \.homeRecommendFeedSourcePreference,
             readRaw(Self.homeRecommendFeedSourcePreferenceKey, default: Self.defaultHomeRecommendFeedSourcePreference),
             subject: s.homeRecommendFeedSourcePreferenceSubject, notifyObjectWillChange: n)

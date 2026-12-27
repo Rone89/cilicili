@@ -21,6 +21,7 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
     @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
     @Environment(\.rootTabScrollRequest) private var rootTabScrollRequest
     @Environment(\.feedChromeTitleState) private var chromeTitleState
+    @Environment(\.nativePullRefreshSensitivity) private var nativePullRefreshSensitivity
 
     @ObservedObject var viewModel: HomeViewModel
     @ObservedObject var scrollActions: HomeFeedScrollActions
@@ -61,6 +62,7 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
             prefersSoftTopScrollEdgeEffect: prefersSoftTopScrollEdgeEffect,
             bottomScrollEdgeBlurEnabled: bottomScrollEdgeBlurEnabled,
             usesBottomFloatingTabBar: usesBottomFloatingTabBar,
+            nativePullRefreshSensitivity: nativePullRefreshSensitivity,
             rootTabScrollRequest: rootTabScrollRequest,
             chromeTitleState: chromeTitleState,
             style: style,
@@ -89,6 +91,7 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
         let prefersSoftTopScrollEdgeEffect: Bool
         let bottomScrollEdgeBlurEnabled: Bool
         let usesBottomFloatingTabBar: Bool
+        var nativePullRefreshSensitivity: NativePullRefreshSensitivity = .defaultValue
         let rootTabScrollRequest: RootTabScrollRequest?
         let chromeTitleState: FeedChromeTitleState?
         let style: HomeFeedNativeStyleSnapshot
@@ -160,6 +163,7 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
     private let suppressionScopeID = UUID()
 
     private var refreshTask: Task<Void, Never>?
+    private var pullRefreshTriggerState = NativePullRefreshTriggerState()
     private var prefetchTask: Task<Void, Never>?
     private var lastLoadMoreCursorKey: String?
     private var selectedVideoIDDuringHighlight: String?
@@ -291,6 +295,9 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
             || oldProps.horizontalSizeClass != newProps.horizontalSizeClass
 
         self.props = newProps
+        if oldProps.nativePullRefreshSensitivity != newProps.nativePullRefreshSensitivity {
+            pullRefreshTriggerState.reset()
+        }
 
         guard isViewLoaded else { return }
 
@@ -1104,6 +1111,16 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         let insetsTop = scrollView.adjustedContentInset.top
         let sum = scrollView.contentOffset.y + insetsTop
+        if pullRefreshTriggerState.evaluate(
+            pullDistance: -sum,
+            isDragging: scrollView.isDragging,
+            isRefreshing: refreshControl.isRefreshing || refreshTask != nil,
+            sensitivity: props.nativePullRefreshSensitivity
+        ) {
+            Haptics.light()
+            refreshControl.beginRefreshing()
+            handlePullToRefresh()
+        }
         if let onScrollOffsetChange = props.onScrollOffsetChange,
             lastReportedRawScrollOffset.map({ abs($0 - sum) > 0.5 }) ?? true
         {
@@ -1163,6 +1180,7 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        pullRefreshTriggerState.reset()
         if !decelerate {
             setFastScrollSuppressed(false, immediate: true)
         }

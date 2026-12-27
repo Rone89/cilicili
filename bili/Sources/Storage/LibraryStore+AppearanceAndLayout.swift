@@ -45,6 +45,7 @@ import UIKit
     var dynamicFeedLayoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode
     var homeFeedLayout: HomeFeedLayout = LibraryStore.defaultHomeFeedLayout
     var homeVideoPlaybackMode: HomeVideoPlaybackMode = LibraryStore.defaultHomeVideoPlaybackMode
+    var nativePullRefreshSensitivity: NativePullRefreshSensitivity = LibraryStore.defaultNativePullRefreshSensitivity
     var homeRecommendFeedSourcePreference: HomeRecommendFeedSourcePreference =
         LibraryStore.defaultHomeRecommendFeedSourcePreference
     var portraitFeedStreamSourcePreference: PortraitFeedStreamSourcePreference =
@@ -97,6 +98,7 @@ extension LibraryStore {
     var dynamicFeedLayoutMode: DynamicFeedLayoutMode { navigationState.dynamicFeedLayoutMode }
     var homeFeedLayout: HomeFeedLayout { navigationState.homeFeedLayout }
     var homeVideoPlaybackMode: HomeVideoPlaybackMode { navigationState.homeVideoPlaybackMode }
+    var nativePullRefreshSensitivity: NativePullRefreshSensitivity { navigationState.nativePullRefreshSensitivity }
     var portraitFeedStreamSourcePreference: PortraitFeedStreamSourcePreference {
         navigationState.portraitFeedStreamSourcePreference
     }
@@ -395,6 +397,11 @@ extension LibraryStore {
     }
     func setHomeVideoPlaybackMode(_ mode: HomeVideoPlaybackMode) {
         storeRaw(navigationState, \.homeVideoPlaybackMode, mode, key: Self.homeVideoPlaybackModeKey)
+    }
+    func setNativePullRefreshSensitivity(_ sensitivity: NativePullRefreshSensitivity) {
+        storeRaw(
+            navigationState, \.nativePullRefreshSensitivity, sensitivity,
+            key: Self.nativePullRefreshSensitivityKey)
     }
     func setHomeRecommendFeedSourcePreference(_ preference: HomeRecommendFeedSourcePreference) {
         storeRaw(

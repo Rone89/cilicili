@@ -634,6 +634,7 @@ private struct UploaderFavoriteFolderList: View {
                     ).tint(.primary).foregroundStyle(.primary).accessibilityLabel("刷新")
                 }
             }.task { if model.state == .idle { await model.refresh() } }.refreshable { await model.refresh() }
+                .nativePullRefreshSensitivity()
     }
 }
 
@@ -734,6 +735,7 @@ private struct UploaderSpaceLibraryContent: View {
                     ).tint(.primary).foregroundStyle(.primary).accessibilityLabel("刷新")
                 }
             }.task { if model.state == .idle { await model.refresh() } }.refreshable { await refresh() }
+                .nativePullRefreshSensitivity()
     }
     private func refresh() async {
         await model.refresh()

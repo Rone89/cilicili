@@ -126,6 +126,7 @@ extension LibraryStore {
     static let dynamicFeedDefaultLayoutModeKey = "cc.bili.dynamic.feedLayoutMode.v1"
     static let homeFeedLayoutKey = "cc.bili.home.feedLayout.v1"
     static let homeVideoPlaybackModeKey = "cc.bili.home.videoPlaybackMode.v1"
+    static let nativePullRefreshSensitivityKey = "cc.bili.feed.pullRefreshSensitivity.v1"
     static let homeRecommendFeedSourcePreferenceKey = "cc.bili.home.recommendFeedSourcePreference.v1"
     static let portraitFeedStreamSourcePreferenceKey = "cc.bili.home.portraitFeedStreamSourcePreference.v1"
     static let showsHotSearchesKey = "cc.bili.search.showsHotSearches.v1"
@@ -290,6 +291,7 @@ extension LibraryStore {
     nonisolated static let defaultDynamicFeedLayoutMode: DynamicFeedLayoutMode = .uniformGrid
     nonisolated static let defaultHomeFeedLayout: HomeFeedLayout = .doubleColumn
     nonisolated static let defaultHomeVideoPlaybackMode: HomeVideoPlaybackMode = .automatic
+    nonisolated static let defaultNativePullRefreshSensitivity: NativePullRefreshSensitivity = .defaultValue
     nonisolated static let defaultPortraitFeedControlsPinned = true
     nonisolated static let defaultPortraitFeedAutoAdvanceEnabled = false
     nonisolated static let defaultPortraitFeedVerticalOnlyEnabled = false

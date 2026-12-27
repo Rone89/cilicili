@@ -442,6 +442,7 @@ private struct DynamicUPHubSplitView: View {
         .modifier(DynamicAdaptiveBottomPadding(isRegularWidth: true))
         .scrollIndicators(.hidden)
         .refreshable { await hubModel.refresh(isLoggedIn: isLoggedIn) }
+        .nativePullRefreshSensitivity()
     }
 
     private func splitSectionHeader(title: String, count: Int, dotColor: Color?) -> some View {
@@ -835,6 +836,7 @@ private struct DynamicUPHubWorkbenchView: View {
             .background(Color(.systemGroupedBackground))
             .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
             .refreshable { await hubModel.refresh(isLoggedIn: isLoggedIn) }
+            .nativePullRefreshSensitivity()
         }
     }
 

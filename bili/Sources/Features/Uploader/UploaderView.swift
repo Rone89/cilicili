@@ -233,7 +233,7 @@ struct UploaderSpaceContentView: View {
         GeometryReader { geometry in
             Group {
                 if allowsPullToRefresh {
-                    baseScrollContent.refreshable { await refreshSelectedSection() }
+                    baseScrollContent.refreshable { await refreshSelectedSection() }.nativePullRefreshSensitivity()
                 } else {
                     baseScrollContent
                 }

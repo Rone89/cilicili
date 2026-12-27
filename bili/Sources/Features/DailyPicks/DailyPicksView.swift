@@ -726,6 +726,7 @@ struct DailyPicksView: View {
         .refreshable {
             await viewModel.refreshByRotatingBatch()
         }
+        .nativePullRefreshSensitivity()
     }
 
     private func openPortraitSwipeSession() {

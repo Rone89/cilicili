@@ -127,7 +127,7 @@ struct DynamicFeedScrollContent: View {
             ) {
                 if viewModel.feedKind != .all { topUploaderStripViewModel?.loadTopUploaderStripIfNeeded() }
                 await viewModel.loadInitial()
-            }.refreshable(action: refreshFromNativePull).overlay {
+            }.refreshable(action: refreshFromNativePull).nativePullRefreshSensitivity().overlay {
                 DynamicFeedErrorOverlay(viewModel: viewModel, isLoggedIn: isLoggedIn)
             }.transaction { transaction in
                 if reduceMotion {

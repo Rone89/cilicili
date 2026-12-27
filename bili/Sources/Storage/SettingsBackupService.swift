@@ -169,6 +169,7 @@ struct RootRuntimeSettingsSnapshot: Equatable {
     var showsVideoCoverStats = false
     var videoCoverAspectRatio: VideoCoverAspectRatio = .defaultValue
     var padGridColumnDensity: PadGridColumnDensity = .defaultValue
+    var nativePullRefreshSensitivity: NativePullRefreshSensitivity = LibraryStore.defaultNativePullRefreshSensitivity
     var visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder
     var visibleDynamicFeedLayoutModes: [DynamicFeedLayoutMode] = DynamicFeedLayoutMode.defaultOrder
     var commentBodyCollapseLineLimit: Int = LibraryStore.defaultCommentBodyCollapseLineLimit
@@ -197,6 +198,7 @@ extension RootRuntimeSettingsSnapshot {
             showsVideoCoverStats: libraryStore.showsVideoCoverStats,
             videoCoverAspectRatio: libraryStore.videoCoverAspectRatio,
             padGridColumnDensity: libraryStore.padGridColumnDensity,
+            nativePullRefreshSensitivity: libraryStore.nativePullRefreshSensitivity,
             visibleDynamicFeedKinds: libraryStore.visibleDynamicFeedKinds,
             visibleDynamicFeedLayoutModes: libraryStore.visibleDynamicFeedLayoutModes,
             commentBodyCollapseLineLimit: libraryStore.commentBodyCollapseLineLimit,

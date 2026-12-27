@@ -215,7 +215,7 @@ struct AccountLibraryListPage: View {
                 if kind == .history || state == .idle, sessionStore.isLoggedIn, !state.isLoading {
                     if kind == .history || items.isEmpty { await reload() }
                 }
-            }.refreshable { await reload() }
+            }.refreshable { await reload() }.nativePullRefreshSensitivity()
     }
     @ViewBuilder private var historySections: some View {
         let snapshot = viewModel.historySectionSnapshot(

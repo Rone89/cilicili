@@ -238,7 +238,7 @@ private struct ArticleDetailView: View {
                 } else {
                     withAnimation(.smooth(duration: 0.18)) { isNavigationTitleHidden = isHidden }
                 }
-            }.refreshable { await refreshArticleAndComments() }.background(Color(.systemBackground)).toolbarBackground(
+            }.refreshable { await refreshArticleAndComments() }.nativePullRefreshSensitivity().background(Color(.systemBackground)).toolbarBackground(
                 .automatic, for: .bottomBar
             ).toolbar {
                 DetailMoreToolbarMenu(

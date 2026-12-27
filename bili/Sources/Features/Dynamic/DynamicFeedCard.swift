@@ -479,7 +479,7 @@ private struct DynamicDetailView: View {
                 } else {
                     withAnimation(.smooth(duration: 0.18)) { isNavigationTitleHidden = isHidden }
                 }
-            }.refreshable { await commentsViewModel.reload() }.background(Color(.systemBackground)).toolbarBackground(
+            }.refreshable { await commentsViewModel.reload() }.nativePullRefreshSensitivity().background(Color(.systemBackground)).toolbarBackground(
                 .automatic, for: .bottomBar
             ).toolbar {
                 ToolbarItem(placement: .topBarLeading) {

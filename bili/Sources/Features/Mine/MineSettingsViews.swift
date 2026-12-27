@@ -898,6 +898,15 @@ struct MineHomeSettingsSection: View {
             MineSettingsToggle(
                 "封面显示播放量", get: { libraryStore.showsVideoCoverStats }, set: { libraryStore.setShowsVideoCoverStats($0) }
             ).accessibilityIdentifier("settings.display.videoCoverStats")
+            MineSettingsMenuPicker(
+                "下拉刷新灵敏度", info: NativePullRefreshSensitivity.settingsInfo,
+                get: { libraryStore.nativePullRefreshSensitivity },
+                set: { libraryStore.setNativePullRefreshSensitivity($0) }
+            ) {
+                ForEach(NativePullRefreshSensitivity.allCases) { sensitivity in
+                    Text(sensitivity.title).tag(sensitivity)
+                }
+            }.accessibilityIdentifier("settings.home.pullRefreshSensitivity")
         }
         Section("每日必看") {
             MineSettingsMenuPicker(

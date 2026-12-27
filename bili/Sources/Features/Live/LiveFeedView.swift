@@ -191,7 +191,7 @@ struct LiveFeedView: View {
                 if showsNativeToolbar { LiveFeedToolbar(viewModel: viewModel) { Task { await refresh() } } }
             }.task(id: viewModel.selectedCategory) { await viewModel.loadInitial() }.task {
                 await viewModel.loadCategories()
-            }.refreshable(action: refresh).transaction { transaction in
+            }.refreshable(action: refresh).nativePullRefreshSensitivity().transaction { transaction in
                 if reduceMotion {
                     transaction.animation = nil
                     transaction.disablesAnimations = true

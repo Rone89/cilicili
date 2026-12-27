@@ -123,7 +123,7 @@ struct FavoriteFolderContentPage: View {
                 }
                 await viewModel.synchronizeManagedLibrary(kind: .favorites, folder: folder)
                 if state == .idle, sessionStore.isLoggedIn, items.isEmpty, !state.isLoading { await reload() }
-            }.refreshable { await reload() }
+            }.refreshable { await reload() }.nativePullRefreshSensitivity()
     }
     @ViewBuilder private func content(
         _ arrangedItems: [AccountVideoEntry], snapshot: FavoriteFolderContentSnapshot

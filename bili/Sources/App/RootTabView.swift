@@ -297,6 +297,8 @@ struct RootTabView: View {
             ).environment(
                 \.padGridColumnDensity, rootSettings.padGridColumnDensity
             ).environment(
+                \.nativePullRefreshSensitivity, rootSettings.nativePullRefreshSensitivity
+            ).environment(
                 \.bottomScrollEdgeBlurEnabled, rootSettings.bottomScrollEdgeBlurEnabled
             ).environment(
                 \.visibleRootTabs, visibleRootTabs
