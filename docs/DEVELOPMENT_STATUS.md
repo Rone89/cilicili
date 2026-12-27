@@ -1,10 +1,10 @@
 # 开发接续状态
 
-更新于 2026-12-27（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
+更新于 2026-12-28（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前版本 `2.3`（Build `1308`，功能提交 `2cddc220`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前版本 `2.3`（Build `1322`，已合入 `feat/repost-to-dynamic`、PR #106 与 PR #108 并同步 `origin/main`）
 - **最新已发布版本**：`2.3`（Build `1305`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.70 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`60b910497b24b0b9c64dfa55663e475656891d007b2841ca8ada8216b93d858c`）
 - **开发环境与约束**：
@@ -17,8 +17,8 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.3）
 
-### 合入 PR #106 与 PR #108 至当前分支（2026-12-28，2.3 Build 1322 · 分支 `feat/repost-to-dynamic`）
-- **分支与合并**　在独立 worktree `.worktrees/repost-to-dynamic`（分支 `feat/repost-to-dynamic`，接续 `3b922afd`）按用户指令依次合入 PR #106（`feature/hls-loading-recovery` `d52d8dac`，合并提交 `00bbfcd0`）与 PR #108（`fix/landscape-video-offset` `de5b4921`，合并提交 `f7abd45a`），同步保留双方开发记录并将 6 项构建配置递进至 `2.3`（Build `1322`），尚未合入 `main` 或推送远端。
+### 合入 PR #106 与 PR #108 并同步推送至 GitHub `main`（2026-12-28，2.3 Build 1322 · 已合入 `main` 并推送 GitHub）
+- **分支与合并**　在独立 worktree `.worktrees/repost-to-dynamic`（分支 `feat/repost-to-dynamic`，接续 `3b922afd`）按用户指令依次合入 PR #106（`feature/hls-loading-recovery` `d52d8dac`，合并提交 `00bbfcd0`）与 PR #108（`fix/landscape-video-offset` `de5b4921`，合并提交 `f7abd45a`），将 6 项构建配置递进至 `2.3`（Build `1322`），并按用户指令将整个 `feat/repost-to-dynamic`（Build `1309–1322`：站内转发与删除自己动态、全局视频播放模式与返回应用续播、原生下拉刷新灵敏度、双播放页联合投稿 UP 主、PR #106 与 PR #108）快进合入 `main` 并推送至 `origin/main`。
 - **包含改动**　① PR #106：SIDX 前置 box 偏移修复、异常 SIDX 有界补读与校验、音视频独立复用拖动预热；② PR #108：横屏旋转及全屏系统转场结束后按导航容器最终边界对齐视频图层，并在横屏稳定后响应迟到尺寸变化。源码无冲突合并。
 - **已验证**　在 `iPhone Duo`（iOS 27.1）串行回归 `HLSBridgeRemoteFailureTests`、`PlayerOverlappingSeekTests` 与 `VideoFullscreenPresentationTests` 共 **37/37 通过（0 失败）**。
 - **待验证**　本轮仅合入分支并跑组合单测，尚未安装 Build `1322` 到真机 `RCe2027`（真机当前仍为 Build `1321`）。
