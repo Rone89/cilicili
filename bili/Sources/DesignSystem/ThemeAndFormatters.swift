@@ -51,9 +51,9 @@ enum AppThemeTintColor {
     nonisolated static let tonePresets: [TonePreset] = [
         TonePreset(
             hex: "#FB7299", name: "樱花粉", lightHex: "#C82860", lightHighContrastHex: "#A6184C",
-            darkHex: "#FF6B98", darkHighContrastHex: "#FF94B5", filledSurfaceHex: "#D9386E",
+            darkHex: "#FF6B98", darkHighContrastHex: "#FF94B5", filledSurfaceHex: "#D6336B",
             filledSurfaceHighContrastHex: "#B01E52", softChipLightTextHex: "#B01E52",
-            darkFilledSurfaceHex: "#D9386E"),
+            darkFilledSurfaceHex: "#D6336B"),
         TonePreset(
             hex: "#FF2D55", name: "绯红", lightHex: "#E8254E", lightHighContrastHex: "#C91E45",
             darkHex: "#F03E62", darkHighContrastHex: "#FF7A94", filledSurfaceHex: "#E8254E",

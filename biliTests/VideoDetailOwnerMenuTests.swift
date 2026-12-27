@@ -115,7 +115,8 @@ import XCTest
         XCTAssertEqual(VideoDetailRelatedStyle.rowVerticalPadding, 6)
         XCTAssertEqual(VideoDetailRelatedStyle.coverCornerRadius, 10)
         XCTAssertGreaterThanOrEqual(PlayerControlEdgeScrimPolicy.bottomMaxOpacity, 0.55)
-        XCTAssertGreaterThanOrEqual(PlayerPortraitFeedEntryLayoutPolicy.maximumRowSpacing, 10)
+        XCTAssertEqual(PlayerNativeControlMetrics.portrait.controlHeight, 36)
+        XCTAssertGreaterThanOrEqual(PlayerNativeControlMetrics.portrait.controlSpacing, 10)
 
         let compactActions = VideoDetailCompactFourActionStripLayout(contentWidth: 353)
         XCTAssertEqual(compactActions.contentGroupWidth, 353, accuracy: 0.001)

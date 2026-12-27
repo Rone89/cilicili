@@ -119,9 +119,15 @@ nonisolated struct PlayerNativeControlMetrics: Equatable {
                 timeFont: .caption.monospacedDigit(), stackSpacing: 6, groupSpacing: 12, controlSpacing: 10,
                 timeLabelWidth: 108, qualityButtonMaxWidth: 112, qualityHorizontalPadding: 9)
         }
+        if width >= 390 {
+            return PlayerNativeControlMetrics(
+                controlHeight: 34, progressControlHeight: 24, sliderVisualScale: 0.88, iconSize: 15,
+                timeFont: .caption2.monospacedDigit(), stackSpacing: 6, groupSpacing: 10, controlSpacing: 10,
+                timeLabelWidth: 104, qualityButtonMaxWidth: 72, qualityHorizontalPadding: 8, horizontalEdgeInset: 16)
+        }
         return PlayerNativeControlMetrics(
-            controlHeight: 36, progressControlHeight: 24, sliderVisualScale: 0.86, iconSize: 15,
-            timeFont: .caption2.monospacedDigit(), stackSpacing: 6, groupSpacing: 10, controlSpacing: 10,
+            controlHeight: isLive ? 34 : 32, progressControlHeight: 24, sliderVisualScale: 0.86, iconSize: 14,
+            timeFont: .caption2.monospacedDigit(), stackSpacing: 6, groupSpacing: 10, controlSpacing: 12,
             timeLabelWidth: 104, qualityButtonMaxWidth: 68, qualityHorizontalPadding: 8, horizontalEdgeInset: 16)
     }
     func sized(controlHeight: CGFloat, iconSize: CGFloat) -> PlayerNativeControlMetrics {
@@ -400,8 +406,8 @@ struct PlayerPortraitFeedEntrySymbol: View {
 }
 
 nonisolated enum PlayerPortraitFeedEntryLayoutPolicy {
-    /// Keep >= 10 pt gap so 36 pt buttons with 44 pt expanded hit targets never overlap on narrow iPhones.
-    static let maximumRowSpacing: CGFloat = 10
+    /// With the extra portrait-entry button the row tightens its gaps so it fits every iPhone width cleanly.
+    static let maximumRowSpacing: CGFloat = 8
     static func rowSpacing(controlSpacing: CGFloat, showsEntry: Bool) -> CGFloat {
         showsEntry ? min(controlSpacing, maximumRowSpacing) : controlSpacing
     }

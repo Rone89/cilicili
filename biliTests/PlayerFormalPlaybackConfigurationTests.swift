@@ -79,13 +79,13 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         let duoCover = PlayerNativeControlMetrics.adaptive(
             for: CGSize(width: 381, height: 214), horizontalSizeClass: .compact, verticalSizeClass: .regular,
             isFullscreen: false)
-        XCTAssertEqual(duoCover.controlHeight, 36)
+        XCTAssertEqual(duoCover.controlHeight, 32)
         XCTAssertEqual(duoCover.horizontalEdgeInset, 16)
         XCTAssertNil(duoCover.maxChromeWidth)
         let compactPhone = PlayerNativeControlMetrics.adaptive(
             for: CGSize(width: 390, height: 220), horizontalSizeClass: .compact, verticalSizeClass: .regular,
             isFullscreen: false)
-        XCTAssertEqual(compactPhone.controlHeight, 36)
+        XCTAssertEqual(compactPhone.controlHeight, 34)
         XCTAssertEqual(compactPhone.horizontalEdgeInset, 16)
         let proMaxInline = PlayerNativeControlMetrics.adaptive(
             for: CGSize(width: 440, height: 248), horizontalSizeClass: .compact, verticalSizeClass: .regular,
