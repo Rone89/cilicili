@@ -9,6 +9,7 @@ import UIKit
     let aid: Int?
     let showsNetworkDiagnosticsButton: Bool
     let onFollow: () -> Void
+    let onFollowMID: ((Int) -> Void)?
     let onLike: () -> Void
     let onCoin: () -> Void
     let onFavorite: () -> Void
@@ -26,6 +27,7 @@ import UIKit
         aid: Int?,
         showsNetworkDiagnosticsButton: Bool,
         onFollow: @escaping () -> Void,
+        onFollowMID: ((Int) -> Void)? = nil,
         onLike: @escaping () -> Void,
         onCoin: @escaping () -> Void,
         onFavorite: @escaping () -> Void,
@@ -42,6 +44,7 @@ import UIKit
         self.aid = aid
         self.showsNetworkDiagnosticsButton = showsNetworkDiagnosticsButton
         self.onFollow = onFollow
+        self.onFollowMID = onFollowMID
         self.onLike = onLike
         self.onCoin = onCoin
         self.onFavorite = onFavorite
@@ -145,6 +148,10 @@ struct VideoDetailNativeActionsLayout {
         let model = VideoDetailActionStripModel(
             owner: owner,
             ownerFanCountText: spec.descriptionStore.fanCountText,
+            staffMembers: spec.descriptionStore.staffMembers,
+            staffFollowingByMID: interaction.staffFollowingByMID,
+            mutatingFollowMIDs: spec.interactionStore.mutatingFollowMIDs,
+            currentUserMID: spec.descriptionStore.currentUserMID,
             aid: spec.aid,
             bvid: spec.descriptionStore.bvidText,
             canFavorite: spec.descriptionStore.canFavorite,
@@ -173,15 +180,16 @@ struct VideoDetailNativeActionsLayout {
         let usesWideOwnerStrip = VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(
             contentWidth: contentWidth, isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay)
         let rowHeight = VideoDetailActionStrip.Metrics.rowHeight
-        let hasSubtitle = model.displayOwnerFanSubtitle != nil
+        let hasSubtitle = model.isCoAuthored || model.displayOwnerFanSubtitle != nil
         let ownerTextBlockHeight =
             ceil(subheadlineSemiboldFont.lineHeight) + (hasSubtitle ? (2 + ceil(captionFont.lineHeight)) : 0)
         let wideOwnerRowHeight = max(rowHeight, ownerTextBlockHeight + 8)
         let compactOwnerActionSpacing = VideoDetailSummarySpacingPolicy.compactOwnerToActions
-        let hasOwner = owner != nil
+        let hasOwner = owner != nil || model.isCoAuthored
         let compactOwnerRowHeight: CGFloat = {
             guard hasOwner else { return 0 }
             let profileHeight = max(rowHeight, ownerTextBlockHeight + 6)
+            if model.isCoAuthored { return profileHeight }
             return isAccessibilityDynamicType ? (profileHeight + 8 + rowHeight) : profileHeight
         }()
         let stripHeight: CGFloat = {
@@ -529,7 +537,7 @@ private final class VideoDetailShareActivityItemSource: NSObject, UIActivityItem
     ) -> String { subject }
 }
 
-private final class VideoDetailNativeOwnerAvatarView: UIView {
+final class VideoDetailNativeOwnerAvatarView: UIView {
     private let imageView = UIImageView()
     private let placeholderImageView = UIImageView()
     private let borderLayer = CAShapeLayer()
@@ -631,7 +639,7 @@ private final class VideoDetailNativeOwnerAvatarView: UIView {
     }
 }
 
-private final class VideoDetailNativeFollowCornerBadgeView: UIView {
+final class VideoDetailNativeFollowCornerBadgeView: UIView {
     private let backgroundRingView = UIView()
     private let fillView = UIView()
     private let symbolImageView = UIImageView()
@@ -964,6 +972,7 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
 
     // Wide & compact creator identity row views
     private let wideOwnerContainerView = UIView()
+    private let coAuthorStripView = VideoDetailNativeCoAuthorStripView()
     private let wideOwnerProfileControl = UIControl()
     private let wideOwnerAvatarView = VideoDetailNativeOwnerAvatarView()
     private let wideOwnerNameLabel = UILabel()
@@ -1040,6 +1049,9 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         wideOwnerContainerView.clipsToBounds = false
         wideOwnerContainerView.isHidden = true
         stripHostView.addSubview(wideOwnerContainerView)
+
+        coAuthorStripView.isHidden = true
+        wideOwnerContainerView.addSubview(coAuthorStripView)
 
         wideOwnerProfileControl.backgroundColor = .clear
         wideOwnerProfileControl.addTarget(self, action: #selector(handleWideOwnerProfileTap), for: .touchUpInside)
@@ -1243,14 +1255,14 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         applyGlassContainerEffects(layout: layout, usesGlass: usesGlass)
 
         // Owner section: dedicated creator identity row shown in both compact portrait and wide modes
-        let hasOwner = (model.owner?.mid ?? 0) > 0
+        let hasOwner = (model.owner?.mid ?? 0) > 0 || model.isCoAuthored
         compactGlassContainerView.isHidden = layout.usesWideOwnerStrip
         compactOwnerAvatarButton.isHidden = true
         wideOwnerContainerView.isHidden = !layout.usesWideOwnerStrip && !hasOwner
         wideActionsScrollView.isHidden = !layout.usesWideOwnerStrip
 
         configureWideOwnerSection(
-            layout: layout, model: model, tintFillColor: tintFillColor,
+            layout: layout, model: model, tintColor: tintColor, tintFillColor: tintFillColor,
             displayScale: displayScale, animated: animatedTransitions)
 
         if layout.usesWideOwnerStrip {
@@ -1445,8 +1457,43 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
 
     private func configureWideOwnerSection(
         layout: VideoDetailNativeActionsLayout, model: VideoDetailActionStripModel,
-        tintFillColor: UIColor, displayScale: CGFloat, animated: Bool
+        tintColor: UIColor, tintFillColor: UIColor, displayScale: CGFloat, animated: Bool
     ) {
+        let coAuthors = model.resolvedStaffMembers
+        if coAuthors.count >= 2 {
+            coAuthorStripView.isHidden = false
+            wideOwnerProfileControl.isHidden = true
+            wideFollowButton.isHidden = true
+            let avatarSide = layout.usesWideOwnerStrip
+                ? VideoDetailCoAuthorStripPolicy.wideAvatarSide
+                : VideoDetailCoAuthorStripPolicy.compactAvatarSide
+            coAuthorStripView.configure(
+                members: coAuthors,
+                primaryOwnerMID: model.owner?.mid,
+                currentUserMID: model.currentUserMID,
+                isFollowing: { model.isFollowing(mid: $0) },
+                isMutatingFollow: { model.isMutatingFollow(mid: $0) },
+                avatarSide: avatarSide,
+                nameFont: layout.subheadlineSemiboldFont,
+                roleFont: layout.captionFont,
+                appTintColor: tintColor,
+                displayScale: displayScale,
+                animated: animated,
+                onFollowMID: { [weak self] mid in
+                    guard let self, let spec = self.currentSpec else { return }
+                    if let onFollowMID = spec.onFollowMID {
+                        onFollowMID(mid)
+                    } else if self.currentLayout?.model.owner?.mid == mid {
+                        spec.onFollow()
+                    }
+                },
+                onOpenSpace: { [weak self] owner in
+                    self?.currentEnvironment?.openVideoOwnerRoute?(owner)
+                })
+            return
+        }
+        coAuthorStripView.isHidden = true
+        wideOwnerProfileControl.isHidden = false
         if let owner = model.owner, owner.mid > 0 {
             wideOwnerProfileControl.isUserInteractionEnabled = true
             wideOwnerProfileControl.isAccessibilityElement = true
@@ -1911,17 +1958,21 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         let colW = stripLayout.columnWidth
         let gap = stripLayout.actionSpacing
 
-        let hasOwner = (layout.model.owner?.mid ?? 0) > 0
+        let hasOwner = (layout.model.owner?.mid ?? 0) > 0 || layout.model.isCoAuthored
         let actionsY: CGFloat
         if hasOwner {
             wideOwnerContainerView.frame = CGRect(
                 x: 0, y: 0, width: layout.contentWidth, height: layout.compactOwnerRowHeight)
-            layoutCreatorIdentityContent(
-                in: wideOwnerContainerView.bounds,
-                layout: layout,
-                avatarSide: 36,
-                stacksFollowForAccessibility: layout.isAccessibilityDynamicType,
-                pinsFollowToTrailingEdge: true)
+            if layout.model.isCoAuthored {
+                coAuthorStripView.frame = wideOwnerContainerView.bounds
+            } else {
+                layoutCreatorIdentityContent(
+                    in: wideOwnerContainerView.bounds,
+                    layout: layout,
+                    avatarSide: 36,
+                    stacksFollowForAccessibility: layout.isAccessibilityDynamicType,
+                    pinsFollowToTrailingEdge: true)
+            }
             actionsY = layout.compactOwnerRowHeight + layout.compactOwnerActionSpacing
         } else {
             wideOwnerContainerView.frame = .zero
@@ -2070,12 +2121,16 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
             wideActionsGlassContainerView.frame = CGRect(x: 0, y: 0, width: actionsWidth, height: buttonSide)
         }
 
-        layoutCreatorIdentityContent(
-            in: wideOwnerContainerView.bounds,
-            layout: layout,
-            avatarSide: VideoDetailActionStripLayoutPolicy.wideOwnerAvatarSide,
-            stacksFollowForAccessibility: false,
-            pinsFollowToTrailingEdge: false)
+        if layout.model.isCoAuthored {
+            coAuthorStripView.frame = wideOwnerContainerView.bounds
+        } else {
+            layoutCreatorIdentityContent(
+                in: wideOwnerContainerView.bounds,
+                layout: layout,
+                avatarSide: VideoDetailActionStripLayoutPolicy.wideOwnerAvatarSide,
+                stacksFollowForAccessibility: false,
+                pinsFollowToTrailingEdge: false)
+        }
 
         // Action buttons inside wideActionsGlassContainerView
         var x: CGFloat = 0

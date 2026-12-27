@@ -55,6 +55,7 @@ nonisolated struct VideoDetailInteractionMutationConfirmation: Equatable, Sendab
     var optimisticStat: VideoStat? = nil
     func reconciling(_ refreshedState: VideoInteractionState) -> VideoInteractionState {
         var reconciled = refreshedState
+        reconciled.staffFollowingByMID.merge(state.staffFollowingByMID) { _, confirmed in confirmed }
         switch kind {
         case .like: reconciled.isLiked = state.isLiked
         case .coin:
@@ -480,6 +481,11 @@ extension UIApplication {
     var isMutatingFollow = false {
         didSet {
             refreshInteractionMutationAggregate()
+            scheduleRenderStoreSync([.interaction, .description])
+        }
+    }
+    var mutatingFollowMIDs: Set<Int> = [] {
+        didSet {
             scheduleRenderStoreSync([.interaction, .description])
         }
     }

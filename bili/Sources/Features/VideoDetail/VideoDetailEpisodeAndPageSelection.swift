@@ -1633,6 +1633,7 @@ extension VideoDetailViewModel {
         relatedState = .idle
         lastRelatedLoadTimedOut = false
         interactionState = VideoInteractionState()
+        mutatingFollowMIDs.removeAll()
         interactionMessage = nil
         favoriteFolders = []
         favoriteFolderState = .idle

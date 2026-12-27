@@ -242,6 +242,7 @@ struct VideoDetailSummaryCard: View {
                 descriptionStore: viewModel.descriptionRenderStore, store: viewModel.interactionRenderStore,
                 contentWidth: contentWidth, aid: viewModel.detail.aid,
                 onFollow: actionHandlers.onFollow,
+                onFollowMID: actionHandlers.onFollowMID,
                 onLike: actionHandlers.onLike,
                 onCoin: actionHandlers.onCoin,
                 onFavorite: actionHandlers.onFavorite,

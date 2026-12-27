@@ -68,6 +68,7 @@ struct VideoDetailInteractionRenderSnapshot: Equatable {
     var isMutatingCoin = false
     var isMutatingFavorite = false
     var isMutatingFollow = false
+    var mutatingFollowMIDs: Set<Int> = []
     var playbackFallbackMessage: String?
 }
 
@@ -81,6 +82,7 @@ struct VideoDetailInteractionRenderSnapshot: Equatable {
     var isMutatingCoin: Bool { snapshot.isMutatingCoin }
     var isMutatingFavorite: Bool { snapshot.isMutatingFavorite }
     var isMutatingFollow: Bool { snapshot.isMutatingFollow }
+    var mutatingFollowMIDs: Set<Int> { snapshot.mutatingFollowMIDs }
     var playbackFallbackMessage: String? { snapshot.playbackFallbackMessage }
     var snapshotPublisher: AnyPublisher<VideoDetailInteractionRenderSnapshot, Never> {
         $snapshot.eraseToAnyPublisher()
@@ -88,12 +90,14 @@ struct VideoDetailInteractionRenderSnapshot: Equatable {
     func update(
         interactionState: VideoInteractionState, interactionMessage: String?, isMutatingInteraction: Bool,
         isMutatingLike: Bool, isMutatingCoin: Bool, isMutatingFavorite: Bool, isMutatingFollow: Bool,
+        mutatingFollowMIDs: Set<Int> = [],
         playbackFallbackMessage: String?
     ) {
         let next = VideoDetailInteractionRenderSnapshot(
             interactionState: interactionState, interactionMessage: interactionMessage,
             isMutatingInteraction: isMutatingInteraction, isMutatingLike: isMutatingLike,
             isMutatingCoin: isMutatingCoin, isMutatingFavorite: isMutatingFavorite, isMutatingFollow: isMutatingFollow,
+            mutatingFollowMIDs: mutatingFollowMIDs,
             playbackFallbackMessage: playbackFallbackMessage)
         if let submitted = deferredSnapshot.submit(next, current: snapshot, isEquivalent: ==) { snapshot = submitted }
     }
@@ -384,6 +388,7 @@ extension VideoDetailViewModel {
             interactionState: interactionState, interactionMessage: interactionMessage,
             isMutatingInteraction: isMutatingInteraction, isMutatingLike: isMutatingLike,
             isMutatingCoin: isMutatingCoin, isMutatingFavorite: isMutatingFavorite, isMutatingFollow: isMutatingFollow,
+            mutatingFollowMIDs: mutatingFollowMIDs,
             playbackFallbackMessage: playbackFallbackMessage)
     }
     func syncPlaybackRenderStore() { playbackRenderStore.update(VideoDetailPlaybackRenderSnapshot(viewModel: self)) }

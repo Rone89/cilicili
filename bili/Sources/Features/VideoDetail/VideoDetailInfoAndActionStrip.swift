@@ -172,6 +172,10 @@ typealias VideoDetailCompactFourActionStripLayout = VideoDetailCompactFiveAction
 struct VideoDetailActionStripModel: Equatable {
     let owner: VideoOwner?
     var ownerFanCountText: String? = nil
+    var staffMembers: [VideoStaffMember] = []
+    var staffFollowingByMID: [Int: Bool] = [:]
+    var mutatingFollowMIDs: Set<Int> = []
+    var currentUserMID: Int? = nil
     var aid: Int? = nil
     var bvid: String? = nil
     let canFavorite: Bool
@@ -185,6 +189,23 @@ struct VideoDetailActionStripModel: Equatable {
     var totalCoinCount: Int? = nil
     var favoriteCount: Int? = nil
     var shareCount: Int? = nil
+
+    var resolvedStaffMembers: [VideoStaffMember] {
+        VideoDetailCoAuthorStripPolicy.resolvedMembers(staff: staffMembers, primaryOwner: owner)
+    }
+
+    var isCoAuthored: Bool { resolvedStaffMembers.count >= 2 }
+
+    func isFollowing(mid: Int) -> Bool {
+        if let explicit = staffFollowingByMID[mid] { return explicit }
+        if owner?.mid == mid { return isFollowing }
+        return false
+    }
+
+    func isMutatingFollow(mid: Int) -> Bool {
+        if mutatingFollowMIDs.contains(mid) { return true }
+        return owner?.mid == mid && isMutatingFollow
+    }
 
     var displayOwnerFanSubtitle: String? {
         guard let raw = ownerFanCountText?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -552,6 +573,7 @@ struct VideoDetailActionStrip: View, Equatable {
     }
     let model: VideoDetailActionStripModel
     let onFollow: () -> Void
+    var onFollowMID: ((Int) -> Void)? = nil
     let onLike: () -> Void
     let onCoin: () -> Void
     let onFavorite: () -> Void
@@ -561,6 +583,7 @@ struct VideoDetailActionStrip: View, Equatable {
     var onNoticeMessage: ((String) -> Void)? = nil
     @State private var suppressNextLikeTap = false
     @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.appThemeTintColor) private var appTintColor
@@ -580,7 +603,7 @@ struct VideoDetailActionStrip: View, Equatable {
         let usesWideOwnerStrip = VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(
             contentWidth: model.contentWidth, isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay)
         let layout = VideoDetailCompactFourActionStripLayout(contentWidth: model.contentWidth)
-        let hasOwner = (model.owner?.mid ?? 0) > 0
+        let hasOwner = (model.owner?.mid ?? 0) > 0 || model.isCoAuthored
         Group {
             if usesWideOwnerStrip {
                 wideOwnerCapsuleStrip(usesPlain: usesPlain, showsCounts: effectiveShowsCounts)
@@ -612,7 +635,26 @@ struct VideoDetailActionStrip: View, Equatable {
         )
     }
     @ViewBuilder private var compactCreatorIdentityRow: some View {
-        if let owner = model.owner, owner.mid > 0 {
+        let coAuthors = model.resolvedStaffMembers
+        if coAuthors.count >= 2 {
+            VideoDetailCoAuthorStripView(
+                members: coAuthors,
+                primaryOwnerMID: model.owner?.mid,
+                currentUserMID: model.currentUserMID,
+                style: .detail,
+                isFollowing: { model.isFollowing(mid: $0) },
+                isMutatingFollow: { model.isMutatingFollow(mid: $0) },
+                onFollowMID: { mid in
+                    if let onFollowMID {
+                        onFollowMID(mid)
+                    } else if model.owner?.mid == mid {
+                        onFollow()
+                    }
+                },
+                onOpenSpace: { owner in openVideoOwnerRoute?(owner) }
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if let owner = model.owner, owner.mid > 0 {
             let isFollowing = model.isFollowing
             let profileView = VideoOwnerRouteLink(owner: owner) {
                 HStack(spacing: 10) {
@@ -818,7 +860,26 @@ struct VideoDetailActionStrip: View, Equatable {
         }
     }
     @ViewBuilder private var wideOwnerIdentityAndFollowControl: some View {
-        if let owner = model.owner, owner.mid > 0 {
+        let coAuthors = model.resolvedStaffMembers
+        if coAuthors.count >= 2 {
+            VideoDetailCoAuthorStripView(
+                members: coAuthors,
+                primaryOwnerMID: model.owner?.mid,
+                currentUserMID: model.currentUserMID,
+                style: .detail,
+                isFollowing: { model.isFollowing(mid: $0) },
+                isMutatingFollow: { model.isMutatingFollow(mid: $0) },
+                onFollowMID: { mid in
+                    if let onFollowMID {
+                        onFollowMID(mid)
+                    } else if model.owner?.mid == mid {
+                        onFollow()
+                    }
+                },
+                onOpenSpace: { owner in openVideoOwnerRoute?(owner) }
+            )
+            .layoutPriority(0)
+        } else if let owner = model.owner, owner.mid > 0 {
             let isFollowing = model.isFollowing
             HStack(spacing: 12) {
                 VideoOwnerRouteLink(owner: owner) {
@@ -1347,6 +1408,7 @@ private struct VideoDetailTripleLongPressModifier: ViewModifier {
 
 @MainActor struct VideoDetailActionStripHandlers {
     let onFollow: () -> Void
+    let onFollowMID: (Int) -> Void
     let onLike: () -> Void
     let onCoin: () -> Void
     let onFavorite: () -> Void
@@ -1358,6 +1420,7 @@ private struct VideoDetailTripleLongPressModifier: ViewModifier {
 
     static func make(
         onToggleFollow: @escaping () async -> Bool,
+        onToggleFollowMID: ((Int) async -> Bool)? = nil,
         onToggleLike: @escaping () async -> Bool,
         onPerformTriple: @escaping () async -> Bool,
         onRetryPlayURL: @escaping () async -> Void,
@@ -1374,6 +1437,18 @@ private struct VideoDetailTripleLongPressModifier: ViewModifier {
             onFollow: {
                 lightHaptic()
                 Task { if await onToggleFollow() { successHaptic() } }
+            },
+            onFollowMID: { mid in
+                lightHaptic()
+                Task {
+                    let succeeded: Bool
+                    if let onToggleFollowMID {
+                        succeeded = await onToggleFollowMID(mid)
+                    } else {
+                        succeeded = await onToggleFollow()
+                    }
+                    if succeeded { successHaptic() }
+                }
             },
             onLike: {
                 lightHaptic()
@@ -1413,6 +1488,7 @@ private struct VideoDetailTripleLongPressModifier: ViewModifier {
     ) -> Self {
         make(
             onToggleFollow: { [weak viewModel] in await viewModel?.toggleFollow() == true },
+            onToggleFollowMID: { [weak viewModel] mid in await viewModel?.toggleFollow(mid: mid) == true },
             onToggleLike: { [weak viewModel] in await viewModel?.toggleLike() == true },
             onPerformTriple: { [weak viewModel] in await viewModel?.performTripleAction() == true },
             onRetryPlayURL: { [weak viewModel] in await viewModel?.retryPlayURL() },
@@ -1431,6 +1507,7 @@ struct VideoDetailActionStripContainer: View {
     let contentWidth: CGFloat
     var aid: Int? = nil
     let onFollow: () -> Void
+    var onFollowMID: ((Int) -> Void)? = nil
     let onLike: () -> Void
     let onCoin: () -> Void
     let onFavorite: () -> Void
@@ -1443,7 +1520,12 @@ struct VideoDetailActionStripContainer: View {
         let owner = descriptionStore.owner.flatMap { $0.mid > 0 ? $0 : nil }
         let mutating = store.isMutatingInteraction
         let model = VideoDetailActionStripModel(
-            owner: owner, ownerFanCountText: descriptionStore.fanCountText, aid: aid, bvid: descriptionStore.bvidText,
+            owner: owner, ownerFanCountText: descriptionStore.fanCountText,
+            staffMembers: descriptionStore.staffMembers,
+            staffFollowingByMID: interaction.staffFollowingByMID,
+            mutatingFollowMIDs: store.mutatingFollowMIDs,
+            currentUserMID: descriptionStore.currentUserMID,
+            aid: aid, bvid: descriptionStore.bvidText,
             canFavorite: descriptionStore.canFavorite,
             shareURL: descriptionStore.shareURL, shareSubject: descriptionStore.shareSubject,
             shareMessage: descriptionStore.shareMessage, contentWidth: contentWidth,
@@ -1455,9 +1537,9 @@ struct VideoDetailActionStripContainer: View {
             shareCount: descriptionStore.shareCount
         )
         VideoDetailActionStrip(
-            model: model, onFollow: onFollow, onLike: onLike, onCoin: onCoin, onFavorite: onFavorite,
-            onRepost: onRepost, onTripleAction: onTripleAction, onOpenDanmakuComposer: onOpenDanmakuComposer,
-            onNoticeMessage: onNoticeMessage
+            model: model, onFollow: onFollow, onFollowMID: onFollowMID, onLike: onLike, onCoin: onCoin,
+            onFavorite: onFavorite, onRepost: onRepost, onTripleAction: onTripleAction,
+            onOpenDanmakuComposer: onOpenDanmakuComposer, onNoticeMessage: onNoticeMessage
         )
             .equatable()
     }
@@ -1468,6 +1550,8 @@ struct VideoDetailDescriptionRenderSnapshot: Equatable {
     var bvidText = ""
     var titleText = ""
     var owner: VideoOwner?
+    var staffMembers: [VideoStaffMember] = []
+    var currentUserMID: Int?
     var viewCountText = "-"
     var danmakuCountText = "-"
     var likeCount: Int?
@@ -1496,6 +1580,8 @@ struct VideoDetailDescriptionRenderSnapshot: Equatable {
         bvidText = VideoDetailOverviewMetadataPolicy.copyableBVIDText(from: bvid) ?? ""
         titleText = detail.title
         owner = detail.owner
+        staffMembers = detail.effectiveStaffMembers
+        currentUserMID = viewModel.sessionStore.user?.mid ?? viewModel.sessionStore.mainAccountMID
         viewCountText = BiliFormatters.compactCount(detail.stat?.view)
         danmakuCountText = BiliFormatters.compactCount(detail.stat?.danmaku)
         likeCount = detail.stat?.like
@@ -1526,6 +1612,8 @@ struct VideoDetailDescriptionRenderSnapshot: Equatable {
     var bvidText: String { snapshot.bvidText }
     var titleText: String { snapshot.titleText }
     var owner: VideoOwner? { snapshot.owner }
+    var staffMembers: [VideoStaffMember] { snapshot.staffMembers }
+    var currentUserMID: Int? { snapshot.currentUserMID }
     var viewCountText: String { snapshot.viewCountText }
     var danmakuCountText: String { snapshot.danmakuCountText }
     var likeCount: Int? { snapshot.likeCount }

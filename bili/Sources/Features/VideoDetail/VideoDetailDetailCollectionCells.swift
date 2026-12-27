@@ -222,6 +222,7 @@ struct VideoDetailSummaryBlock {
             aid: detail.aid,
             showsNetworkDiagnosticsButton: runtimeSettings.showsNetworkDiagnosticsButton,
             onFollow: actionHandlers.onFollow,
+            onFollowMID: actionHandlers.onFollowMID,
             onLike: actionHandlers.onLike,
             onCoin: actionHandlers.onCoin,
             onFavorite: actionHandlers.onFavorite,

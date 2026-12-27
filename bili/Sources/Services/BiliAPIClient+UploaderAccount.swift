@@ -430,6 +430,59 @@ extension BiliAPIClient {
         }
         throw BiliAPIError.missingSESSDATA
     }
+    func fetchUploaderViewerRelations(mids: [Int]) async throws -> [Int: Bool] {
+        var seen = Set<Int>()
+        let validMIDs = mids.filter { $0 > 0 && seen.insert($0).inserted }
+        guard !validMIDs.isEmpty else { return [:] }
+        let snapshot = await uploaderProfileRequestContext()
+        let fids = validMIDs.map(String.init).joined(separator: ",")
+        let refererMID = validMIDs[0]
+        if snapshot.isLoggedIn, !snapshot.cookieHeader.isEmpty {
+            do {
+                let raw: [String: UploaderViewerRelation] = try await getPayload(
+                    path: "/x/relation/relations",
+                    query: ["fids": fids],
+                    referer: "https://space.bilibili.com/\(refererMID)",
+                    userAgent: Self.webUserAgent,
+                    cookieHeader: snapshot.cookieHeader,
+                    cachePolicy: .reloadIgnoringLocalCacheData)
+                var resolved: [Int: Bool] = Dictionary(uniqueKeysWithValues: validMIDs.map { ($0, false) })
+                for (key, relation) in raw {
+                    if let mid = Int(key), mid > 0 {
+                        resolved[mid] = relation.following == true
+                    }
+                }
+                return resolved
+            } catch {
+                if snapshot.appAccessKey?.isEmpty != false { throw error }
+            }
+        }
+        if let accessKey = snapshot.appAccessKey, !accessKey.isEmpty {
+            let profile = BiliAppSigner.Profile.androidLogin
+            let query = BiliAppSigner.sign(
+                [
+                    "access_key": accessKey, "build": profile.build, "c_locale": "zh_CN", "channel": profile.channel,
+                    "fids": fids, "mobi_app": profile.mobiApp, "platform": profile.platform, "s_locale": "zh_CN",
+                    "statistics": profile.statistics,
+                ], profile: profile)
+            let raw: [String: UploaderViewerRelation] = try await getPayload(
+                path: "/x/relation/relations",
+                query: query,
+                referer: "https://space.bilibili.com/\(refererMID)",
+                userAgent: profile.userAgent,
+                cookieHeader: snapshot.cookieHeader,
+                additionalHeaders: Self.uploaderAppHeaders(cookieHeader: snapshot.cookieHeader, profile: profile),
+                cachePolicy: .reloadIgnoringLocalCacheData)
+            var resolved: [Int: Bool] = Dictionary(uniqueKeysWithValues: validMIDs.map { ($0, false) })
+            for (key, relation) in raw {
+                if let mid = Int(key), mid > 0 {
+                    resolved[mid] = relation.following == true
+                }
+            }
+            return resolved
+        }
+        throw BiliAPIError.missingSESSDATA
+    }
     private struct UploaderInitialStats {
         var mid: Int?
         var name, face, sign: String?

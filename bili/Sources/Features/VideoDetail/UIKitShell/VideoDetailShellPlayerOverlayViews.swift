@@ -351,6 +351,10 @@ struct SurfaceOnlyPlayerOverlayRoot: View {
                     playbackControlsVisibility.scheduleAutoHide(showsPlaybackControls: true, isLayoutTransitioning: false)
                     detailViewModel.followFromPortraitFeed()
                 },
+                onFollowMID: { mid in
+                    playbackControlsVisibility.scheduleAutoHide(showsPlaybackControls: true, isLayoutTransitioning: false)
+                    detailViewModel.followFromPortraitFeed(mid: mid)
+                },
                 onOpenSpace: { owner in detailViewModel.portraitFeedDetailActions?.openUploaderSpace(owner) },
                 pagingGestures: portraitFeedGestures,
                 maximumExpandedTitleHeight: PortraitFeedTitleExpansion.maximumExpandedHeight(

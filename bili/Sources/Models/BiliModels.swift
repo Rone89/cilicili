@@ -54,6 +54,7 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
     let pic, desc: String?
     let duration, pubdate: Int?
     let owner: VideoOwner?
+    let staff: [VideoStaffMember]?
     let stat: VideoStat?
     let cid: Int?
     let pages: [VideoPage]?
@@ -69,7 +70,7 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
     let contentNotice: String?
     let prefersPGCPlaceholder: Bool
     enum CodingKeys: String, CodingKey {
-        case bvid, aid, title, pic, desc, duration, pubdate, owner, stat, cid, pages, dimension, historyResumeTime
+        case bvid, aid, title, pic, desc, duration, pubdate, owner, staff, stat, cid, pages, dimension, historyResumeTime
         case argueInfo = "argue_info"
         case historyCID, recommendReason, recommendationFeedback, pgcSeasonID, pgcEpisodeID, ugcSeason = "ugc_season"
         case redirectURL = "redirect_url", snakeSeasonID = "season_id", snakeEpisodeID = "ep_id", epid
@@ -87,6 +88,7 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
         duration = try c.opt(.duration)
         pubdate = try c.opt(.pubdate)
         owner = try c.opt(.owner)
+        staff = try c.opt(.staff)
         stat = try c.opt(.stat)
         cid = try c.opt(.cid)
         pages = try c.opt(.pages)
@@ -119,7 +121,7 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
         historyResumeTime: TimeInterval? = nil, historyCID: Int? = nil, recommendReason: String? = nil,
         recommendationFeedback: HomeRecommendationFeedbackMetadata? = nil, pgcSeasonID: Int? = nil,
         pgcEpisodeID: Int? = nil, ugcSeason: UgcSeason? = nil, isChargingExclusive: Bool = false,
-        contentNotice: String? = nil, prefersPGCPlaceholder: Bool = false) {
+        contentNotice: String? = nil, prefersPGCPlaceholder: Bool = false, staff: [VideoStaffMember]? = nil) {
         self.contentNotice = contentNotice
         self.prefersPGCPlaceholder = prefersPGCPlaceholder
         self.bvid = bvid
@@ -130,6 +132,7 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
         self.duration = duration
         self.pubdate = pubdate
         self.owner = owner
+        self.staff = staff
         self.stat = stat
         self.cid = cid
         self.pages = pages
@@ -185,8 +188,16 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
             ugcSeason: fullDetail.ugcSeason ?? ugcSeason,
             isChargingExclusive: isChargingExclusive || fullDetail.isChargingExclusive,
             contentNotice: fullDetail.contentNotice ?? contentNotice,
-            prefersPGCPlaceholder: fullDetail.prefersPGCPlaceholder)
+            prefersPGCPlaceholder: fullDetail.prefersPGCPlaceholder,
+            staff: fullDetail.staff ?? staff)
     }
+    nonisolated var effectiveStaffMembers: [VideoStaffMember] {
+        guard let staff, staff.count >= 2 else { return [] }
+        var seen = Set<Int>()
+        let unique = staff.filter { $0.mid > 0 && seen.insert($0.mid).inserted }
+        return unique.count >= 2 ? unique : []
+    }
+    nonisolated var isCoAuthored: Bool { effectiveStaffMembers.count >= 2 }
     nonisolated var isPGCEpisode: Bool {
         if (pgcEpisodeID ?? 0) > 0 || (pgcSeasonID ?? 0) > 0 { return true }
         return bvid.hasPrefix("ep") && Int(bvid.dropFirst(2)) != nil
@@ -224,7 +235,7 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
             historyResumeTime: historyResumeTime, historyCID: historyCID, recommendReason: recommendReason,
             recommendationFeedback: recommendationFeedback, pgcSeasonID: pgcSeasonID, pgcEpisodeID: pgcEpisodeID,
             ugcSeason: ugcSeason, isChargingExclusive: isChargingExclusive, contentNotice: contentNotice,
-            prefersPGCPlaceholder: prefersPGCPlaceholder)
+            prefersPGCPlaceholder: prefersPGCPlaceholder, staff: staff)
     }
 }
 
@@ -257,6 +268,46 @@ nonisolated extension VideoOwner: Decodable {
         mid = c.lossyInt(.mid) ?? 0
         name = try c.opt(.name) ?? "Unknown"
         face = try c.firstOpt(.face, .avatar, .faceURL)
+    }
+}
+
+nonisolated struct VideoStaffMember: Identifiable, Hashable, Sendable {
+    let mid: Int
+    let title: String
+    let name: String
+    let face: String?
+    let follower: Int?
+
+    var id: Int { mid }
+
+    var owner: VideoOwner {
+        VideoOwner(mid: mid, name: name, face: face?.normalizedBiliURL())
+    }
+
+    init(mid: Int, title: String, name: String, face: String?, follower: Int? = nil) {
+        self.mid = mid
+        self.title = title
+        self.name = name
+        self.face = face?.normalizedBiliURL()
+        self.follower = follower
+    }
+
+    func displayRole(isPrimary: Bool) -> String {
+        if let trimmed = title.trimmedNil { return trimmed }
+        return isPrimary ? "UP主" : "参演"
+    }
+}
+
+nonisolated extension VideoStaffMember: Decodable {
+    enum CodingKeys: String, CodingKey { case mid, title, name, face, avatar, faceURL = "face_url", follower }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mid = c.lossyInt(.mid) ?? 0
+        title = try c.opt(.title) ?? ""
+        name = try c.opt(.name) ?? "Unknown"
+        let rawFace: String? = try c.firstOpt(.face, .avatar, .faceURL)
+        face = rawFace?.normalizedBiliURL()
+        follower = c.lossyInt(.follower)
     }
 }
 
@@ -471,7 +522,7 @@ nonisolated extension UploaderProfile: Decodable {
     }
 }
 
-nonisolated struct UploaderViewerRelation: Decodable, Hashable {
+nonisolated struct UploaderViewerRelation: Decodable, Hashable, Sendable {
     let following: Bool?
     enum CodingKeys: String, CodingKey { case attribute, special }
     init(from decoder: Decoder) throws {

@@ -646,7 +646,13 @@ nonisolated struct VideoInteractionState: Hashable, Sendable {
     var coinCount = 0
     var isFavorited = false
     var isFollowing = false
+    var staffFollowingByMID: [Int: Bool] = [:]
     var isCoined: Bool { coinCount > 0 }
+    func isFollowing(mid: Int, primaryOwnerMID: Int?) -> Bool {
+        if let explicit = staffFollowingByMID[mid] { return explicit }
+        if let primaryOwnerMID, primaryOwnerMID == mid { return isFollowing }
+        return false
+    }
 }
 
 nonisolated struct VideoArchiveRelationState: Decodable, Hashable {
