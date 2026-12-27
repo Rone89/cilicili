@@ -5,8 +5,8 @@
 ## 当前基线与环境
 
 - **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前版本 `2.3`（Build `1305`，版本提交 `f4137fcf`）
-- **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
-- **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
+- **最新已发布版本**：`2.3`（Build `1305`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3
+- **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.70 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`60b910497b24b0b9c64dfa55663e475656891d007b2841ca8ada8216b93d858c`）
 - **开发环境与约束**：
   - Xcode `27.1`，共享缓存 `build/DerivedData/Xcode-27`（通过 `python3 Scripts/build-cache.py run -- ...` 持锁复用）
   - 默认本地测试模拟器：`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）；`iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）仅在明确要求测试 Duo 时使用
@@ -16,6 +16,11 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3）
+
+### 发布 GitHub Release v2.3（2026-12-27，2.3 Build 1305）
+- **发布**　在 `main` 提交 `c64f5d25` 上创建并推送带注标签 `v2.3`（`Release v2.3 (Build 1305)`），发布正式 GitHub Release（`Latest`）：https://github.com/Rone89/cilicili/releases/tag/v2.3 。未修改应用代码或构建号。
+- **产物**　本地构建 `bili-release-unsigned.ipa`（`25.70 MiB`，Bundle ID `com.rayc.cilicili`，SHA-256 `60b910497b24b0b9c64dfa55663e475656891d007b2841ca8ada8216b93d858c`）与源码归档包 `cilicili-v2.3-source.zip`（`20.30 MiB`，SHA-256 `af54418003f30c01d2b43655fe9c2294f1de2205317990fcbe6b4c249eee5e30`），连同各自 `.sha256` 文件全部上传完毕。
+- **更新说明与待验**　汇总 `v2.2.4..HEAD` 共 `194` 次提交（纯 UIKit 重构、Clear 玻璃控件与全屏胶囊、#101 锁定倍速隐藏提醒、#100 iPad 弹幕按钮、PR #102 合集选集修复、`LibraryStore` 细粒度 Observation 与 Swift 6 并发清零、十轮无损拆分）。本轮未重跑单测或安装真机，RCe2027 仍为 Build `1303`，Build `1304`/`1305` 待真机验收。
 
 ### 版本提升与 GitHub 主分支同步（2026-12-27，2.3 Build 1305）
 - **变更**　`main` 版本提交 `f4137fcf`，应用、单测、UI 测试的 Debug 和 Release 共六项配置同步至 2.3（1305）。按用户要求推送至 GitHub `main`，同步前远端基线为 `97ea26d0`。本次未创建标签或 Release。
