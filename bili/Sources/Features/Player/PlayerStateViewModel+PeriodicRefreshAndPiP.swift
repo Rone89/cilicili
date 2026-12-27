@@ -6,6 +6,22 @@ import QuartzCore
 import SwiftUI
 import UIKit
 
+nonisolated enum PlayerAppBackgroundResumePolicy {
+    static func shouldAutoResumeOnAppReturn(
+        isLiveStream: Bool,
+        continuesPlaybackInBackground: Bool,
+        allowsOutOfAppPictureInPicture: Bool,
+        isPictureInPictureActive: Bool,
+        wasActivelyPlaying: Bool,
+        resumesPlaybackOnAppReturnEnabled: Bool
+    ) -> Bool {
+        guard !continuesPlaybackInBackground, !isPictureInPictureActive else { return false }
+        if isLiveStream { return wasActivelyPlaying }
+        guard resumesPlaybackOnAppReturnEnabled, !allowsOutOfAppPictureInPicture else { return false }
+        return wasActivelyPlaying
+    }
+}
+
 extension PlayerStateViewModel {
     var hasPendingAppBackgroundRecovery: Bool {
         isAwaitingAppBackgroundSurfaceRecovery || isPlaybackStoppedForAppBackground
@@ -104,11 +120,47 @@ extension PlayerStateViewModel {
         #if DEBUG
             engine.debugRecoveryEvent("sessionEnded", fields: ["reason": "systemTransition"])
         #endif
-        // Retain the paused-recovery path if recorded-video background audio is disabled.
+        // Retain the paused-recovery path if recorded-video background audio is disabled,
+        // unless the user explicitly opted into auto-resuming on app return when neither
+        // background playback nor out-of-app PiP is enabled and playback was active on exit.
         if !isLiveStream {
+            if shouldResumePlaybackAfterAppBackground {
+                let snapshot = playbackSnapshot()
+                if wantsAutoplay || isPlaying || snapshot.isPlaying {
+                    pause(
+                        retainingAppBackgroundResumeIntent: true, usesAppBackgroundPause: true,
+                        preservesAppBackgroundSurfaceRecovery: true)
+                }
+                return true
+            }
             if isPlaybackStoppedForAppBackground { return true }
             let snapshot = playbackSnapshot()
-            let shouldStop = wantsAutoplay || isPlaying || isPreparing || snapshot.isPlaying || engine.hasMedia
+            let wasActivelyPlaying = wantsAutoplay || isPlaying || snapshot.isPlaying
+            let allowsOutOfAppPictureInPicture = isPictureInPictureEnabled && allowsAutomaticPictureInPictureFromInline
+            if PlayerAppBackgroundResumePolicy.shouldAutoResumeOnAppReturn(
+                isLiveStream: false,
+                continuesPlaybackInBackground: continuesPlaybackInBackground,
+                allowsOutOfAppPictureInPicture: allowsOutOfAppPictureInPicture,
+                isPictureInPictureActive: isPictureInPictureActive,
+                wasActivelyPlaying: wasActivelyPlaying,
+                resumesPlaybackOnAppReturnEnabled: resumesPlaybackOnAppReturnEnabled
+            ) {
+                let snapshotTime = snapshot.currentTime ?? currentTime
+                let restoreTime = snapshotTime.isFinite ? max(snapshotTime, 0) : nil
+                isPlaybackStoppedForAppBackground = false
+                didPrepareStoppedAppBackgroundPlayback = false
+                appBackgroundPlaybackRestoreTime = restoreTime
+                beginAppBackgroundSurfaceRecovery(at: restoreTime)
+                shouldResumePlaybackAfterAppBackground = true
+                pause(
+                    retainingAppBackgroundResumeIntent: true, usesAppBackgroundPause: true,
+                    preservesAppBackgroundSurfaceRecovery: true)
+                PlayerMetricsLog.record(.resumeDecision, metricsID: metricsID, title: title, message:
+                        "appBackgroundStop mode=autoResumeOnReturn time=\(String(format: "%.2fs", restoreTime ?? currentTime)) appState=\(UIApplication.shared.applicationState.rawValue)"
+                )
+                return true
+            }
+            let shouldStop = wasActivelyPlaying || isPreparing || engine.hasMedia
             guard shouldStop else {
                 appBackgroundPlaybackRestoreTime = nil
                 cancelAppBackgroundSurfaceRecovery()

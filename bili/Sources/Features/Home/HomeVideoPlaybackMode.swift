@@ -19,7 +19,7 @@ nonisolated enum HomeVideoPlaybackMode: String, CaseIterable, Identifiable, Send
         }
     }
     static let settingsInfo =
-        "仅对 iPhone 竖持时从首页推荐点开的视频生效。经典：进入视频详情页。自动：竖版视频以竖屏单条播放，横版视频进入详情页。竖屏：均以竖屏单条播放（不支持上下滑切换；连续上下滑请从首页顶部菜单进入「视频流」）。"
+        "全局生效，对首页推荐、热门、每日必看、动态、搜索、UP 主空间、观看记录、收藏与相关推荐等所有视频入口有效（iPhone 竖持与 iPhone Duo 内屏生效）。经典：进入视频详情页。自动：竖版视频以竖屏单条播放，横版视频进入详情页。竖屏：均以竖屏单条播放（连续上下滑请从首页顶部菜单进入「视频流」）。"
 }
 
 /// Preferred recommendation source for the 「视频流」 swipe feed when signed in.
@@ -76,6 +76,14 @@ nonisolated enum HomePortraitPlaybackPolicy {
     /// Only regular UGC videos join the portrait feed; bangumi episodes keep their own player.
     static func isEligible(_ video: VideoItem) -> Bool {
         !video.bvid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !video.isPGCEpisode
+    }
+    static func shouldUsePortraitPlayerRouting(
+        mode: HomeVideoPlaybackMode,
+        isEligibleVideo: Bool,
+        isEligibleEnvironment: Bool,
+        hasRetainedMiniPlayer: Bool = false
+    ) -> Bool {
+        mode != .classic && isEligibleVideo && isEligibleEnvironment && !hasRetainedMiniPlayer
     }
     /// The decision is made once, when the card is tapped. An unknown ratio in automatic mode keeps the
     /// classic flow so the detail page never flashes before a late switch to fullscreen.

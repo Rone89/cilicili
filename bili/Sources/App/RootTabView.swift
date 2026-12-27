@@ -803,7 +803,10 @@ struct RootTabView: View {
     }
     var shouldAutoOpenDetail: Bool { !didConsumeStartupVideo && shouldStartDetail && startBVID == nil }
     func openStartupVideoIfNeeded() {
-        if !didConsumeStartupVideo, let startBVID { openVideo(Self.seedVideo(bvid: startBVID)) }
+        if !didConsumeStartupVideo, let startBVID {
+            let startupVideo = Self.seedVideo(bvid: startBVID)
+            openVideoPayload(video: startupVideo, route: startupVideo, traceSource: "startupVideo")
+        }
     }
     func openStartupLiveRoomIfNeeded() {
         guard !didConsumeStartupLiveRoom, let startLiveRoomID else { return }
@@ -977,48 +980,58 @@ struct RootTabView: View {
     func openMineOverlayRoute(_ route: MineOverlayRoute) {
         withAnimation(.smooth(duration: 0.30)) { appendActiveRootRoute(route) }
     }
-    func openVideo(_ video: VideoItem) { openVideoPayload(video: video, route: video, traceSource: "openVideo") }
-    /// Taps in the home feed (Issue #78). Only "推荐" honors the home video playback mode; every other entry
-    /// point, including "热门", deep links, startup restore and picture-in-picture restore, keeps `openVideo`.
+    func openVideo(_ video: VideoItem) {
+        openVideoRespectingPlaybackMode(video, source: nil, traceSource: "openVideo")
+    }
+    /// Taps in the home feed share the global video playback mode setting with all other video entry points.
     func openHomeFeedVideo(_ video: VideoItem, mode: HomeFeedMode) {
+        let source = mode == .recommend ? homeViewModelHolder.viewModel : nil
+        openVideoRespectingPlaybackMode(video, source: source, traceSource: "openHomeFeedVideo")
+    }
+    private func openVideoRespectingPlaybackMode(
+        _ video: VideoItem, source: HomeViewModel?, traceSource: String
+    ) {
         let playbackMode = dependencies.libraryStore.homeVideoPlaybackMode
-        guard mode == .recommend, playbackMode != .classic, HomePortraitPlaybackPolicy.isEligible(video),
-            HomePortraitPlaybackPolicy.isEligibleEnvironment(
+        let hasRetainedMiniPlayer = SystemMiniPlayerCoordinator.shared.hasRetainedSession(for: video)
+        guard HomePortraitPlaybackPolicy.shouldUsePortraitPlayerRouting(
+            mode: playbackMode,
+            isEligibleVideo: HomePortraitPlaybackPolicy.isEligible(video),
+            isEligibleEnvironment: HomePortraitPlaybackPolicy.isEligibleEnvironment(
                 window: UIApplication.shared.playbackDetailForegroundKeyWindow),
-            let homeViewModel = homeViewModelHolder.viewModel
-        else {
-            openVideo(video)
+            hasRetainedMiniPlayer: hasRetainedMiniPlayer
+        ) else {
+            openVideoPayload(video: video, route: video, traceSource: traceSource)
             return
         }
         let metadataRatio = HomePortraitPlaybackPolicy.metadataAspectRatio(for: video)
         if playbackMode == .portrait || metadataRatio != nil {
             if HomePortraitPlaybackPolicy.opensPortraitFeed(mode: playbackMode, aspectRatio: metadataRatio) {
-                openPortraitFeed(startingAt: video, source: homeViewModel, allowsVerticalPaging: false)
+                openPortraitFeed(startingAt: video, source: source, allowsVerticalPaging: false)
             } else {
-                openVideo(video)
+                openVideoPayload(video: video, route: video, traceSource: traceSource)
             }
             return
         }
         let gate = homePortraitFeedOpenGate
         guard let token = gate.begin(video.bvid) else { return }
-        if !SystemMiniPlayerCoordinator.shared.hasRetainedSession(for: video) {
-            beginPlaybackPreload(for: video)
-        }
+        beginPlaybackPreload(for: video)
+        let originTab = selectedTab
+        let originPathCount = activeRootNavigationPathCount
         let preferredQuality = dependencies.libraryStore.effectivePreferredVideoQuality
         Task { @MainActor in
             let ratio = await HomePortraitPlaybackPolicy.resolvedAspectRatio(
                 for: video, preferredQuality: preferredQuality)
-            guard gate.consume(token), selectedTab == .home, homeNavigationPath.isEmpty,
-                homePageSelection == .feed(.recommend), homeViewModelHolder.viewModel === homeViewModel,
-                homeViewModel.mode == .recommend, dependencies.libraryStore.homeVideoPlaybackMode == .automatic
+            guard gate.consume(token), selectedTab == originTab,
+                activeRootNavigationPathCount == originPathCount,
+                dependencies.libraryStore.homeVideoPlaybackMode == .automatic
             else { return }
             if HomePortraitPlaybackPolicy.opensPortraitFeed(mode: .automatic, aspectRatio: ratio),
                 HomePortraitPlaybackPolicy.isEligibleEnvironment(
                     window: UIApplication.shared.playbackDetailForegroundKeyWindow)
             {
-                openPortraitFeed(startingAt: video, source: homeViewModel, allowsVerticalPaging: false)
+                openPortraitFeed(startingAt: video, source: source, allowsVerticalPaging: false)
             } else {
-                openVideo(video)
+                openVideoPayload(video: video, route: video, traceSource: traceSource)
             }
         }
     }

@@ -141,6 +141,7 @@ import UIKit
     var shouldResumePlaybackAfterAppBackground = false
     var isPlaybackStoppedForAppBackground = false
     var didPrepareStoppedAppBackgroundPlayback = false
+    private(set) var resumesPlaybackOnAppReturnEnabled = false
     var appBackgroundPlaybackRestoreTime, appBackgroundSurfaceRecoveryBaselineTime: TimeInterval?
     var appBackgroundSurfaceRecoveryLastRenderedTime: TimeInterval?
     var appBackgroundSurfaceRecoveryStableSampleCount = 0
@@ -511,6 +512,9 @@ import UIKit
         isBackgroundPlaybackEnabled = isEnabled
         engine.setBackgroundPlaybackEnabled(continuesPlaybackInBackground)
         syncRemotePlaybackControls()
+    }
+    func setResumesPlaybackOnAppReturnEnabled(_ isEnabled: Bool) {
+        resumesPlaybackOnAppReturnEnabled = isEnabled
     }
     var continuesPlaybackInBackground: Bool {
         PlayerSystemMediaPresentationPolicy.continuesPlaybackInBackground(

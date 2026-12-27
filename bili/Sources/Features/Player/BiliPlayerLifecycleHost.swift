@@ -742,6 +742,9 @@ struct BiliPlayerViewRuntimeContextBuilder {
             speedBoostActions.end(reason: .systemInterrupted)
         case .background:
             speedBoostActions.end(reason: .background)
+            viewModel.setBackgroundPlaybackEnabled(libraryStore.backgroundPlaybackEnabled)
+            viewModel.setAutomaticPictureInPictureFromInlineAllowed(libraryStore.pictureInPictureEnabled)
+            viewModel.setResumesPlaybackOnAppReturnEnabled(libraryStore.resumesPlaybackOnAppReturnEnabled)
             let shouldSnapshotBeforeBackgroundSuspend =
                 viewModel.shouldContinuePlaybackInBackgroundForLifecycle && !viewModel.isPictureInPictureActive
             if shouldSnapshotBeforeBackgroundSuspend {

@@ -66,6 +66,7 @@ extension LibraryStore {
     static let pictureInPictureEnabledKey = "cc.bili.playback.pictureInPictureEnabled.v1"
     static let autoPictureInPictureOnExitEnabledKey = "cc.bili.playback.autoPictureInPictureOnExitEnabled.v1"
     static let backgroundPlaybackEnabledKey = "cc.bili.playback.backgroundPlaybackEnabled.v1"
+    static let resumesPlaybackOnAppReturnEnabledKey = "cc.bili.playback.resumesPlaybackOnAppReturnEnabled.v1"
     nonisolated static let playerPerformanceOverlayEnabledKey = "cc.bili.playback.performanceOverlayEnabled.v1"
     static let resourceLoadingResumePacketWarmupEnabledKey =
         ResourceLoadingExperiment.Feature.resumePacketWarmup.storageKey

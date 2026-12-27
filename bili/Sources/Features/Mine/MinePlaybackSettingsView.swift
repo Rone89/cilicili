@@ -97,6 +97,11 @@ struct MinePlaybackSettingsView: View {
                 "播放顺序", get: { libraryStore.videoPlaybackOrder }, set: { libraryStore.setVideoPlaybackOrder($0) }
             ) { ForEach(VideoPlaybackOrder.allCases) { order in Text(order.title).tag(order) } }
             .accessibilityIdentifier("mine.settings.playback.videoPlaybackOrder")
+            MineSettingsMenuPicker(
+                "视频播放模式", info: HomeVideoPlaybackMode.settingsInfo,
+                get: { libraryStore.homeVideoPlaybackMode }, set: { libraryStore.setHomeVideoPlaybackMode($0) }
+            ) { ForEach(HomeVideoPlaybackMode.allCases) { mode in Text(mode.title).tag(mode) } }
+            .accessibilityIdentifier("mine.settings.playback.videoPlaybackMode")
             if showsLargeScreenRotationSettings {
                 MineSettingsToggle(
                     "竖屏转横屏自动全屏", info: "开启后，在视频播放页由竖屏旋转至横屏会直接进入全屏，点退出全屏可切回横屏分栏布局。",
@@ -107,6 +112,12 @@ struct MinePlaybackSettingsView: View {
             MineSettingsToggle(
                 "画中画播放", get: { libraryStore.pictureInPictureEnabled },
                 set: { libraryStore.setPictureInPictureEnabled($0) })
+            MineSettingsToggle(
+                "返回应用自动继续播放",
+                info: "未开启后台播放和系统画中画且播放中离开应用时，返回应用后自动继续播放。",
+                get: { libraryStore.resumesPlaybackOnAppReturnEnabled },
+                set: { libraryStore.setResumesPlaybackOnAppReturnEnabled($0) }
+            ).accessibilityIdentifier("mine.settings.playback.resumesPlaybackOnAppReturn")
             MineSettingsMenuPicker(
                 "观看记录同步门槛", info: "播放满 \(libraryStore.playbackHistorySyncThresholdSeconds) 秒后同步观看记录并用于下次续播；未满不会上报。",
                 get: { libraryStore.playbackHistorySyncThresholdSeconds },

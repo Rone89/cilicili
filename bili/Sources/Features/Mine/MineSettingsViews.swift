@@ -868,7 +868,7 @@ struct MineHomeSettingsSection: View {
             ) { ForEach(PortraitFeedStreamSourcePreference.allCases) { source in Text(source.title).tag(source) } }
                 .accessibilityIdentifier("settings.home.portraitFeedStreamSource")
             MineSettingsMenuPicker(
-                "首页视频播放模式", info: HomeVideoPlaybackMode.settingsInfo,
+                "视频播放模式", info: HomeVideoPlaybackMode.settingsInfo,
                 get: { libraryStore.homeVideoPlaybackMode }, set: { libraryStore.setHomeVideoPlaybackMode($0) }
             ) { ForEach(HomeVideoPlaybackMode.allCases) { mode in Text(mode.title).tag(mode) } }
                 .accessibilityIdentifier("settings.home.videoPlaybackMode")

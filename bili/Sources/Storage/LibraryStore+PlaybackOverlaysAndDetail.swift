@@ -17,6 +17,7 @@ import Observation
     var pictureInPictureEnabled = false
     var autoPictureInPictureOnExitEnabled = false
     var backgroundPlaybackEnabled = false
+    var resumesPlaybackOnAppReturnEnabled = false
     var playerPerformanceOverlayEnabled = false
     var resourceLoadingResumePacketWarmupEnabled = true
     var playbackPlayableFallbackDeadlineExperimentEnabled = PlayableFallbackDeadlineExperiment.defaultIsEnabled
@@ -65,6 +66,7 @@ import Observation
 extension LibraryStore {
     var danmakuSendStyle: DanmakuSendStylePreference { overlayState.danmakuSendStyle }
     var backgroundPlaybackEnabled: Bool { overlayState.backgroundPlaybackEnabled }
+    var resumesPlaybackOnAppReturnEnabled: Bool { overlayState.resumesPlaybackOnAppReturnEnabled }
     var playerPerformanceOverlayEnabled: Bool { overlayState.playerPerformanceOverlayEnabled }
     var resourceLoadingResumePacketWarmupEnabled: Bool { overlayState.resourceLoadingResumePacketWarmupEnabled }
     var playbackPlayableFallbackDeadlineExperimentEnabled: Bool {
@@ -207,6 +209,11 @@ extension LibraryStore {
     }
     func setBackgroundPlaybackEnabled(_ isEnabled: Bool) {
         store(overlayState, \.backgroundPlaybackEnabled, isEnabled, key: Self.backgroundPlaybackEnabledKey)
+    }
+    func setResumesPlaybackOnAppReturnEnabled(_ isEnabled: Bool) {
+        store(
+            overlayState, \.resumesPlaybackOnAppReturnEnabled, isEnabled,
+            key: Self.resumesPlaybackOnAppReturnEnabledKey)
     }
     func setPlayerPerformanceOverlayEnabled(_ isEnabled: Bool) {
         store(overlayState, \.playerPerformanceOverlayEnabled, isEnabled, key: Self.playerPerformanceOverlayEnabledKey)

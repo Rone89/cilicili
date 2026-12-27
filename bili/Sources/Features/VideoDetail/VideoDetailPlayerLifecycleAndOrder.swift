@@ -331,6 +331,7 @@ extension VideoDetailViewModel {
     }
     func configureStablePlayerStartupCallbacks(_ playerViewModel: PlayerStateViewModel) {
         playerViewModel.setBackgroundPlaybackEnabled(libraryStore.backgroundPlaybackEnabled)
+        playerViewModel.setResumesPlaybackOnAppReturnEnabled(libraryStore.resumesPlaybackOnAppReturnEnabled)
         playerViewModel.setAutomaticPictureInPictureFromInlineAllowed(libraryStore.pictureInPictureEnabled)
         playerViewModel.setPictureInPictureEnabled(
             libraryStore.allowsPictureInPictureController && !playerViewModel.isAudioOnlyPlayback)

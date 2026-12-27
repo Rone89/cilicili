@@ -276,6 +276,8 @@ extension LibraryStore {
             subject: s.autoPictureInPictureOnExitEnabledSubject, notifyObjectWillChange: n)
         updateValue(s, \.backgroundPlaybackEnabled, readBool(Self.backgroundPlaybackEnabledKey, default: false),
             notifyObjectWillChange: n)
+        updateValue(s, \.resumesPlaybackOnAppReturnEnabled,
+            readBool(Self.resumesPlaybackOnAppReturnEnabledKey, default: false), notifyObjectWillChange: n)
         updateValue(s, \.playerPerformanceOverlayEnabled,
             readBool(Self.playerPerformanceOverlayEnabledKey, default: false), notifyObjectWillChange: n)
         updateValue(s, \.resourceLoadingResumePacketWarmupEnabled,

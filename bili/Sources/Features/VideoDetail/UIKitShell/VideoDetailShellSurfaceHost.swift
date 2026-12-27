@@ -124,6 +124,8 @@ import UIKit
         let bindsPlayerSurface = !detailViewModel.didTransferToSystemMiniPlayer
         if bindsPlayerSurface {
             playerViewModel.setBackgroundPlaybackEnabled(dependencies.libraryStore.backgroundPlaybackEnabled)
+            playerViewModel.setResumesPlaybackOnAppReturnEnabled(
+                dependencies.libraryStore.resumesPlaybackOnAppReturnEnabled)
             playerViewModel.setAutomaticPictureInPictureFromInlineAllowed(
                 dependencies.libraryStore.pictureInPictureEnabled)
         }
@@ -1507,6 +1509,7 @@ import UIKit
         syncNativeDanmakuLayoutContext()
         bindNativeFullScreenPresentation(for: playerViewModel)
         playerViewModel.setBackgroundPlaybackEnabled(libraryStore.backgroundPlaybackEnabled)
+        playerViewModel.setResumesPlaybackOnAppReturnEnabled(libraryStore.resumesPlaybackOnAppReturnEnabled)
         surfaceHostView.setPlayerViewModel(playerViewModel)
         surfaceHostView.setPictureInPictureEnabled(
             libraryStore.allowsPictureInPictureController && !playerViewModel.isAudioOnlyPlayback,
