@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1304`，已恢复全屏时间与电量的玻璃胶囊，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前版本 `2.3`（Build `1305`，版本提交 `f4137fcf`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -15,7 +15,11 @@
 
 ---
 
-## 近期开发与发版记录（v2.0.3 – v2.2.4）
+## 近期开发与发版记录（v2.0.3 – v2.3）
+
+### 版本提升与 GitHub 主分支同步（2026-12-27，2.3 Build 1305）
+- **变更**　`main` 版本提交 `f4137fcf`，应用、单测、UI 测试的 Debug 和 Release 共六项配置同步至 2.3（1305）。按用户要求推送至 GitHub `main`，同步前远端基线为 `97ea26d0`。本次未创建标签或 Release。
+- **验证**　工程文件校验和通用 iOS 模拟器 arm64 Debug 构建通过，产物 Info.plist 确认为 2.3（1305）。本轮未重跑单测或安装真机，RCe2027 仍为 2.2.4（1303），全屏时间电量胶囊待真机验收。
 
 ### 全屏时间与电量（2026-12-27，Build 1304）
 - **实现**　`main` 本地提交 `60e63f12`，时间和电量共用非交互 Clear 胶囊，左右各 12 pt，与标题等高，无额外黑色衬底。投屏按钮保持独立。
