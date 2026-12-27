@@ -96,7 +96,23 @@ struct PlayerSurfaceSnapshot: Equatable {
     var usesNativePlaybackControls: Bool { snapshot.usesNativePlaybackControls }
     var showsExplicitPlaybackStartControl: Bool { snapshot.showsExplicitPlaybackStartControl }
     var recentSponsorBlockSkipNotice: SponsorBlockSkipNotice? { snapshot.recentSponsorBlockSkipNotice }
+    private var appearanceGeneration = 0
+    func cancelPendingAppearance() { appearanceGeneration &+= 1 }
+    func scheduleAppearance(
+        for player: PlayerStateViewModel, allowsActivation: (() -> Bool)? = nil,
+        configure: @escaping (PlayerStateViewModel) -> Void
+    ) {
+        cancelPendingAppearance()
+        let generation = appearanceGeneration
+        DispatchQueue.main.async { [weak self, weak player] in
+            guard let self, self.appearanceGeneration == generation, let player,
+                !player.isTerminated, allowsActivation?() ?? true else { return }
+            self.bind(viewModel: player)
+            configure(player)
+        }
+    }
     func bind(viewModel: PlayerStateViewModel) {
+        cancelPendingAppearance()
         guard self.viewModel !== viewModel else {
             refreshSnapshot(from: viewModel)
             return }
@@ -672,15 +688,12 @@ struct BiliPlayerViewRuntimeContextBuilder {
     }
     private func handleAppear() {
         guard !viewModel.isTerminated, allowsPlaybackActivation else { return }
-        let targetViewModel = viewModel
-        let targetSurfaceState = surfaceState
         let desiredPiP = isPictureInPictureEnabled
         let desiredGravity = videoGravity
         let desiredRate = BiliPlaybackRate(rawValue: libraryStore.defaultPlaybackRate) ?? .x10
         visibilityActions.syncSecondaryControlsPresentation(configuration.isSecondaryControlsPresented)
-        DispatchQueue.main.async { [weak targetViewModel, weak targetSurfaceState] in
-            guard let targetViewModel, !targetViewModel.isTerminated else { return }
-            targetSurfaceState?.bind(viewModel: targetViewModel)
+        surfaceState.scheduleAppearance(for: viewModel, allowsActivation: configuration.allowsPlaybackActivation) {
+            targetViewModel in
             targetViewModel.setPictureInPictureEnabled(desiredPiP)
             targetViewModel.setVideoGravity(desiredGravity)
             targetViewModel.setPlaybackRate(desiredRate)
@@ -741,6 +754,7 @@ struct BiliPlayerViewRuntimeContextBuilder {
         }
     }
     private func handleDisappear() {
+        surfaceState.cancelPendingAppearance()
         speedBoostActions.end(reason: viewModel.isTerminated ? .terminated : .disappear)
         appBackgroundRecoverySnapshotModel.release(immediate: true)
         progressReporter.stop()

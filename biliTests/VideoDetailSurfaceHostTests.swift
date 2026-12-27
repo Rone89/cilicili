@@ -820,6 +820,41 @@ import XCTest
         XCTAssertEqual(writer.status, .completed)
         return url
     }
+    private func drainMainQueue() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
+    func testDeferredAppearanceCannotRebindOrStartPreviousPlayer() async {
+        let first = makePlayer()
+        let second = makePlayer()
+        defer { first.stop(); second.stop() }
+        first.duration = 10
+        second.duration = 20
+        let state = PlayerSurfaceStateModel()
+        state.scheduleAppearance(for: first) { _ in XCTFail("Stale playback activation") }
+        state.bind(viewModel: second)
+        await drainMainQueue()
+        XCTAssertEqual(state.duration, 20)
+    }
+
+    func testDeferredAppearanceHonorsDisappearanceAndActivationPolicy() async {
+        let player = makePlayer()
+        defer { player.stop() }
+        let state = PlayerSurfaceStateModel()
+        state.scheduleAppearance(for: player) { _ in XCTFail("Disappeared") }
+        state.cancelPendingAppearance()
+        await drainMainQueue()
+        state.scheduleAppearance(for: player, allowsActivation: { false }) { _ in XCTFail("Activation blocked") }
+        await drainMainQueue()
+        state.scheduleAppearance(for: player) { _ in XCTFail("Superseded") }
+        var activations = 0
+        state.scheduleAppearance(for: player) { _ in activations += 1 }
+        await drainMainQueue()
+        XCTAssertEqual(activations, 1)
+    }
+
     private func makePlayer() -> PlayerStateViewModel {
         PlayerStateViewModel(
             videoURL: nil, audioURL: nil, title: "Surface geometry probe", referer: "https://www.bilibili.com",
