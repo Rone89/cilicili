@@ -140,8 +140,9 @@ import XCTest
 
         XCTAssertEqual(strip.itemCountForTesting, 4)
         for index in 0..<4 {
-            // Name label top must align strictly with avatar top.
+            // Name label top aligns with avatar top; role label bottom aligns with avatar bottom.
             XCTAssertLessThanOrEqual(strip.avatarAndNameTopDeltaForTesting(at: index), 1.0)
+            XCTAssertLessThanOrEqual(strip.avatarAndRoleBottomDeltaForTesting(at: index), 1.0)
         }
 
         // First 3 members have 2 menu actions (space + follow); 4th is current user so only space.

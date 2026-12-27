@@ -65,6 +65,7 @@ enum VideoDetailCoAuthorStripStyle {
 struct VideoDetailCoAuthorStripView: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let members: [VideoStaffMember]
     let primaryOwnerMID: Int?
@@ -152,26 +153,24 @@ struct VideoDetailCoAuthorStripView: View {
                 Haptics.light()
                 onOpenSpace(member.owner)
             } label: {
-                VStack(alignment: .leading, spacing: VideoDetailCoAuthorStripPolicy.nameToRoleSpacing) {
-                    Text(member.name)
-                        .font(
-                            style == .portrait
-                                ? .system(size: 14.5, weight: .semibold)
-                                : .subheadline.weight(.semibold)
-                        )
-                        .foregroundStyle(style == .portrait ? Color.white : Color.primary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Text(roleText)
-                        .font(.caption)
-                        .foregroundStyle(
-                            style == .portrait ? Color.white.opacity(0.72) : Color.secondary
-                        )
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                Group {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: VideoDetailCoAuthorStripPolicy.nameToRoleSpacing) {
+                            nameText(member.name)
+                            roleLabelText(roleText)
+                        }
+                        .padding(.vertical, avatarTopInset)
+                    } else {
+                        VStack(alignment: .leading, spacing: 0) {
+                            nameText(member.name)
+                            Spacer(minLength: VideoDetailCoAuthorStripPolicy.nameToRoleSpacing)
+                            roleLabelText(roleText)
+                        }
+                        .frame(height: avatarSide, alignment: .leading)
+                        .padding(.vertical, avatarTopInset)
+                    }
                 }
-                .padding(.top, avatarTopInset)
-                .frame(maxWidth: VideoDetailCoAuthorStripPolicy.maxNameTextWidth, minHeight: VideoDetailCoAuthorStripPolicy.rowHeight, alignment: .topLeading)
+                .frame(maxWidth: VideoDetailCoAuthorStripPolicy.maxNameTextWidth, minHeight: VideoDetailCoAuthorStripPolicy.rowHeight, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -182,6 +181,28 @@ struct VideoDetailCoAuthorStripView: View {
                     ? "ui.player.portraitFeed.coAuthor.space.\(member.mid)"
                     : "video.detail.coAuthor.space.\(member.mid)")
         }
+    }
+
+    private func nameText(_ name: String) -> some View {
+        Text(name)
+            .font(
+                style == .portrait
+                    ? .system(size: 14.5, weight: .semibold)
+                    : .subheadline.weight(.semibold)
+            )
+            .foregroundStyle(style == .portrait ? Color.white : Color.primary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
+
+    private func roleLabelText(_ roleText: String) -> some View {
+        Text(roleText)
+            .font(.caption)
+            .foregroundStyle(
+                style == .portrait ? Color.white.opacity(0.72) : Color.secondary
+            )
+            .lineLimit(1)
+            .truncationMode(.tail)
     }
 
     private func avatarMenu(
@@ -457,6 +478,7 @@ private struct PortraitDarkMenuModifier: ViewModifier {
     var itemCountForTesting: Int { itemViews.count }
     func itemFrameForTesting(at index: Int) -> CGRect { itemViews[index].frame }
     func avatarAndNameTopDeltaForTesting(at index: Int) -> CGFloat { itemViews[index].avatarAndNameTopDelta }
+    func avatarAndRoleBottomDeltaForTesting(at index: Int) -> CGFloat { itemViews[index].avatarAndRoleBottomDelta }
     func avatarMenuForTesting(at index: Int) -> UIMenu? { itemViews[index].avatarButton.menu }
     func triggerNameTapForTesting(at index: Int) { itemViews[index].triggerNameTap() }
 
@@ -473,6 +495,10 @@ private struct PortraitDarkMenuModifier: ViewModifier {
 
         var avatarAndNameTopDelta: CGFloat {
             abs(avatarView.convert(avatarView.bounds, to: self).minY - nameLabel.convert(nameLabel.bounds, to: self).minY)
+        }
+
+        var avatarAndRoleBottomDelta: CGFloat {
+            abs(avatarView.convert(avatarView.bounds, to: self).maxY - roleLabel.convert(roleLabel.bounds, to: self).maxY)
         }
 
         override init(frame: CGRect) {
@@ -606,13 +632,12 @@ private struct PortraitDarkMenuModifier: ViewModifier {
 
             let nameH = ceil(nameLabel.font.lineHeight)
             let roleH = ceil(roleLabel.font.lineHeight)
-            // Name top strictly aligns with avatar top; role sits directly underneath.
+            // Name top aligns strictly with avatar top; role bottom aligns strictly with avatar bottom.
             nameLabel.frame = CGRect(x: 0, y: avatarOriginY, width: textWidth, height: nameH)
-            roleLabel.frame = CGRect(
-                x: 0,
-                y: nameLabel.frame.maxY + VideoDetailCoAuthorStripPolicy.nameToRoleSpacing,
-                width: textWidth,
-                height: roleH)
+            let roleMinY = max(
+                avatarView.frame.maxY - roleH,
+                nameLabel.frame.maxY + VideoDetailCoAuthorStripPolicy.nameToRoleSpacing)
+            roleLabel.frame = CGRect(x: 0, y: roleMinY, width: textWidth, height: roleH)
         }
 
         func triggerNameTap() { handleTextTap() }
