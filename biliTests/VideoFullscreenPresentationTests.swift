@@ -756,6 +756,57 @@ import XCTest
     }
 
     func testPhysicalRotationEntryAcquiresOrientationLeaseAndRestoresPortraitOnExit() async throws {
+        try await withRotationStage { stage, host, _, scene in
+            let completingCoordinator = CompletingTransitionCoordinator()
+            stage.handlePhysicalRotationToLandscape(
+                surfaceHost: host,
+                to: CGSize(width: 874, height: 402),
+                with: completingCoordinator
+            )
+
+            XCTAssertTrue(stage.isActive)
+            XCTAssertFalse(stage.isTransitioning)
+            guard case .interactive = VideoFullscreenOrientationLease.shared.phase(for: scene) else {
+                return XCTFail("Expected VideoFullscreenOrientationLease to be .interactive after physical rotation entry, got \(String(describing: VideoFullscreenOrientationLease.shared.phase(for: scene)))")
+            }
+        }
+    }
+
+    func testLandscapeEntryCorrectsMissedAnimationAndLateContainerResize() async throws {
+        try await withRotationStage { stage, host, container, _ in
+            let content = try XCTUnwrap(host.loanContentContainerForFullscreenStage())
+            container.bounds = CGRect(x: 0, y: 0, width: 402, height: 874)
+            let transition = StatusBarMockTransitionCoordinator()
+            transition.acceptsAnimations = false
+            let requested = CGRect(x: 0, y: 0, width: 844, height: 390)
+            stage.handlePhysicalRotationToLandscape(surfaceHost: host, to: requested.size, with: transition)
+            XCTAssertEqual(content.convert(content.bounds, to: container), requested)
+
+            // UIKit can deliver a completion without having run the alongside animation.
+            container.bounds = CGRect(x: 0, y: 0, width: 874, height: 402)
+            transition.completeTransition(cancelled: false)
+            XCTAssertFalse(stage.isTransitioning)
+            XCTAssertEqual(content.convert(content.bounds, to: container), container.bounds)
+            XCTAssertEqual(content.bounds.size, container.bounds.size)
+
+            // The navigation view can resize again after completion.
+            container.bounds = CGRect(x: 0, y: 0, width: 956, height: 440)
+            stage.reconcileLandscapeLayoutIfNeeded()
+            XCTAssertEqual(content.convert(content.bounds, to: container), container.bounds)
+            XCTAssertEqual(content.bounds.size, container.bounds.size)
+            let clip = try XCTUnwrap(content.superview?.superview)
+            XCTAssertEqual(clip.convert(clip.bounds, to: container), container.bounds)
+            XCTAssertTrue(host.isContentLoanedToFullscreenStage)
+            stage.forceAbortAndRestore()
+            stage.reconcileLandscapeLayoutIfNeeded()
+            XCTAssertFalse(host.isContentLoanedToFullscreenStage)
+            XCTAssertTrue(content.isDescendant(of: host))
+        }
+    }
+
+    private func withRotationStage(
+        _ check: (VideoFullscreenStageController, VideoDetailShellSurfaceHost, UIView, UIWindowScene) throws -> Void
+    ) async throws {
         let mediaURL = try await makeLocalTestVideo()
         defer { try? FileManager.default.removeItem(at: mediaURL) }
 
@@ -848,18 +899,7 @@ import XCTest
             player.stop()
         }
 
-        let completingCoordinator = CompletingTransitionCoordinator()
-        stage.handlePhysicalRotationToLandscape(
-            surfaceHost: host,
-            to: CGSize(width: 874, height: 402),
-            with: completingCoordinator
-        )
-
-        XCTAssertTrue(stage.isActive)
-        XCTAssertFalse(stage.isTransitioning)
-        guard case .interactive = VideoFullscreenOrientationLease.shared.phase(for: scene) else {
-            return XCTFail("Expected VideoFullscreenOrientationLease to be .interactive after physical rotation entry, got \(String(describing: VideoFullscreenOrientationLease.shared.phase(for: scene)))")
-        }
+        try check(stage, host, nav.view, scene)
     }
 
     func testPhysicalRotationMountReturnsStrandedContentHomeBeforeItEntersTheWindow() async throws {
@@ -1644,6 +1684,7 @@ private final class CompletingTransitionCoordinator: NSObject, UIViewControllerT
 }
 
 private final class StatusBarMockTransitionCoordinator: NSObject, UIViewControllerTransitionCoordinator {
+    var acceptsAnimations = true
     var isAnimated: Bool = true
     var presentationStyle: UIModalPresentationStyle = .none
     var initiallyInteractive: Bool = false
@@ -1666,9 +1707,9 @@ private final class StatusBarMockTransitionCoordinator: NSObject, UIViewControll
         alongsideTransition animation: ((UIViewControllerTransitionCoordinatorContext) -> Void)?,
         completion: ((UIViewControllerTransitionCoordinatorContext) -> Void)?
     ) -> Bool {
-        if let animation { alongsideAnimations.append(animation) }
+        if acceptsAnimations, let animation { alongsideAnimations.append(animation) }
         if let completion { completions.append(completion) }
-        return true
+        return acceptsAnimations
     }
     func animateAlongsideTransition(
         in _: UIView?,
