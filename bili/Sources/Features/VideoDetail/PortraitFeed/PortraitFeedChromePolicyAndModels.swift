@@ -143,6 +143,16 @@ nonisolated enum PortraitFeedChromePolicy {
         let maxTop = containerSize.height - bottomOverlayReserve - landscapeFullscreenButtonHeight - 12
         return min(idealTop, maxTop)
     }
+    static func snapshotVerticalLift(
+        isPortraitFeedActive: Bool,
+        isPortraitFullscreen: Bool,
+        isLandscape: Bool,
+        containerSize: CGSize,
+        aspectRatio: CGFloat
+    ) -> CGFloat {
+        guard isPortraitFeedActive, isPortraitFullscreen, !isLandscape else { return 0 }
+        return videoLift(containerSize: containerSize, aspectRatio: aspectRatio)
+    }
     /// Unified minimal dual-toolbar layout applies to every portrait feed presentation (swipe feed, home automatic
     /// portrait videos, home portrait mode, and detail portrait button); `allowsVerticalPaging` only gates swiping.
     static func usesUnifiedPortraitToolbarLayout(

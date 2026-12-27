@@ -66,13 +66,20 @@ extension AVPlayerHLSBridgeEngine {
                 // AVPlayerViewController owns the active video layer for normal video
                 // playback. Reassigning its player forces a fresh drawable after a
                 // long screen lock, where the item can remain ready but its layer is
-                // no longer rendering frames.
-                if playerViewController.player != nil { playerViewController.player = nil }
-                playerViewController.player = player
-                configureNativePlaybackController(playerViewController)
-                playerViewController.view.setNeedsLayout()
-                playerViewController.view.setNeedsDisplay()
-                playerViewController.view.layer.setNeedsDisplay()
+                // no longer rendering frames. Disable implicit CA actions so the
+                // player layer cannot visually slide into place on foreground return.
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                UIView.performWithoutAnimation {
+                    if playerViewController.player != nil { playerViewController.player = nil }
+                    playerViewController.player = player
+                    configureNativePlaybackController(playerViewController)
+                    playerViewController.view.setNeedsLayout()
+                    playerViewController.view.layoutIfNeeded()
+                    playerViewController.view.setNeedsDisplay()
+                    playerViewController.view.layer.setNeedsDisplay()
+                }
+                CATransaction.commit()
             }
             return }
         guard let surfaceView else { return }

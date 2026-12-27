@@ -33,6 +33,34 @@ final class PlaybackGlobalModeAndAppReturnTests: XCTestCase {
         XCTAssertFalse(HomeVideoPlaybackMode.settingsInfo.contains("仅对 iPhone 竖持时从首页推荐点开的视频生效"))
     }
 
+    func testPortraitFeedSnapshotVerticalLiftMatchesLiveVideoLift() {
+        let screenSize = CGSize(width: 440, height: 956)
+        let landscapeRatio: CGFloat = 16.0 / 9.0
+        let expectedLift = PortraitFeedChromePolicy.videoLift(
+            containerSize: screenSize, aspectRatio: landscapeRatio)
+        XCTAssertGreaterThan(expectedLift, 0)
+        XCTAssertEqual(
+            PortraitFeedChromePolicy.snapshotVerticalLift(
+                isPortraitFeedActive: true, isPortraitFullscreen: true, isLandscape: false,
+                containerSize: screenSize, aspectRatio: landscapeRatio),
+            expectedLift, accuracy: 0.01)
+        XCTAssertEqual(
+            PortraitFeedChromePolicy.snapshotVerticalLift(
+                isPortraitFeedActive: true, isPortraitFullscreen: true, isLandscape: false,
+                containerSize: screenSize, aspectRatio: 9.0 / 16.0),
+            0, accuracy: 0.01)
+        XCTAssertEqual(
+            PortraitFeedChromePolicy.snapshotVerticalLift(
+                isPortraitFeedActive: false, isPortraitFullscreen: true, isLandscape: false,
+                containerSize: screenSize, aspectRatio: landscapeRatio),
+            0, accuracy: 0.01)
+        XCTAssertEqual(
+            PortraitFeedChromePolicy.snapshotVerticalLift(
+                isPortraitFeedActive: true, isPortraitFullscreen: true, isLandscape: true,
+                containerSize: CGSize(width: 956, height: 440), aspectRatio: landscapeRatio),
+            0, accuracy: 0.01)
+    }
+
     // MARK: - Requirement 2: Resume Playback On App Return Setting & Policy
 
     @MainActor func testResumesPlaybackOnAppReturnDefaultsFalsePersistsAndBacksUp() throws {

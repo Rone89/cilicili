@@ -15,6 +15,7 @@ struct BiliPlayerSurfaceChromeState {
     let topLeadingControlsAccessory, topCenterControlsAccessory, topTrailingControlsAccessory: AnyView?
     let isFullscreenActive: Bool
     let controlsBottomLift, controlsHorizontalInset: CGFloat
+    var snapshotVerticalLift: CGFloat = 0
     let contentInsets: EdgeInsets
     let errorMessage: String?
     var recentSponsorBlockSkipNotice: SponsorBlockSkipNotice? = nil
@@ -301,13 +302,27 @@ struct BiliPlayerSurfaceOverlayLayer: View {
                     }.padding(state.presentation == .embedded ? 12 : 16).zIndex(2)
                 }
                 if state.showsSeekSnapshot {
-                    PlayerRotationTransitionSnapshotView(snapshot: state.seekSnapshot, constrainsToVideoAspect: false
-                    ).background(Color.black).opacity(state.seekSnapshotDisplayOpacity).zIndex(5)
+                    ZStack {
+                        Color.black
+                        PlayerRotationTransitionSnapshotView(
+                            snapshot: state.seekSnapshot, constrainsToVideoAspect: false
+                        )
+                        .offset(y: -state.snapshotVerticalLift)
+                    }
+                    .opacity(state.seekSnapshotDisplayOpacity)
+                    .zIndex(5)
                 }
                 if state.showsAppBackgroundRecoverySnapshot {
-                    PlayerRotationTransitionSnapshotView(snapshot: state.appBackgroundRecoverySnapshot,
-                        constrainsToVideoAspect: state.constrainsRotationSnapshotToVideoAspect
-                    ).background(Color.black).opacity(state.appBackgroundRecoverySnapshotOpacity).zIndex(6)
+                    ZStack {
+                        Color.black
+                        PlayerRotationTransitionSnapshotView(
+                            snapshot: state.appBackgroundRecoverySnapshot,
+                            constrainsToVideoAspect: state.constrainsRotationSnapshotToVideoAspect
+                        )
+                        .offset(y: -state.snapshotVerticalLift)
+                    }
+                    .opacity(state.appBackgroundRecoverySnapshotOpacity)
+                    .zIndex(6)
                 }
                 if state.showsRotationSnapshot {
                     PlayerRotationTransitionSnapshotView(snapshot: state.rotationSnapshot,
