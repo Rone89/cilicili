@@ -404,8 +404,6 @@ private struct DynamicWaterfallCard: View {
     @State private var cardNoticeMessage: String?
     @State private var cardNoticeIsWarning = false
     @State private var cardNoticeTask: Task<Void, Never>?
-    @State private var isShowingDeleteConfirmation = false
-    @State private var isDeletingDynamic = false
     init(
         item: DynamicFeedItem, display: DynamicFeedCardDisplayModel? = nil, api: BiliAPIClient, cardWidth: CGFloat,
         uniformVideoCardHeight: Bool = false, videoCoverAspectRatio: VideoCoverAspectRatio = .defaultValue
@@ -525,11 +523,6 @@ private struct DynamicWaterfallCard: View {
             }
         }.contextMenu {
             cardContextMenuItems
-        }.alert("删除动态", isPresented: $isShowingDeleteConfirmation) {
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) { performDeleteDynamic() }
-        } message: {
-            Text("删除后将无法恢复，确定要删除这条动态吗？")
         }.onDisappear {
             cardNoticeTask?.cancel()
             cardNoticeTask = nil
@@ -601,42 +594,6 @@ private struct DynamicWaterfallCard: View {
                         Label(display.video != nil ? "分享视频" : "分享动态", systemImage: "square.and.arrow.up")
                     }
                 }
-            }
-        }
-        if isOwnedByCurrentUser {
-            Section {
-                Button(role: .destructive) {
-                    guard !isDeletingDynamic else { return }
-                    Haptics.light()
-                    isShowingDeleteConfirmation = true
-                } label: {
-                    Label("删除动态", systemImage: "trash")
-                }
-            }
-        }
-    }
-    private var isOwnedByCurrentUser: Bool {
-        let account = dependencies.sessionStore.credentialSnapshot(
-            for: .interaction, multiAccountEnabled: dependencies.libraryStore.multiAccountEnabled)
-        return DynamicDeletionPolicy.isOwnedByCurrentUser(
-            authorMID: display.authorOwner?.mid,
-            currentUserMID: account.accountMID,
-            isLoggedIn: account.isLoggedIn
-        )
-    }
-    private func performDeleteDynamic() {
-        guard !isDeletingDynamic else { return }
-        isDeletingDynamic = true
-        Haptics.light()
-        Task { @MainActor in
-            defer { isDeletingDynamic = false }
-            do {
-                try await api.deleteDynamic(
-                    dynamicID: display.dynamicID, type: display.dynamicType, ridStr: display.ridStr)
-                Haptics.success()
-            } catch {
-                UINotificationFeedbackGenerator().notificationOccurred(.warning)
-                showCardNotice(error.localizedDescription, isWarning: true)
             }
         }
     }
