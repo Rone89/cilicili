@@ -20,8 +20,8 @@
 ### 本轮更新（2026-12-27：Issue #101 长按锁定倍速时隐藏倍速提醒开关，Build 1294）
 - **分支与提交**　`main`，基于 `65b678ae` 完成本地提交（未推送远端）。
 - **已实现**　响应 GitHub Issue #101：在 `LibraryStore` 新增 `hidesLockedSpeedBoostIndicator`（键 `cc.bili.playback.hidesLockedSpeedBoostIndicator.v1`，默认关闭，自动纳入设置备份导入/导出）；在「我的 → 播放设置 → 手势与播放参数」新增开关「锁定倍速时隐藏倍速提醒」（`mine.settings.playback.hidesLockedSpeedBoostIndicator`），并在 `MineSearchCatalog` 补充搜索关键词；在 `PlayerSpeedBoostPolicy` 新增 `shouldShowIndicator(phase:hidesLockedIndicator:)`，长按加速拖动中（`.boosting`）与恢复提示（`.restoring`）保持显示，开启开关后仅在锁定态（`.locked`）隐藏顶部常驻倍速胶囊，覆盖自定义叠加层（`BiliPlayerView` / `VideoDetailShellPlayerOverlayViews` / `LiveRoomSurfaceCoordinatorView`）与原生手势 HUD（`NativePlayerSurfaceGestureHUD`）；新增 `PlayerSpeedBoostModel.clearLockedStateIfRateChangedManually(to:)` 确保隐藏提示后无论是再次长按松手还是在倍速菜单手动切换倍速都能干净退出锁定态。同步递增 6 项构建配置至 `1294`，并在 `PlayerSpeedBoostPolicyTests` 补齐策略、持久化、备份、搜索与手动切倍速退出锁定态单测。
-- **已验证**　arm64 模拟器 Release `build`（`** BUILD SUCCEEDED **`，全仓仍仅剩 6 条既有弃用告警，改动文件 0 警告）与 Debug `build-for-testing`（`** TEST BUILD SUCCEEDED **`）通过；`iPhone Duo`（iOS 27.1）实跑 `PlayerSpeedBoostPolicyTests`、`PlayerSurfaceVerticalAdjustmentPolicyTests`、`SettingsBackupTests`、`LibraryStoreObservationIsolationTests` 共 **45/45 通过（0 失败、0 视图更新期发布警告）**。
-- **待办**　Build `1294` 尚未安装至真机 `RCe2027` 验收（机上当前为 Build `1293`）。
+- **已验证**　arm64 模拟器 Release `build`、Debug `build-for-testing` 与真机 arm64 Release `make device-install` 均通过（`** BUILD SUCCEEDED **`，全仓仍仅剩 6 条既有弃用告警，改动文件 0 警告）；`iPhone Duo`（iOS 27.1）实跑 `PlayerSpeedBoostPolicyTests`、`PlayerSurfaceVerticalAdjustmentPolicyTests`、`SettingsBackupTests`、`LibraryStoreObservationIsolationTests` 共 **45/45 通过（0 失败、0 视图更新期发布警告）**；Build `1294`（SHA-256 `e1d34b516d560cc51de4aa667360d4ee05d9e71feb72ad24def4d3aa184c87a4`）已签名校验通过并安装拉起于真机 `RCe2027`。
+- **待办**　真机 `RCe2027` 实测「播放设置 → 锁定倍速时隐藏倍速提醒」开关（默认关闭 → 开启后上滑锁定隐藏提醒 → 再次长按松手或手动切倍速恢复）。
 
 ### 本轮更新（2026-12-27：第十轮收尾全部 ≥2,000 行生产大文件归零，Build 1292 – 1293）
 - **分支与提交**　`main`，基于 `5a38c436` 完成最后两批无损按域拆分本地提交（主代理全程直接开发与验收，未推送远端）：
