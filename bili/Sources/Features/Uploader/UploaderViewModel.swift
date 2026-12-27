@@ -81,11 +81,25 @@ struct UploaderOpusCategoryBucket: Equatable {
     private var discoveredChargingAvailable = false
     private var discoveredOpusAvailable = false
     private var activeCategoryRequestTokens: [UploaderSubmissionCategory: UUID] = [:]
+    private var deletionCancellable: AnyCancellable?
     init(seedOwner: VideoOwner, api: BiliAPIClient) {
         self.seedOwner = seedOwner
         self.api = api
         viewerSnapshot = api.requestSnapshot()
         viewerIdentity = UploaderSpaceRequestIdentity(viewerSnapshot)
+        deletionCancellable = NotificationCenter.default.publisher(for: .biliDynamicDidDelete)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] notification in
+                guard let self, let deletedID = DynamicMutationBroadcast.deletedDynamicID(from: notification) else {
+                    return
+                }
+                self.removeDynamicLocally(id: deletedID)
+            }
+    }
+    func removeDynamicLocally(id: String) {
+        if dynamicItems.contains(where: { $0.idStr == id }) {
+            dynamicItems.removeAll { $0.idStr == id }
+        }
     }
     var spaceSections: [UploaderSpaceSection] {
         isOwnSpace ? UploaderSpaceSection.allCases : [.home, .dynamics, .videos]

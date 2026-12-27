@@ -728,6 +728,12 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     func filteredCurrentItems() -> [DynamicFeedItem] {
         contentFilter.filtered(rawItems.filter { feedKind.includes($0) })
     }
+    func removeDynamic(id: String) -> [DynamicFeedItem] {
+        let beforeCount = rawItems.count
+        rawItems.removeAll { $0.idStr == id }
+        guard rawItems.count != beforeCount else { return filteredCurrentItems() }
+        return filteredCurrentItems()
+    }
     func refreshTopUploaderStripItems(setItems: @escaping ([DynamicTopUploaderStripItem]) -> Void) {
         topUploaderStripTask?.cancel()
         topUploaderStripTask = Task { [api] in
@@ -857,6 +863,7 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     @Published private(set) var topUploaderStripRevision = 0
     private let lifecycleCoordinator: DynamicFeedLifecycleCoordinator
     private var filterCancellable: AnyCancellable?
+    private var deletionCancellable: AnyCancellable?
     private var loadRequestRevision = 0
     private(set) var loadAdmission = FeedLoadAdmission()
     private var cachedInitialRefreshTask, activeRefreshTask: Task<Void, Never>?
@@ -877,6 +884,20 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
         ).combineLatest(libraryStore.$blockedDynamicKeywords).removeDuplicates { lhs, rhs in
             lhs.0.0 == rhs.0.0 && lhs.0.1 == rhs.0.1 && lhs.0.2 == rhs.0.2 && lhs.1 == rhs.1
         }.dropFirst().sink { [weak self] _ in self?.items = self?.lifecycleCoordinator.filteredCurrentItems() ?? [] }
+        deletionCancellable = NotificationCenter.default.publisher(for: .biliDynamicDidDelete)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] notification in
+                guard let self, let deletedID = DynamicMutationBroadcast.deletedDynamicID(from: notification) else {
+                    return
+                }
+                self.removeDynamicLocally(id: deletedID)
+            }
+    }
+    func removeDynamicLocally(id: String) {
+        let updated = lifecycleCoordinator.removeDynamic(id: id)
+        if items.contains(where: { $0.idStr == id }) || updated.count != items.count {
+            items = updated
+        }
     }
     deinit {
         cachedInitialRefreshTask?.cancel()

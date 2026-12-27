@@ -69,4 +69,46 @@ extension BiliAPIClient {
                 alsoCommentErrorMessage: error.localizedDescription)
         }
     }
+
+    func deleteDynamic(
+        dynamicID: String,
+        type: String? = nil,
+        ridStr: String? = nil
+    ) async throws {
+        let requestBody = try DynamicDeletionPolicy.buildRemoveRequestBody(
+            dynamicID: dynamicID, type: type, ridStr: ridStr)
+        let (csrf, context) = try await requireInteractionCSRF()
+
+        var request = try await makeRequest(
+            base: baseURL,
+            path: "/x/dynamic/feed/operate/remove",
+            query: ["platform": "web", "csrf": csrf],
+            referer: "https://space.bilibili.com/",
+            cookieHeader: context.cookieHeader
+        )
+        request.httpMethod = "POST"
+        request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(requestBody)
+
+        let nonRetryingMutationPolicy = BiliNetworkRetryPolicy(
+            label: "dynamic-delete", attempts: 1, baseDelayNanoseconds: 0, maxDelayNanoseconds: 0,
+            jitterNanoseconds: 0, retryMethods: [])
+        let (data, _) = try await data(
+            for: request, priority: URLSessionTask.highPriority, retryPolicy: nonRetryingMutationPolicy)
+        guard !data.isEmpty else { throw BiliAPIError.emptyData }
+
+        let response: BiliResponse<DynamicJSONValue> = try await Self.decode(
+            data, priority: URLSessionTask.highPriority)
+        if response.code != 0 {
+            throw BiliAPIError.api(
+                code: response.code,
+                message: DynamicDeletionPolicy.friendlyDeleteErrorMessage(
+                    code: response.code, fallback: response.displayMessage ?? ""))
+        }
+
+        await DynamicFeedWarmCache.shared.clear()
+        await MainActor.run {
+            DynamicMutationBroadcast.postDeleted(dynamicID: requestBody.dynIDStr)
+        }
+    }
 }

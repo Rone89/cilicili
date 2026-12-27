@@ -168,4 +168,66 @@ final class DynamicRepostTests: XCTestCase {
         XCTAssertEqual(layout.actionSpacing, (361 - 220) / 4, accuracy: 0.01)
         XCTAssertEqual(layout.contentGroupWidth, 361, accuracy: 0.01)
     }
+
+    func testDynamicDeletionOwnershipAndPayloadEncoding() throws {
+        XCTAssertTrue(
+            DynamicDeletionPolicy.isOwnedByCurrentUser(authorMID: 12345, currentUserMID: 12345, isLoggedIn: true))
+        XCTAssertFalse(
+            DynamicDeletionPolicy.isOwnedByCurrentUser(authorMID: 12345, currentUserMID: 99999, isLoggedIn: true))
+        XCTAssertFalse(
+            DynamicDeletionPolicy.isOwnedByCurrentUser(authorMID: 12345, currentUserMID: 12345, isLoggedIn: false))
+        XCTAssertFalse(
+            DynamicDeletionPolicy.isOwnedByCurrentUser(authorMID: nil, currentUserMID: 12345, isLoggedIn: true))
+        XCTAssertFalse(
+            DynamicDeletionPolicy.isOwnedByCurrentUser(authorMID: 0, currentUserMID: 0, isLoggedIn: true))
+
+        let forwardBody = try DynamicDeletionPolicy.buildRemoveRequestBody(
+            dynamicID: "1029384756", type: "DYNAMIC_TYPE_FORWARD", ridStr: nil)
+        XCTAssertEqual(forwardBody.dynIDStr, "1029384756")
+        XCTAssertEqual(forwardBody.dynType, 1)
+        XCTAssertEqual(forwardBody.ridStr, "1029384756")
+
+        let videoBody = try DynamicDeletionPolicy.buildRemoveRequestBody(
+            dynamicID: "88887777", type: "DYNAMIC_TYPE_AV", ridStr: "114514")
+        XCTAssertEqual(videoBody.dynType, 8)
+        XCTAssertEqual(videoBody.ridStr, "114514")
+
+        let jsonData = try JSONEncoder().encode(videoBody)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: jsonData) as? [String: Any])
+        XCTAssertEqual(json["dyn_id_str"] as? String, "88887777")
+        XCTAssertEqual(json["dyn_type"] as? Int, 8)
+        XCTAssertEqual(json["rid_str"] as? String, "114514")
+
+        XCTAssertThrowsError(try DynamicDeletionPolicy.buildRemoveRequestBody(dynamicID: "   "))
+        XCTAssertEqual(
+            DynamicDeletionPolicy.friendlyDeleteErrorMessage(code: 4101144, fallback: ""),
+            "只能删除自己发布的动态")
+    }
+
+    @MainActor func testDynamicDeletionBroadcastRemovesItemFromViewModels() async throws {
+        let json = """
+        {
+          "id_str": "777888999",
+          "type": "DYNAMIC_TYPE_WORD",
+          "modules": {
+            "module_author": { "mid": 42, "name": "我" },
+            "module_dynamic": { "desc": { "text": "测试动态" } }
+          }
+        }
+        """
+        let item = try JSONDecoder().decode(DynamicFeedItem.self, from: Data(json.utf8))
+        let deps = AppDependencies()
+        let uploaderVM = UploaderViewModel(seedOwner: VideoOwner(mid: 42, name: "我", face: nil), api: deps.api)
+        uploaderVM.dynamicItems = [item]
+
+        let dynamicVM = DynamicViewModel(
+            api: deps.api, libraryStore: deps.libraryStore, sessionStore: deps.sessionStore)
+        dynamicVM.items = [item]
+
+        DynamicMutationBroadcast.postDeleted(dynamicID: "777888999")
+        try await Task.sleep(for: .milliseconds(60))
+
+        XCTAssertTrue(uploaderVM.dynamicItems.isEmpty)
+        XCTAssertTrue(dynamicVM.items.isEmpty)
+    }
 }

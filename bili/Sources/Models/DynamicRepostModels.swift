@@ -409,3 +409,101 @@ nonisolated enum DynamicRepostComposerPolicy {
         }
     }
 }
+
+nonisolated struct DynamicRemoveRequestBody: Encodable, Equatable, Sendable {
+    let dynIDStr: String
+    let dynType: Int?
+    let ridStr: String?
+
+    enum CodingKeys: String, CodingKey {
+        case dynIDStr = "dyn_id_str"
+        case dynType = "dyn_type"
+        case ridStr = "rid_str"
+    }
+}
+
+nonisolated enum DynamicDeletionPolicy {
+    static func isOwnedByCurrentUser(authorMID: Int?, currentUserMID: Int?, isLoggedIn: Bool) -> Bool {
+        guard isLoggedIn, let authorMID, authorMID > 0, let currentUserMID, currentUserMID > 0 else {
+            return false
+        }
+        return authorMID == currentUserMID
+    }
+
+    static func resolveDynType(from typeString: String?) -> Int? {
+        guard let normalized = typeString?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
+            !normalized.isEmpty
+        else { return nil }
+        switch normalized {
+        case "DYNAMIC_TYPE_FORWARD": return 1
+        case "DYNAMIC_TYPE_DRAW": return 2
+        case "DYNAMIC_TYPE_WORD": return 4
+        case "DYNAMIC_TYPE_AV": return 8
+        case "DYNAMIC_TYPE_ARTICLE": return 64
+        case "DYNAMIC_TYPE_MUSIC": return 256
+        case "DYNAMIC_TYPE_PGC", "DYNAMIC_TYPE_PGC_UNION": return 512
+        case "DYNAMIC_TYPE_COMMON_SQUARE", "DYNAMIC_TYPE_COMMON_VERTICAL": return 2048
+        case "DYNAMIC_TYPE_LIVE": return 4200
+        case "DYNAMIC_TYPE_LIVE_RCMD": return 4308
+        default: return nil
+        }
+    }
+
+    static func buildRemoveRequestBody(
+        dynamicID: String,
+        type: String? = nil,
+        ridStr: String? = nil
+    ) throws -> DynamicRemoveRequestBody {
+        let normalizedID = dynamicID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedID.isEmpty else { throw BiliAPIError.missingPayload }
+        let normalizedRID = ridStr?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveRID = (normalizedRID?.isEmpty == false) ? normalizedRID : normalizedID
+        return DynamicRemoveRequestBody(
+            dynIDStr: normalizedID,
+            dynType: resolveDynType(from: type),
+            ridStr: effectiveRID
+        )
+    }
+
+    static func friendlyDeleteErrorMessage(code: Int, fallback: String) -> String {
+        switch code {
+        case -101:
+            return "请先登录账号后再删除"
+        case -111:
+            return "登录态校验失效，请重新登录后再试"
+        case 4101001:
+            return "动态参数异常，请刷新后重试"
+        case 4101144:
+            return "只能删除自己发布的动态"
+        default:
+            let trimmed = fallback.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "删除失败（错误码 \(code)）" : trimmed
+        }
+    }
+}
+
+extension Notification.Name {
+    nonisolated static let biliDynamicDidDelete = Notification.Name("cc.bili.dynamic.didDelete")
+}
+
+nonisolated enum DynamicMutationBroadcast {
+    static let dynamicIDUserInfoKey = "dynamicID"
+
+    @MainActor static func postDeleted(dynamicID: String) {
+        let normalized = dynamicID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return }
+        NotificationCenter.default.post(
+            name: .biliDynamicDidDelete,
+            object: nil,
+            userInfo: [dynamicIDUserInfoKey: normalized]
+        )
+    }
+
+    static func deletedDynamicID(from notification: Notification) -> String? {
+        guard notification.name == .biliDynamicDidDelete,
+            let raw = notification.userInfo?[dynamicIDUserInfoKey] as? String
+        else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+}

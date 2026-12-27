@@ -709,15 +709,11 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                     repostComposerTarget = target
                 }
             }
-            .appFullWidthVideoSheet(
-                item: $repostComposerTarget,
-                context: sheetContext,
-                kind: .mediumOrLarge,
-                anchorsToSplitPlayerColumn: true
-            ) { target in
-                DynamicRepostComposerSheet(target: target) { result in
+            .background {
+                DynamicRepostComposerPresenter(target: $repostComposerTarget) { result in
                     viewModel.recordVideoRepostSucceeded(result: result)
                 }
+                .allowsHitTesting(false)
             }
             .onChange(of: repostComposerTarget) { _, newValue in
                 if newValue == nil, viewModel.repostComposerTarget != nil {

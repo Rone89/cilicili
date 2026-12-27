@@ -42,6 +42,8 @@ struct DynamicFeedCellStore {
 
 struct DynamicFeedCardDisplayModel {
     let dynamicID: String
+    let dynamicType: String?
+    let ridStr: String?
     let pgc: DynamicPGC?
     let video: VideoItem?
     let videoDisplay: VideoCardDisplayModel?
@@ -79,6 +81,8 @@ struct DynamicFeedCardDisplayModel {
             pgc == nil && video == nil && live == nil && paidContent == nil && imageItems.isEmpty
             && item.original == nil && !item.isForward && !(topLevelDisplayText?.isEmpty ?? true)
         self.dynamicID = item.idStr
+        self.dynamicType = item.type
+        self.ridStr = item.basic?.ridStr
         self.pgc = pgc
         self.video = video
         self.videoDisplay = video.map(VideoCardDisplayModel.init(video:))
@@ -160,6 +164,7 @@ struct DynamicFeedCardDisplayModel {
 // MARK: - Feed Card & Detail Navigation
 
 struct DynamicFeedCard: View {
+    @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.dynamicArticleFeedContext) private var articleFeedContext
     @Environment(\.dynamicDetailNavigationPath) private var detailNavigationPath
     @Environment(\.preloadedOriginalDynamicDetails) private var preloadedOriginalDynamicDetails
@@ -170,6 +175,9 @@ struct DynamicFeedCard: View {
     private let display: DynamicFeedCardDisplayModel
     @State private var commentsTarget: DynamicFeedItem?
     @State private var isTextExpanded: Bool
+    @State private var isShowingDeleteConfirmation = false
+    @State private var isDeletingDynamic = false
+    @State private var deleteErrorMessage: String?
     init(
         item: DynamicFeedItem, display: DynamicFeedCardDisplayModel? = nil, api: BiliAPIClient,
         contentWidth: CGFloat? = nil, usesExternalHorizontalInsets: Bool? = nil, allowsDetailNavigation: Bool = true,
@@ -185,30 +193,80 @@ struct DynamicFeedCard: View {
         self.display = display ?? DynamicFeedCardDisplayModel(item: item)
         _isTextExpanded = State(initialValue: !allowsDetailNavigation)
     }
+    private var isOwnedByCurrentUser: Bool {
+        let account = dependencies.sessionStore.credentialSnapshot(
+            for: .interaction, multiAccountEnabled: dependencies.libraryStore.multiAccountEnabled)
+        return DynamicDeletionPolicy.isOwnedByCurrentUser(
+            authorMID: display.authorOwner?.mid,
+            currentUserMID: account.accountMID,
+            isLoggedIn: account.isLoggedIn
+        )
+    }
     var body: some View {
         let article = item.article ?? (articleFeedContext ? item.opusArticle : nil)
+        let onRequestDelete: (() -> Void)? =
+            (showsActionBar && isOwnedByCurrentUser)
+            ? {
+                guard !isDeletingDynamic else { return }
+                isShowingDeleteConfirmation = true
+            }
+            : nil
         Group {
             if let video = display.video, display.usesHomeVideoCardStyle {
                 DynamicHomeVideoFeedCard(
                     video: video, display: display, initialIsLiked: item.isLiked, contentWidth: contentWidth,
                     usesExternalHorizontalInsets: usesExternalHorizontalInsets,
-                    onShowComments: { commentsTarget = item })
+                    onShowComments: { commentsTarget = item },
+                    onRequestDelete: onRequestDelete)
             } else if display.usesSeparatedDynamicLayout && article == nil {
                 DynamicSeparatedFeedCardContent(
                     item: item, display: display, contentWidth: contentWidth,
                     usesExternalHorizontalInsets: usesExternalHorizontalInsets,
                     allowsTextCollapsing: allowsDetailNavigation, isTextExpanded: $isTextExpanded,
                     onShowComments: { commentsTarget = item }, onOpenDetail: openDetailAction(for: display),
-                    onOpenOriginalDetail: openOriginalDetailAction, showsActionBar: showsActionBar)
+                    onOpenOriginalDetail: openOriginalDetailAction, showsActionBar: showsActionBar,
+                    onRequestDelete: onRequestDelete)
             } else {
                 DynamicStandardFeedCardContent(
                     item: item, display: display, contentWidth: contentWidth,
                     usesExternalHorizontalInsets: usesExternalHorizontalInsets,
                     allowsTextCollapsing: allowsDetailNavigation, isTextExpanded: $isTextExpanded,
                     onShowComments: { commentsTarget = item }, onOpenDetail: openDetailAction(for: display),
-                    onOpenOriginalDetail: openOriginalDetailAction, showsActionBar: showsActionBar, article: article)
+                    onOpenOriginalDetail: openOriginalDetailAction, showsActionBar: showsActionBar, article: article,
+                    onRequestDelete: onRequestDelete)
             }
-        }.appFullWidthCommentSheet(item: $commentsTarget) { DynamicCommentsSheet(item: $0, api: api) }
+        }
+        .appFullWidthCommentSheet(item: $commentsTarget) { DynamicCommentsSheet(item: $0, api: api) }
+        .alert("删除动态", isPresented: $isShowingDeleteConfirmation) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) { performDeleteDynamic() }
+        } message: {
+            Text("删除后将无法恢复，确定要删除这条动态吗？")
+        }
+        .alert(
+            "删除失败",
+            isPresented: Binding(get: { deleteErrorMessage != nil }, set: { if !$0 { deleteErrorMessage = nil } })
+        ) {
+            Button("好", role: .cancel) { deleteErrorMessage = nil }
+        } message: {
+            Text(deleteErrorMessage ?? "请稍后重试")
+        }
+    }
+    private func performDeleteDynamic() {
+        guard !isDeletingDynamic else { return }
+        isDeletingDynamic = true
+        Haptics.light()
+        Task { @MainActor in
+            defer { isDeletingDynamic = false }
+            do {
+                try await api.deleteDynamic(
+                    dynamicID: display.dynamicID, type: display.dynamicType, ridStr: display.ridStr)
+                Haptics.success()
+            } catch {
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                deleteErrorMessage = error.localizedDescription
+            }
+        }
     }
     private func openDetailAction(for display: DynamicFeedCardDisplayModel) -> (() -> Void)? {
         guard allowsDetailNavigation, let detailNavigationPath, display.supportsDetailNavigation else { return nil }
@@ -374,6 +432,7 @@ private struct DynamicDetailView: View {
     let api: BiliAPIClient
     let navigationPath: Binding<NavigationPath>
     @Binding private var isNavigationTitleHidden: Bool
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -386,7 +445,9 @@ private struct DynamicDetailView: View {
     @State private var viewportGeometry: AdaptiveViewportGeometry?
     @State private var currentLikeCount: Int
     @State private var currentRepostCount: Int
-    @State private var isShowingRepostSheet = false
+    @State private var repostComposerTarget: BiliRepostTarget?
+    @State private var isShowingDeleteConfirmation = false
+    @State private var isDeletingDynamic = false
     private let display: DynamicFeedCardDisplayModel
     init(
         item: DynamicFeedItem, api: BiliAPIClient, navigationPath: Binding<NavigationPath>,
@@ -420,6 +481,18 @@ private struct DynamicDetailView: View {
     private var composerExtras: RichCommentComposerExtras {
         .suggestedAuthor(mid: item.author?.mid, name: item.author?.name, face: item.author?.face)
     }
+    private var isOwnedByCurrentUser: Bool {
+        let account = api.sessionStore.credentialSnapshot(
+            for: .interaction, multiAccountEnabled: api.libraryStore.multiAccountEnabled)
+        return DynamicDeletionPolicy.isOwnedByCurrentUser(
+            authorMID: item.author?.mid,
+            currentUserMID: account.accountMID,
+            isLoggedIn: account.isLoggedIn
+        )
+    }
+    private var hasModalComposerPresented: Bool {
+        richCommentComposerTarget != nil || repostComposerTarget != nil
+    }
     var body: some View {
         let inset = detailInset
         ScrollView {
@@ -449,7 +522,7 @@ private struct DynamicDetailView: View {
         }.duoCoverFullWidthContainer().defersRemoteImageLoadsDuringFastScroll().accessibilityIdentifier("dynamic.detail.scroll").scrollIndicators(
             .hidden
         ).scrollEdgeEffectStyle(.soft, for: .top).nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
-            .nativeBottomScrollEdgeBlurVisibility(isHidden: richCommentComposerTarget != nil).onAdaptiveViewportChange(.content) { nextGeometry in
+            .nativeBottomScrollEdgeBlurVisibility(isHidden: hasModalComposerPresented).onAdaptiveViewportChange(.content) { nextGeometry in
                 if viewportGeometry != nextGeometry { viewportGeometry = nextGeometry }
             }.onScrollGeometryChange(for: Bool.self) {
                 $0.contentOffset.y + $0.contentInsets.top > 18
@@ -467,8 +540,12 @@ private struct DynamicDetailView: View {
                     shareURL: display.shareURL ?? URL(string: "https://t.bilibili.com/\(display.dynamicID)"),
                     shareLabel: "分享动态",
                     identifier: "dynamic.detail.more", onCopyToast: { commentActionCoordinator.showToast("已复制链接") },
-                    onRefresh: { await commentsViewModel.reload() })
-                if richCommentComposerTarget == nil {
+                    onRefresh: { await commentsViewModel.reload() },
+                    onDelete: isOwnedByCurrentUser ? {
+                        guard !isDeletingDynamic else { return }
+                        isShowingDeleteConfirmation = true
+                    } : nil)
+                if !hasModalComposerPresented {
                     DetailBottomInteractionToolbar(
                         idPrefix: "dynamic.detail.composer", initialIsLiked: item.isLiked,
                         initialLikeCount: display.initialLikeCount,
@@ -477,13 +554,13 @@ private struct DynamicDetailView: View {
                         multiAccountEnabled: { api.libraryStore.multiAccountEnabled },
                         canComment: commentsViewModel.canLoadComments,
                         openComment: { richCommentComposerTarget = .dynamic },
-                        openRepost: { isShowingRepostSheet = true },
+                        openRepost: { repostComposerTarget = display.repostTarget },
                         onLikeStateChange: { currentLikeCount = $0.likeCount },
                         onShowToast: { commentActionCoordinator.showToast($0) },
                         performLike: { try await api.setDynamicLike(dynamicID: display.dynamicID, liked: $0) }
                     )
                 }
-            }.toolbar(richCommentComposerTarget != nil ? .hidden : .automatic, for: .bottomBar).background {
+            }.toolbar(hasModalComposerPresented ? .hidden : .automatic, for: .bottomBar).background {
                 RichCommentComposerPresenter(
                     target: $richCommentComposerTarget, draft: { richCommentDrafts.binding(for: $0) }, api: api,
                     contentTarget: CommentLikeTarget(oid: item.commentOID, type: item.commentType, referer: ""),
@@ -499,6 +576,13 @@ private struct DynamicDetailView: View {
                             target: target, message: message, pictures: pictures, metadata: metadata)
                     }
                 ).allowsHitTesting(false)
+                DynamicRepostComposerPresenter(target: $repostComposerTarget) { result in
+                    currentRepostCount += 1
+                    commentActionCoordinator.showToast(result.toastMessage)
+                    if result.alsoCommentSucceeded == true {
+                        Task { await commentsViewModel.reload() }
+                    }
+                }.allowsHitTesting(false)
             }.modifier(
                 DynamicCommentEnvironmentModifier(
                     item: item, viewModel: commentsViewModel, referer: referer,
@@ -529,15 +613,29 @@ private struct DynamicDetailView: View {
                         hitAreaEnabled: runtimeSettings.dynamicCommentHitAreaVisualizationExperimentEnabled,
                         onToast: { commentActionCoordinator.showToast($0) }))
             }
-            .sheet(isPresented: $isShowingRepostSheet) {
-                DynamicRepostComposerSheet(target: display.repostTarget) { result in
-                    currentRepostCount += 1
-                    commentActionCoordinator.showToast(result.toastMessage)
-                    if result.alsoCommentSucceeded == true {
-                        Task { await commentsViewModel.reload() }
-                    }
-                }
+            .alert("删除动态", isPresented: $isShowingDeleteConfirmation) {
+                Button("取消", role: .cancel) {}
+                Button("删除", role: .destructive) { performDeleteDetailDynamic() }
+            } message: {
+                Text("删除后将无法恢复，确定要删除这条动态吗？")
             }
+    }
+    private func performDeleteDetailDynamic() {
+        guard !isDeletingDynamic else { return }
+        isDeletingDynamic = true
+        Haptics.light()
+        Task { @MainActor in
+            defer { isDeletingDynamic = false }
+            do {
+                try await api.deleteDynamic(
+                    dynamicID: display.dynamicID, type: display.dynamicType, ridStr: display.ridStr)
+                Haptics.success()
+                dismiss()
+            } catch {
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                commentActionCoordinator.showToast(error.localizedDescription)
+            }
+        }
     }
     @ViewBuilder private var detailMetaFooter: some View {
         let repostCount = currentRepostCount
@@ -616,16 +714,22 @@ struct DynamicFeedAuthorHeader: View {
     let authorOwner: VideoOwner?
     let avatarURLString: String?
     let authorName, publishTimeText: String
-    init(authorOwner: VideoOwner?, avatarURLString: String?, authorName: String, publishTimeText: String) {
+    var onRequestDelete: (() -> Void)? = nil
+    init(
+        authorOwner: VideoOwner?, avatarURLString: String?, authorName: String, publishTimeText: String,
+        onRequestDelete: (() -> Void)? = nil
+    ) {
         self.authorOwner = authorOwner
         self.avatarURLString = avatarURLString
         self.authorName = authorName
         self.publishTimeText = publishTimeText
+        self.onRequestDelete = onRequestDelete
     }
-    init(display: DynamicFeedCardDisplayModel) {
+    init(display: DynamicFeedCardDisplayModel, onRequestDelete: (() -> Void)? = nil) {
         self.init(
             authorOwner: display.authorOwner, avatarURLString: display.authorAvatarURLString,
-            authorName: display.authorName, publishTimeText: display.publishTimeText)
+            authorName: display.authorName, publishTimeText: display.publishTimeText,
+            onRequestDelete: onRequestDelete)
     }
     var body: some View {
         HStack(spacing: 9) {
@@ -639,6 +743,23 @@ struct DynamicFeedAuthorHeader: View {
             if !publishTimeText.isEmpty {
                 Text(publishTimeText).appTypography(.homeCardMeta, fallback: .caption).monospacedDigit()
                     .foregroundStyle(CommentPalette.secondaryMeta).lineLimit(1).minimumScaleFactor(0.85)
+            }
+            if let onRequestDelete {
+                Menu {
+                    Button("删除动态", systemImage: "trash", role: .destructive) {
+                        Haptics.light()
+                        onRequestDelete()
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 32, height: 44, alignment: .trailing)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("动态更多操作")
+                .accessibilityIdentifier("dynamic.card.more")
             }
         }
     }
@@ -657,6 +778,7 @@ private struct DynamicVideoPostContextMenu: ViewModifier {
     @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     let video: VideoItem
+    let onRequestDelete: (() -> Void)?
     let onNotice: ((String) -> Void)?
     func body(content: Content) -> some View {
         let shareURL = HomeVideoCardContextMenuPolicy.shareURL(for: video)
@@ -719,6 +841,16 @@ private struct DynamicVideoPostContextMenu: ViewModifier {
                     }
                 }
             }
+            if let onRequestDelete {
+                Section {
+                    Button(role: .destructive) {
+                        Haptics.light()
+                        onRequestDelete()
+                    } label: {
+                        Label("删除动态", systemImage: "trash")
+                    }
+                }
+            }
         }
     }
 }
@@ -730,11 +862,13 @@ struct DynamicHomeVideoFeedCard: View {
     let contentWidth: CGFloat?
     let usesExternalHorizontalInsets: Bool
     let onShowComments: () -> Void
+    var onRequestDelete: (() -> Void)? = nil
     @State private var externalNotice: String?
     private var horizontalContentInset: CGFloat { usesExternalHorizontalInsets ? 0 : 12 }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            DynamicFeedAuthorHeader(display: display).padding(.horizontal, horizontalContentInset)
+            DynamicFeedAuthorHeader(display: display, onRequestDelete: onRequestDelete).padding(
+                .horizontal, horizontalContentInset)
             VideoRouteLink(video) {
                 VStack(alignment: .leading, spacing: 9) {
                     VStack(alignment: .leading, spacing: 0) {
@@ -744,7 +878,8 @@ struct DynamicHomeVideoFeedCard: View {
                     if let videoDisplay = display.videoDisplay { DynamicFeedVideoCover(display: videoDisplay) }
                 }.contentShape(Rectangle()).accessibilityElement(children: .combine).accessibilityLabel(
                     "视频 \(video.title)")
-            }.modifier(DynamicVideoPostContextMenu(video: video) { externalNotice = $0 })
+            }.modifier(
+                DynamicVideoPostContextMenu(video: video, onRequestDelete: onRequestDelete) { externalNotice = $0 })
             DynamicFeedActionBar(
                 display: display, initialIsLiked: initialIsLiked, initialLikeCount: display.initialLikeCount,
                 externalNotice: $externalNotice, onShowComments: onShowComments)
@@ -756,11 +891,12 @@ private struct DynamicGeneralPostContextMenu: ViewModifier {
     @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     let display: DynamicFeedCardDisplayModel
     let onOpenDetail: (() -> Void)?
+    let onRequestDelete: (() -> Void)?
     let onNotice: ((String) -> Void)?
     func body(content: Content) -> some View {
         let shareURL = display.shareURL ?? URL(string: "https://t.bilibili.com/\(display.dynamicID)")
         let hasOwner = (display.authorOwner?.mid ?? 0) > 0 && openVideoOwnerRoute != nil
-        if onOpenDetail != nil || hasOwner || shareURL != nil {
+        if onOpenDetail != nil || hasOwner || shareURL != nil || onRequestDelete != nil {
             content.contextMenu {
                 Section {
                     if let onOpenDetail {
@@ -795,6 +931,16 @@ private struct DynamicGeneralPostContextMenu: ViewModifier {
                         }
                     }
                 }
+                if let onRequestDelete {
+                    Section {
+                        Button(role: .destructive) {
+                            Haptics.light()
+                            onRequestDelete()
+                        } label: {
+                            Label("删除动态", systemImage: "trash")
+                        }
+                    }
+                }
             }
         } else {
             content
@@ -813,12 +959,14 @@ struct DynamicStandardFeedCardContent: View {
     let onOpenOriginalDetail: ((DynamicOriginalItem) -> Void)?
     let showsActionBar: Bool
     var article: DynamicArticle?
+    var onRequestDelete: (() -> Void)? = nil
     @State private var externalNotice: String?
     private var horizontalContentInset: CGFloat { usesExternalHorizontalInsets ? 0 : 12 }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 10) {
-                DynamicFeedAuthorHeader(display: display).padding(.horizontal, horizontalContentInset)
+                DynamicFeedAuthorHeader(display: display, onRequestDelete: onRequestDelete).padding(
+                    .horizontal, horizontalContentInset)
                 if article == nil
                     || (display.topLevelDisplayText != article?.summary
                         && display.topLevelDisplayText != article?.title),
@@ -867,7 +1015,9 @@ struct DynamicStandardFeedCardContent: View {
             }.frame(maxWidth: .infinity, alignment: .leading).dynamicDetailTapAction(
                 onOpenDetail, identifier: "dynamic.feed.detailTapArea.\(display.dynamicID).content"
             ).modifier(
-                DynamicGeneralPostContextMenu(display: display, onOpenDetail: onOpenDetail) { externalNotice = $0 })
+                DynamicGeneralPostContextMenu(
+                    display: display, onOpenDetail: onOpenDetail, onRequestDelete: onRequestDelete
+                ) { externalNotice = $0 })
             if showsActionBar {
                 DynamicFeedActionBar(
                     display: display, initialIsLiked: item.isLiked, initialLikeCount: display.initialLikeCount,
@@ -888,13 +1038,16 @@ struct DynamicSeparatedFeedCardContent: View {
     let onOpenDetail: (() -> Void)?
     let onOpenOriginalDetail: ((DynamicOriginalItem) -> Void)?
     let showsActionBar: Bool
+    var onRequestDelete: (() -> Void)? = nil
     @State private var externalNotice: String?
     private var horizontalContentInset: CGFloat { usesExternalHorizontalInsets ? 0 : 12 }
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            DynamicFeedAuthorHeader(display: display).padding(.horizontal, horizontalContentInset)
-                .dynamicDetailTapAction(
-                    onOpenDetail, identifier: "dynamic.feed.detailTapArea.\(display.dynamicID).author")
+            DynamicFeedAuthorHeader(display: display, onRequestDelete: onRequestDelete).padding(
+                .horizontal, horizontalContentInset
+            )
+            .dynamicDetailTapAction(
+                onOpenDetail, identifier: "dynamic.feed.detailTapArea.\(display.dynamicID).author")
             VStack(alignment: .leading, spacing: 10) {
                 if let text = display.topLevelDisplayText, !text.isEmpty {
                     DynamicFeedTextContent(
@@ -932,7 +1085,9 @@ struct DynamicSeparatedFeedCardContent: View {
             }.frame(maxWidth: .infinity, alignment: .leading).dynamicDetailTapAction(
                 onOpenDetail, identifier: "dynamic.feed.detailTapArea.\(display.dynamicID).content"
             ).modifier(
-                DynamicGeneralPostContextMenu(display: display, onOpenDetail: onOpenDetail) { externalNotice = $0 }
+                DynamicGeneralPostContextMenu(
+                    display: display, onOpenDetail: onOpenDetail, onRequestDelete: onRequestDelete
+                ) { externalNotice = $0 }
             ).padding(.horizontal, horizontalContentInset).padding(.top, 1)
             if showsActionBar {
                 DynamicFeedActionBar(
@@ -1042,7 +1197,7 @@ struct DynamicFeedActionBar: View {
     @State private var likeState: DynamicLikeDisplayState
     @State private var isMutatingLike = false
     @State private var repostCountOffset = 0
-    @State private var isShowingRepostSheet = false
+    @State private var repostComposerTarget: BiliRepostTarget?
     @State private var actionMessage: String?
     @State private var actionMessageTask: Task<Void, Never>?
     init(
@@ -1112,11 +1267,12 @@ struct DynamicFeedActionBar: View {
                 showActionMessage(incoming, playsFeedback: false)
                 externalNotice?.wrappedValue = nil
             }
-            .sheet(isPresented: $isShowingRepostSheet) {
-                DynamicRepostComposerSheet(target: display.repostTarget) { result in
+            .background {
+                DynamicRepostComposerPresenter(target: $repostComposerTarget) { result in
                     repostCountOffset += 1
                     showActionMessage(result.toastMessage, playsFeedback: false)
                 }
+                .allowsHitTesting(false)
             }
     }
     private var displayedRepostCount: Int? {
@@ -1135,7 +1291,7 @@ struct DynamicFeedActionBar: View {
                 isSelected: false
             ) {
                 Haptics.light()
-                isShowingRepostSheet = true
+                repostComposerTarget = display.repostTarget
             }
             .frame(maxWidth: .infinity)
             .accessibilityIdentifier("dynamic.card.repost")

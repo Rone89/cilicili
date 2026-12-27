@@ -585,6 +585,7 @@ struct DetailMoreToolbarMenu: ToolbarContent {
     let identifier: String
     let onCopyToast: () -> Void
     let onRefresh: () async -> Void
+    var onDelete: (() -> Void)? = nil
     @ToolbarContentBuilder var body: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
@@ -599,6 +600,13 @@ struct DetailMoreToolbarMenu: ToolbarContent {
                     Button("在浏览器中打开", systemImage: "safari") { openURL(shareURL) }
                 }
                 Button("刷新", systemImage: "arrow.clockwise") { Task { await onRefresh() } }
+                if let onDelete {
+                    Section {
+                        Button("删除动态", systemImage: "trash", role: .destructive) {
+                            onDelete()
+                        }
+                    }
+                }
             } label: {
                 Image(systemName: "ellipsis")
             }.foregroundStyle(.primary).tint(.primary).accessibilityIdentifier(identifier).accessibilityLabel("更多操作")
