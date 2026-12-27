@@ -159,13 +159,15 @@ struct VideoDetailActionCapsuleStripLayout: Equatable {
     }
 }
 
-struct VideoDetailCompactFourActionStripLayout {
+struct VideoDetailCompactFiveActionStripLayout {
     let contentWidth: CGFloat
     var rowHeight: CGFloat { VideoDetailActionStrip.Metrics.rowHeight }
-    var columnWidth: CGFloat { min(rowHeight, max(contentWidth / 4, 1)) }
-    var actionSpacing: CGFloat { max(contentWidth - columnWidth * 4, 0) / 3 }
-    var contentGroupWidth: CGFloat { columnWidth * 4 + actionSpacing * 3 }
+    var columnWidth: CGFloat { min(rowHeight, max(contentWidth / 5, 1)) }
+    var actionSpacing: CGFloat { max(contentWidth - columnWidth * 5, 0) / 4 }
+    var contentGroupWidth: CGFloat { columnWidth * 5 + actionSpacing * 4 }
 }
+
+typealias VideoDetailCompactFourActionStripLayout = VideoDetailCompactFiveActionStripLayout
 
 struct VideoDetailActionStripModel: Equatable {
     let owner: VideoOwner?
@@ -182,6 +184,7 @@ struct VideoDetailActionStripModel: Equatable {
     var likeCount: Int? = nil
     var totalCoinCount: Int? = nil
     var favoriteCount: Int? = nil
+    var shareCount: Int? = nil
 
     var displayOwnerFanSubtitle: String? {
         guard let raw = ownerFanCountText?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -552,6 +555,7 @@ struct VideoDetailActionStrip: View, Equatable {
     let onLike: () -> Void
     let onCoin: () -> Void
     let onFavorite: () -> Void
+    var onRepost: (() -> Void)? = nil
     var onTripleAction: (() -> Void)? = nil
     var onOpenDanmakuComposer: (() -> Void)? = nil
     var onNoticeMessage: ((String) -> Void)? = nil
@@ -700,6 +704,7 @@ struct VideoDetailActionStrip: View, Equatable {
         let likeBadge = showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.likeCount) : nil
         let coinBadge = showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.totalCoinCount) : nil
         let favBadge = showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.favoriteCount) : nil
+        let shareBadge = showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.shareCount) : nil
         return HStack(spacing: layout.actionSpacing) {
             stripButton(
                 title: model.isLiked ? "已点赞" : "点赞",
@@ -746,6 +751,19 @@ struct VideoDetailActionStrip: View, Equatable {
                 interItemSpacing: layout.actionSpacing,
                 width: layout.columnWidth, height: layout.rowHeight, action: onFavorite
             ).accessibilityIdentifier("video.detail.favorite")
+            stripButton(
+                title: "转发",
+                icon: "arrow.2.squarepath",
+                badgeText: shareBadge,
+                isSelected: false,
+                foregroundStyle: iconForegroundStyle(false, usesPlain: usesPlain),
+                tint: iconTint(false, usesPlain: usesPlain),
+                disabled: (model.aid ?? 0) <= 0, usesPlain: usesPlain,
+                accessibilityValue: shareBadge ?? "",
+                interItemSpacing: layout.actionSpacing,
+                width: layout.columnWidth, height: layout.rowHeight,
+                action: { onRepost?() }
+            ).accessibilityIdentifier("video.detail.repost")
             VideoDetailMoreMenu(
                 api: dependencies.api, aid: model.aid, bvid: model.bvid, shareURL: model.shareURL,
                 shareSubject: model.shareSubject, shareMessage: model.shareMessage, usesPlainStyle: usesPlain,
@@ -759,6 +777,7 @@ struct VideoDetailActionStrip: View, Equatable {
         let likeBadge = VideoDetailActionCountFormatter.badgeText(for: model.likeCount)
         let coinBadge = VideoDetailActionCountFormatter.badgeText(for: model.totalCoinCount)
         let favBadge = VideoDetailActionCountFormatter.badgeText(for: model.favoriteCount)
+        let shareBadge = VideoDetailActionCountFormatter.badgeText(for: model.shareCount)
         return HStack(spacing: layout.actionSpacing) {
             badgeOverlaySlot(
                 badgeText: likeBadge, isSelected: model.isLiked, usesPlain: usesPlain,
@@ -768,6 +787,9 @@ struct VideoDetailActionStrip: View, Equatable {
                 interItemSpacing: layout.actionSpacing, width: layout.columnWidth, height: layout.rowHeight)
             badgeOverlaySlot(
                 badgeText: favBadge, isSelected: model.isFavorited, usesPlain: usesPlain,
+                interItemSpacing: layout.actionSpacing, width: layout.columnWidth, height: layout.rowHeight)
+            badgeOverlaySlot(
+                badgeText: shareBadge, isSelected: false, usesPlain: usesPlain,
                 interItemSpacing: layout.actionSpacing, width: layout.columnWidth, height: layout.rowHeight)
             Color.clear.frame(width: layout.columnWidth, height: layout.rowHeight)
         }
@@ -872,6 +894,7 @@ struct VideoDetailActionStrip: View, Equatable {
         let likeBadge = showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.likeCount) : nil
         let coinBadge = showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.totalCoinCount) : nil
         let favBadge = showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.favoriteCount) : nil
+        let shareBadge = showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.shareCount) : nil
         let row = HStack(spacing: actionSpacing) {
             if let onOpenDanmakuComposer {
                 Button(action: onOpenDanmakuComposer) {
@@ -939,6 +962,22 @@ struct VideoDetailActionStrip: View, Equatable {
                 action: onFavorite
             )
             .accessibilityIdentifier("video.detail.favorite")
+            stripButton(
+                title: "转发",
+                icon: "arrow.2.squarepath",
+                badgeText: usesPlain ? shareBadge : nil,
+                isSelected: false,
+                foregroundStyle: iconForegroundStyle(false, usesPlain: usesPlain),
+                tint: iconTint(false, usesPlain: usesPlain),
+                disabled: (model.aid ?? 0) <= 0,
+                usesPlain: usesPlain,
+                accessibilityValue: shareBadge ?? "",
+                interItemSpacing: actionSpacing,
+                width: buttonSide,
+                height: buttonSide,
+                action: { onRepost?() }
+            )
+            .accessibilityIdentifier("video.detail.repost")
             VideoDetailMoreMenu(
                 api: dependencies.api, aid: model.aid, bvid: model.bvid, shareURL: model.shareURL,
                 shareSubject: model.shareSubject, shareMessage: model.shareMessage,
@@ -968,6 +1007,9 @@ struct VideoDetailActionStrip: View, Equatable {
                                 interItemSpacing: actionSpacing, width: buttonSide, height: buttonSide)
                             badgeOverlaySlot(
                                 badgeText: favBadge, isSelected: model.isFavorited, usesPlain: false,
+                                interItemSpacing: actionSpacing, width: buttonSide, height: buttonSide)
+                            badgeOverlaySlot(
+                                badgeText: shareBadge, isSelected: false, usesPlain: false,
                                 interItemSpacing: actionSpacing, width: buttonSide, height: buttonSide)
                             Color.clear.frame(width: buttonSide, height: buttonSide)
                         }
@@ -1001,6 +1043,7 @@ struct VideoDetailActionStrip: View, Equatable {
         let likeBadge = showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.likeCount) : nil
         let coinBadge = showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.totalCoinCount) : nil
         let favBadge = showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.favoriteCount) : nil
+        let shareBadge = showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.shareCount) : nil
         return HStack(spacing: layout.actionSpacing) {
             Group {
                 avatarSlot(side: layout.avatarImageSide)
@@ -1051,6 +1094,19 @@ struct VideoDetailActionStrip: View, Equatable {
                 interItemSpacing: layout.actionSpacing,
                 width: layout.columnWidth, height: layout.rowHeight, action: onFavorite
             ).accessibilityIdentifier("video.detail.favorite")
+            stripButton(
+                title: "转发",
+                icon: "arrow.2.squarepath",
+                badgeText: shareBadge,
+                isSelected: false,
+                foregroundStyle: iconForegroundStyle(false, usesPlain: usesPlain),
+                tint: iconTint(false, usesPlain: usesPlain),
+                disabled: (model.aid ?? 0) <= 0, usesPlain: usesPlain,
+                accessibilityValue: shareBadge ?? "",
+                interItemSpacing: layout.actionSpacing,
+                width: layout.columnWidth, height: layout.rowHeight,
+                action: { onRepost?() }
+            ).accessibilityIdentifier("video.detail.repost")
             VideoDetailMoreMenu(
                 api: dependencies.api, aid: model.aid, bvid: model.bvid, shareURL: model.shareURL,
                 shareSubject: model.shareSubject, shareMessage: model.shareMessage, usesPlainStyle: usesPlain,
@@ -1294,6 +1350,7 @@ private struct VideoDetailTripleLongPressModifier: ViewModifier {
     let onLike: () -> Void
     let onCoin: () -> Void
     let onFavorite: () -> Void
+    let onRepost: (() -> Void)?
     let onTripleAction: () -> Void
     let onOpenDanmakuComposer: (() -> Void)?
     let onRetryPlayURL: () -> Void
@@ -1306,6 +1363,7 @@ private struct VideoDetailTripleLongPressModifier: ViewModifier {
         onRetryPlayURL: @escaping () async -> Void,
         onShowFavoriteFolders: @escaping () -> Void,
         onShowCoinPicker: @escaping () -> Void,
+        onShowRepost: (() -> Void)? = nil,
         onOpenDanmakuComposer: (() -> Void)? = nil,
         onNoticeMessage: @escaping (String) -> Void,
         lightHaptic: @escaping @MainActor () -> Void = Haptics.light,
@@ -1328,6 +1386,12 @@ private struct VideoDetailTripleLongPressModifier: ViewModifier {
             onFavorite: {
                 lightHaptic()
                 onShowFavoriteFolders()
+            },
+            onRepost: onShowRepost.map { handler in
+                {
+                    lightHaptic()
+                    handler()
+                }
             },
             onTripleAction: {
                 mediumHaptic()
@@ -1354,6 +1418,7 @@ private struct VideoDetailTripleLongPressModifier: ViewModifier {
             onRetryPlayURL: { [weak viewModel] in await viewModel?.retryPlayURL() },
             onShowFavoriteFolders: onShowFavoriteFolders,
             onShowCoinPicker: onShowCoinPicker,
+            onShowRepost: { [weak viewModel] in viewModel?.presentRepostComposer() },
             onOpenDanmakuComposer: onOpenDanmakuComposer,
             onNoticeMessage: { [weak viewModel] message in viewModel?.interactionMessage = message }
         )
@@ -1369,6 +1434,7 @@ struct VideoDetailActionStripContainer: View {
     let onLike: () -> Void
     let onCoin: () -> Void
     let onFavorite: () -> Void
+    var onRepost: (() -> Void)? = nil
     var onTripleAction: (() -> Void)? = nil
     var onOpenDanmakuComposer: (() -> Void)? = nil
     var onNoticeMessage: ((String) -> Void)? = nil
@@ -1385,11 +1451,12 @@ struct VideoDetailActionStripContainer: View {
             isCoined: interaction.isCoined, isFavorited: interaction.isFavorited, coinCount: interaction.coinCount,
             isMutatingLike: mutating, isMutatingCoin: mutating, isMutatingFavorite: mutating,
             isMutatingFollow: mutating, likeCount: descriptionStore.likeCount,
-            totalCoinCount: descriptionStore.coinCount, favoriteCount: descriptionStore.favoriteCount
+            totalCoinCount: descriptionStore.coinCount, favoriteCount: descriptionStore.favoriteCount,
+            shareCount: descriptionStore.shareCount
         )
         VideoDetailActionStrip(
             model: model, onFollow: onFollow, onLike: onLike, onCoin: onCoin, onFavorite: onFavorite,
-            onTripleAction: onTripleAction, onOpenDanmakuComposer: onOpenDanmakuComposer,
+            onRepost: onRepost, onTripleAction: onTripleAction, onOpenDanmakuComposer: onOpenDanmakuComposer,
             onNoticeMessage: onNoticeMessage
         )
             .equatable()
@@ -1406,6 +1473,7 @@ struct VideoDetailDescriptionRenderSnapshot: Equatable {
     var likeCount: Int?
     var coinCount: Int?
     var favoriteCount: Int?
+    var shareCount: Int?
     var fanCountText = "粉丝 -"
     var publishDateText = "-"
     var publishDateSubtitleText: String?
@@ -1433,6 +1501,7 @@ struct VideoDetailDescriptionRenderSnapshot: Equatable {
         likeCount = detail.stat?.like
         coinCount = detail.stat?.coin
         favoriteCount = detail.stat?.favorite
+        shareCount = detail.stat?.share
         fanCountText = viewModel.uploaderFanCountText
         publishDateText = viewModel.detailDisplayMetrics.publishDateText
         publishDateSubtitleText = viewModel.detailDisplayMetrics.publishDateSubtitleText
@@ -1462,6 +1531,7 @@ struct VideoDetailDescriptionRenderSnapshot: Equatable {
     var likeCount: Int? { snapshot.likeCount }
     var coinCount: Int? { snapshot.coinCount }
     var favoriteCount: Int? { snapshot.favoriteCount }
+    var shareCount: Int? { snapshot.shareCount }
     var fanCountText: String { snapshot.fanCountText }
     var publishDateText: String { snapshot.publishDateText }
     var publishDateSubtitleText: String? { snapshot.publishDateSubtitleText }

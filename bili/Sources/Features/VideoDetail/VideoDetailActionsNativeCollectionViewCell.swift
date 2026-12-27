@@ -12,11 +12,46 @@ import UIKit
     let onLike: () -> Void
     let onCoin: () -> Void
     let onFavorite: () -> Void
+    let onRepost: (() -> Void)?
     let onTripleAction: (() -> Void)?
     let onOpenDanmakuComposer: (() -> Void)?
     let onShowNetworkDiagnostics: () -> Void
     let onRetryPlayURL: () -> Void
     let onNoticeMessage: (String) -> Void
+
+    init(
+        descriptionStore: VideoDetailDescriptionRenderStore,
+        interactionStore: VideoDetailInteractionRenderStore,
+        placeholderStore: VideoDetailPlayerPlaceholderRenderStore,
+        aid: Int?,
+        showsNetworkDiagnosticsButton: Bool,
+        onFollow: @escaping () -> Void,
+        onLike: @escaping () -> Void,
+        onCoin: @escaping () -> Void,
+        onFavorite: @escaping () -> Void,
+        onRepost: (() -> Void)? = nil,
+        onTripleAction: (() -> Void)?,
+        onOpenDanmakuComposer: (() -> Void)?,
+        onShowNetworkDiagnostics: @escaping () -> Void,
+        onRetryPlayURL: @escaping () -> Void,
+        onNoticeMessage: @escaping (String) -> Void
+    ) {
+        self.descriptionStore = descriptionStore
+        self.interactionStore = interactionStore
+        self.placeholderStore = placeholderStore
+        self.aid = aid
+        self.showsNetworkDiagnosticsButton = showsNetworkDiagnosticsButton
+        self.onFollow = onFollow
+        self.onLike = onLike
+        self.onCoin = onCoin
+        self.onFavorite = onFavorite
+        self.onRepost = onRepost
+        self.onTripleAction = onTripleAction
+        self.onOpenDanmakuComposer = onOpenDanmakuComposer
+        self.onShowNetworkDiagnostics = onShowNetworkDiagnostics
+        self.onRetryPlayURL = onRetryPlayURL
+        self.onNoticeMessage = onNoticeMessage
+    }
 }
 
 nonisolated enum VideoDetailNativePlayURLNoticeKind: Equatable, Sendable {
@@ -128,7 +163,8 @@ struct VideoDetailNativeActionsLayout {
             isMutatingFollow: mutating,
             likeCount: spec.descriptionStore.likeCount,
             totalCoinCount: spec.descriptionStore.coinCount,
-            favoriteCount: spec.descriptionStore.favoriteCount
+            favoriteCount: spec.descriptionStore.favoriteCount,
+            shareCount: spec.descriptionStore.shareCount
         )
 
         let usesPlain = actionButtonStyle.usesPlainStyle
@@ -945,10 +981,12 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
     private let likeButton = UIButton(type: .system)
     private let coinButton = UIButton(type: .system)
     private let favoriteButton = UIButton(type: .system)
+    private let repostButton = UIButton(type: .system)
     private let moreButton = UIButton(type: .system)
     private let likeBadgeView = VideoDetailNativeCountCornerBadgeView()
     private let coinBadgeView = VideoDetailNativeCountCornerBadgeView()
     private let favoriteBadgeView = VideoDetailNativeCountCornerBadgeView()
+    private let repostBadgeView = VideoDetailNativeCountCornerBadgeView()
 
     // Auxiliary below-strip views (hidden & zero-height when inactive)
     private let diagnosticsButton = UIButton(type: .system)
@@ -1083,15 +1121,19 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         favoriteButton.addTarget(self, action: #selector(handleFavoriteTap), for: .touchUpInside)
         favoriteButton.accessibilityIdentifier = "video.detail.favorite"
 
+        repostButton.addTarget(self, action: #selector(handleRepostTap), for: .touchUpInside)
+        repostButton.accessibilityLabel = "转发"
+        repostButton.accessibilityIdentifier = "video.detail.repost"
+
         moreButton.showsMenuAsPrimaryAction = true
         moreButton.addTarget(self, action: #selector(refreshMoreMenuOnTrigger), for: .menuActionTriggered)
         moreButton.accessibilityLabel = "更多视频操作"
         moreButton.accessibilityIdentifier = "video.detail.more"
 
-        for button in [likeButton, coinButton, favoriteButton, moreButton] {
+        for button in [likeButton, coinButton, favoriteButton, repostButton, moreButton] {
             compactGlassContainerView.contentView.addSubview(button)
         }
-        for badge in [likeBadgeView, coinBadgeView, favoriteBadgeView] {
+        for badge in [likeBadgeView, coinBadgeView, favoriteBadgeView, repostBadgeView] {
             stripHostView.addSubview(badge)
         }
 
@@ -1224,6 +1266,7 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         let likeBadge = layout.showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.likeCount) : nil
         let coinBadge = layout.showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.totalCoinCount) : nil
         let favBadge = layout.showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.favoriteCount) : nil
+        let shareBadge = layout.showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.shareCount) : nil
 
         let likeChanged = lastLikeSelected != nil && lastLikeSelected != model.isLiked
         let coinChanged = lastCoinSelected != nil && lastCoinSelected != model.isCoined
@@ -1280,6 +1323,14 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         favoriteButton.accessibilityValue = favBadge ?? ""
         favoriteButton.accessibilityTraits = model.isFavorited ? [.button, .selected] : .button
 
+        configureCircleButton(
+            repostButton, symbolName: "arrow.2.squarepath",
+            isCustomAsset: false, isSelected: false, usesPlain: usesPlain, appTintColor: tintColor,
+            disabled: (model.aid ?? 0) <= 0)
+        repostButton.accessibilityLabel = "转发"
+        repostButton.accessibilityValue = shareBadge ?? ""
+        repostButton.accessibilityTraits = .button
+
         let moreCompleted = stateController.moreCompletedMessage
         let isMoreCompleted = moreCompleted != nil
         configureCircleButton(
@@ -1299,6 +1350,9 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         favoriteBadgeView.configure(
             text: favBadge, isSelected: model.isFavorited, usesPlain: usesPlain, tintFillColor: tintFillColor,
             animated: animatedTransitions)
+        repostBadgeView.configure(
+            text: shareBadge, isSelected: false, usesPlain: usesPlain, tintFillColor: tintFillColor,
+            animated: animatedTransitions)
 
         // Auxiliary views
         configureAuxiliaryViews(layout: layout, tintColor: tintColor)
@@ -1311,13 +1365,13 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         isButtonsInWideContainer = usesWideOwnerStrip
         let targetSuperview =
             usesWideOwnerStrip ? wideActionsGlassContainerView.contentView : compactGlassContainerView.contentView
-        for button in [likeButton, coinButton, favoriteButton, moreButton] {
+        for button in [likeButton, coinButton, favoriteButton, repostButton, moreButton] {
             if button.superview !== targetSuperview {
                 targetSuperview.addSubview(button)
             }
         }
         let badgeHost: UIView = usesWideOwnerStrip ? wideActionsScrollView : stripHostView
-        for badge in [likeBadgeView, coinBadgeView, favoriteBadgeView] {
+        for badge in [likeBadgeView, coinBadgeView, favoriteBadgeView, repostBadgeView] {
             if badge.superview !== badgeHost {
                 badgeHost.addSubview(badge)
             }
@@ -1737,6 +1791,7 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         likeBadgeView.applyColors()
         coinBadgeView.applyColors()
         favoriteBadgeView.applyColors()
+        repostBadgeView.applyColors()
         fallbackNoticeBanner.applyColors()
         interactionNoticeBanner.applyColors()
     }
@@ -1767,6 +1822,7 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
 
     @objc private func handleCoinTap() { currentSpec?.onCoin() }
     @objc private func handleFavoriteTap() { currentSpec?.onFavorite() }
+    @objc private func handleRepostTap() { currentSpec?.onRepost?() }
     @objc private func handleFollowTap() { currentSpec?.onFollow() }
     @objc private func handleOpenDanmakuTap() { currentSpec?.onOpenDanmakuComposer?() }
     @objc private func handleShowDiagnosticsTap() { currentSpec?.onShowNetworkDiagnostics() }
@@ -1877,11 +1933,13 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         let likeX: CGFloat = 0
         let coinX = likeX + colW + gap
         let favX = coinX + colW + gap
-        let moreX = favX + colW + gap
+        let repostX = favX + colW + gap
+        let moreX = repostX + colW + gap
 
         likeButton.frame = CGRect(x: likeX, y: 0, width: colW, height: rowHeight)
         coinButton.frame = CGRect(x: coinX, y: 0, width: colW, height: rowHeight)
         favoriteButton.frame = CGRect(x: favX, y: 0, width: colW, height: rowHeight)
+        repostButton.frame = CGRect(x: repostX, y: 0, width: colW, height: rowHeight)
         moreButton.frame = CGRect(x: moreX, y: 0, width: colW, height: rowHeight)
 
         layoutCornerBadge(
@@ -1893,6 +1951,9 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         layoutCornerBadge(
             favoriteBadgeView, text: layout.showsCounts ? VideoDetailActionCountFormatter.badgeText(for: layout.model.favoriteCount) : nil,
             anchoredTo: favoriteButton.frame.offsetBy(dx: startX, dy: actionsY), interItemSpacing: gap)
+        layoutCornerBadge(
+            repostBadgeView, text: layout.showsCounts ? VideoDetailActionCountFormatter.badgeText(for: layout.model.shareCount) : nil,
+            anchoredTo: repostButton.frame.offsetBy(dx: startX, dy: actionsY), interItemSpacing: gap)
     }
 
     private func layoutCreatorIdentityContent(
@@ -1987,7 +2048,7 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
     private func layoutWideStrip(layout: VideoDetailNativeActionsLayout) {
         let actionSpacing = VideoDetailActionStripLayoutPolicy.wideCircularActionSpacing(for: layout.contentWidth)
         let buttonSide = VideoDetailActionStrip.Metrics.rowHeight
-        let buttonCount = layout.hasDanmakuComposer ? 5 : 4
+        let buttonCount = layout.hasDanmakuComposer ? 6 : 5
         let actionsWidth = CGFloat(buttonCount) * buttonSide + CGFloat(buttonCount - 1) * actionSpacing
 
         let ownerAreaMaxWidth: CGFloat
@@ -2028,6 +2089,8 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         x += buttonSide + actionSpacing
         favoriteButton.frame = CGRect(x: x, y: 0, width: buttonSide, height: buttonSide)
         x += buttonSide + actionSpacing
+        repostButton.frame = CGRect(x: x, y: 0, width: buttonSide, height: buttonSide)
+        x += buttonSide + actionSpacing
         moreButton.frame = CGRect(x: x, y: 0, width: buttonSide, height: buttonSide)
 
         layoutCornerBadge(
@@ -2039,6 +2102,9 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         layoutCornerBadge(
             favoriteBadgeView, text: layout.showsCounts ? VideoDetailActionCountFormatter.badgeText(for: layout.model.favoriteCount) : nil,
             anchoredTo: favoriteButton.frame, interItemSpacing: actionSpacing)
+        layoutCornerBadge(
+            repostBadgeView, text: layout.showsCounts ? VideoDetailActionCountFormatter.badgeText(for: layout.model.shareCount) : nil,
+            anchoredTo: repostButton.frame, interItemSpacing: actionSpacing)
     }
 
     private func layoutCornerBadge(

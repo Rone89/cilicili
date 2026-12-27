@@ -20,6 +20,7 @@ nonisolated enum VideoDetailNoticePresentationPolicy {
             || trimmed.hasPrefix("已从稍后再看移除")
             || trimmed.hasPrefix("已取消")
             || trimmed.hasPrefix("已复制")
+            || (trimmed.hasPrefix("已转发") && !trimmed.contains("失败"))
             || trimmed.hasPrefix("本视频已完成")
     }
 }
@@ -562,5 +563,30 @@ extension VideoDetailViewModel {
         uploaderInteractionTask?.cancel()
         uploaderInteractionTask = nil
         if advancesGeneration { uploaderInteractionLoadGeneration += 1 }
+    }
+
+    func presentRepostComposer() {
+        guard !isPlaybackInvalidatedForNavigation else { return }
+        guard let aid = detail.aid, aid > 0,
+            let target = BiliRepostTarget.video(
+                aid: aid,
+                bvid: detail.bvid,
+                title: detail.title,
+                authorName: detail.owner?.name,
+                coverURLString: detail.pic,
+                shareURL: descriptionRenderStore.shareURL
+            )
+        else {
+            interactionMessage = "视频信息加载中，请稍后再试"
+            return
+        }
+        repostComposerTarget = target
+    }
+
+    func recordVideoRepostSucceeded(result: DynamicRepostExecutionResult) {
+        guard !isPlaybackInvalidatedForNavigation else { return }
+        detail = detail.updatingInteractionCounts(shareDelta: 1)
+        interactionMessage = result.toastMessage
+        transientFeedbackToast = VideoDetailTransientToast(message: result.toastMessage)
     }
 }

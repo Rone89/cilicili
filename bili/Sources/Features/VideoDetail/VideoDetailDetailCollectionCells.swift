@@ -225,6 +225,7 @@ struct VideoDetailSummaryBlock {
             onLike: actionHandlers.onLike,
             onCoin: actionHandlers.onCoin,
             onFavorite: actionHandlers.onFavorite,
+            onRepost: actionHandlers.onRepost,
             onTripleAction: actionHandlers.onTripleAction,
             onOpenDanmakuComposer: actionHandlers.onOpenDanmakuComposer,
             onShowNetworkDiagnostics: onShowNetworkDiagnostics,

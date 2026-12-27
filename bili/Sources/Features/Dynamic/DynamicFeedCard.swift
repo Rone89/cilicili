@@ -63,6 +63,7 @@ struct DynamicFeedCardDisplayModel {
     let initialLikeCount: Int
     let rawReplyCount, rawRepostCount: Int?
     let commentTitle, repostTitle: String
+    let repostTarget: BiliRepostTarget
     let shareURL: URL?
     let shareTitle, shareMessage: String
     init(item: DynamicFeedItem) {
@@ -112,6 +113,7 @@ struct DynamicFeedCardDisplayModel {
         self.rawRepostCount = item.repostCount
         self.commentTitle = Self.statTitle(count: item.replyCount, fallback: "评论")
         self.repostTitle = Self.statTitle(count: item.repostCount, fallback: "转发")
+        self.repostTarget = .dynamic(from: item)
         self.shareURL = Self.shareURL(item: item, video: video, live: live, paidContent: paidContent) ?? pgc?.jumpURL
         let titleCandidates = [topLevelDisplayText ?? pgc?.title, video?.title, live?.displayTitle, paidContent?.title]
         self.shareTitle =
@@ -383,6 +385,8 @@ private struct DynamicDetailView: View {
     @StateObject private var commentActionCoordinator = CommentActionCoordinator()
     @State private var viewportGeometry: AdaptiveViewportGeometry?
     @State private var currentLikeCount: Int
+    @State private var currentRepostCount: Int
+    @State private var isShowingRepostSheet = false
     private let display: DynamicFeedCardDisplayModel
     init(
         item: DynamicFeedItem, api: BiliAPIClient, navigationPath: Binding<NavigationPath>,
@@ -395,6 +399,7 @@ private struct DynamicDetailView: View {
         let displayModel = DynamicFeedCardDisplayModel(item: item)
         self.display = displayModel
         _currentLikeCount = State(initialValue: displayModel.initialLikeCount)
+        _currentRepostCount = State(initialValue: item.repostCount ?? 0)
         _commentsViewModel = StateObject(wrappedValue: DynamicCommentsViewModel(item: item, api: api))
         _runtimeSettings = StateObject(
             wrappedValue: DynamicCommentsRuntimeSettingsStore(libraryStore: api.libraryStore))
@@ -468,9 +473,11 @@ private struct DynamicDetailView: View {
                         idPrefix: "dynamic.detail.composer", initialIsLiked: item.isLiked,
                         initialLikeCount: display.initialLikeCount,
                         commentCount: commentsViewModel.displayedReplyCount ?? 0,
+                        repostCount: currentRepostCount,
                         multiAccountEnabled: { api.libraryStore.multiAccountEnabled },
                         canComment: commentsViewModel.canLoadComments,
                         openComment: { richCommentComposerTarget = .dynamic },
+                        openRepost: { isShowingRepostSheet = true },
                         onLikeStateChange: { currentLikeCount = $0.likeCount },
                         onShowToast: { commentActionCoordinator.showToast($0) },
                         performLike: { try await api.setDynamicLike(dynamicID: display.dynamicID, liked: $0) }
@@ -522,9 +529,18 @@ private struct DynamicDetailView: View {
                         hitAreaEnabled: runtimeSettings.dynamicCommentHitAreaVisualizationExperimentEnabled,
                         onToast: { commentActionCoordinator.showToast($0) }))
             }
+            .sheet(isPresented: $isShowingRepostSheet) {
+                DynamicRepostComposerSheet(target: display.repostTarget) { result in
+                    currentRepostCount += 1
+                    commentActionCoordinator.showToast(result.toastMessage)
+                    if result.alsoCommentSucceeded == true {
+                        Task { await commentsViewModel.reload() }
+                    }
+                }
+            }
     }
     @ViewBuilder private var detailMetaFooter: some View {
-        let repostCount = item.repostCount ?? 0
+        let repostCount = currentRepostCount
         let hasStats = repostCount > 0 || currentLikeCount > 0
         if !display.publishTimeText.isEmpty || hasStats {
             Group {
@@ -949,6 +965,11 @@ nonisolated enum DynamicActionBarAccessibilityPolicy {
         return "分享动态，\(BiliFormatters.compactCount(count)) 次转发"
     }
 
+    static func repostAccessibilityLabel(count: Int?) -> String {
+        guard let count, count > 0 else { return "转发动态" }
+        return "转发动态，\(BiliFormatters.compactCount(count)) 次转发"
+    }
+
     static func commentAccessibilityLabel(count: Int?) -> String {
         guard let count, count > 0 else { return "评论" }
         return "评论，\(BiliFormatters.compactCount(count)) 条"
@@ -1020,6 +1041,8 @@ struct DynamicFeedActionBar: View {
     let onShowComments: () -> Void
     @State private var likeState: DynamicLikeDisplayState
     @State private var isMutatingLike = false
+    @State private var repostCountOffset = 0
+    @State private var isShowingRepostSheet = false
     @State private var actionMessage: String?
     @State private var actionMessageTask: Task<Void, Never>?
     init(
@@ -1083,32 +1106,39 @@ struct DynamicFeedActionBar: View {
             actionMessageTask?.cancel()
             actionMessageTask = nil
         }.onChange(of: sourceLikeState) { _, state in if !isMutatingLike { likeState = state } }
+            .onChange(of: display.dynamicID) { _, _ in repostCountOffset = 0 }
             .onChange(of: externalNotice?.wrappedValue) { _, incoming in
                 guard let incoming, !incoming.isEmpty else { return }
                 showActionMessage(incoming, playsFeedback: false)
                 externalNotice?.wrappedValue = nil
             }
+            .sheet(isPresented: $isShowingRepostSheet) {
+                DynamicRepostComposerSheet(target: display.repostTarget) { result in
+                    repostCountOffset += 1
+                    showActionMessage(result.toastMessage, playsFeedback: false)
+                }
+            }
+    }
+    private var displayedRepostCount: Int? {
+        let base = display.rawRepostCount ?? 0
+        let total = base + repostCountOffset
+        return total > 0 ? total : display.rawRepostCount
     }
     private var actionRow: some View {
-        HStack(spacing: 8) {
-            if let url = display.shareURL {
-                ShareLink(item: url, subject: Text(display.shareTitle), message: Text(display.shareMessage)) {
-                    DynamicActionPillLabel(title: display.repostTitle, systemImage: "square.and.arrow.up")
-                }.dynamicActionButtonAppearance(usesPlainStyle: actionButtonStyle.usesPlainStyle, prominent: false)
-                    .tint(.secondary).frame(maxWidth: .infinity).simultaneousGesture(
-                        TapGesture().onEnded { Haptics.light() }
-                    ).accessibilityLabel(
-                        DynamicActionBarAccessibilityPolicy.shareAccessibilityLabel(count: display.rawRepostCount))
-            } else {
-                DynamicActionPill(
-                    title: display.repostTitle, systemImage: "square.and.arrow.up",
-                    accessibilityTitle: DynamicActionBarAccessibilityPolicy.shareAccessibilityLabel(
-                        count: display.rawRepostCount),
-                    isSelected: false
-                ) {
-                    showActionMessage("暂无可分享链接")
-                }.frame(maxWidth: .infinity)
+        let effectiveRepostCount = displayedRepostCount
+        let effectiveRepostTitle = DynamicFeedCardDisplayModel.statTitle(count: effectiveRepostCount, fallback: "转发")
+        return HStack(spacing: 8) {
+            DynamicActionPill(
+                title: effectiveRepostTitle, systemImage: "arrow.2.squarepath",
+                accessibilityTitle: DynamicActionBarAccessibilityPolicy.repostAccessibilityLabel(
+                    count: effectiveRepostCount),
+                isSelected: false
+            ) {
+                Haptics.light()
+                isShowingRepostSheet = true
             }
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("dynamic.card.repost")
             DynamicActionPill(
                 title: display.commentTitle, systemImage: "bubble.left",
                 accessibilityTitle: DynamicActionBarAccessibilityPolicy.commentAccessibilityLabel(

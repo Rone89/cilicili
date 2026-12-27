@@ -208,10 +208,12 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
         }
         return false
     }
-    nonisolated func updatingInteractionCounts(likeDelta: Int = 0, coinDelta: Int = 0, favoriteDelta: Int = 0) -> VideoItem {
-        guard likeDelta != 0 || coinDelta != 0 || favoriteDelta != 0, let stat else { return self }
+    nonisolated func updatingInteractionCounts(
+        likeDelta: Int = 0, coinDelta: Int = 0, favoriteDelta: Int = 0, shareDelta: Int = 0
+    ) -> VideoItem {
+        guard likeDelta != 0 || coinDelta != 0 || favoriteDelta != 0 || shareDelta != 0, let stat else { return self }
         let updatedStat = stat.updatingInteractionCounts(
-            likeDelta: likeDelta, coinDelta: coinDelta, favoriteDelta: favoriteDelta)
+            likeDelta: likeDelta, coinDelta: coinDelta, favoriteDelta: favoriteDelta, shareDelta: shareDelta)
         guard updatedStat != stat else { return self }
         return updatingStat(updatedStat)
     }
@@ -259,16 +261,19 @@ nonisolated extension VideoOwner: Decodable {
 }
 
 nonisolated struct VideoStat: Decodable, Hashable, Sendable {
-    let view, danmaku, reply, like, coin, favorite: Int?
-    init(view: Int?, danmaku: Int? = nil, reply: Int?, like: Int?, coin: Int?, favorite: Int?) {
+    let view, danmaku, reply, like, coin, favorite, share: Int?
+    init(
+        view: Int?, danmaku: Int? = nil, reply: Int?, like: Int?, coin: Int?, favorite: Int?, share: Int? = nil
+    ) {
         self.view = view
         self.danmaku = danmaku
         self.reply = reply
         self.like = like
         self.coin = coin
         self.favorite = favorite
+        self.share = share
     }
-    private enum CodingKeys: String, CodingKey { case view, danmaku, reply, like, coin, favorite }
+    private enum CodingKeys: String, CodingKey { case view, danmaku, reply, like, coin, favorite, share }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         view = try c.opt(.view)
@@ -277,6 +282,7 @@ nonisolated struct VideoStat: Decodable, Hashable, Sendable {
         like = try c.opt(.like)
         coin = try c.opt(.coin)
         favorite = try c.opt(.favorite)
+        share = try c.opt(.share)
     }
     static func parseCoverCount(_ text: String?) -> Int? {
         guard let text else { return nil }
@@ -288,14 +294,17 @@ nonisolated struct VideoStat: Decodable, Hashable, Sendable {
         if count.hasSuffix("亿"), let value = Double(count.dropLast()) { return Int(exactly: (value * 100_000_000).rounded()) }
         return Int(count)
     }
-    func updatingInteractionCounts(likeDelta: Int = 0, coinDelta: Int = 0, favoriteDelta: Int = 0) -> VideoStat {
+    func updatingInteractionCounts(
+        likeDelta: Int = 0, coinDelta: Int = 0, favoriteDelta: Int = 0, shareDelta: Int = 0
+    ) -> VideoStat {
         VideoStat(
             view: view,
             danmaku: danmaku,
             reply: reply,
             like: like.map { max(0, $0 + likeDelta) },
             coin: coin.map { max(0, $0 + coinDelta) },
-            favorite: favorite.map { max(0, $0 + favoriteDelta) })
+            favorite: favorite.map { max(0, $0 + favoriteDelta) },
+            share: share.map { max(0, $0 + shareDelta) } ?? (shareDelta > 0 ? shareDelta : nil))
     }
 }
 

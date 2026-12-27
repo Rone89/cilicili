@@ -434,6 +434,7 @@ extension UIApplication {
     @Published var isShowingSubtitleSelection = false
     @Published var isShowingQualitySelection = false
     @Published var isShowingCastSelection = false
+    @Published var repostComposerTarget: BiliRepostTarget?
     @Published var videoListenAudioVariants: [VideoListenAudioVariant] = []
     @Published var selectedVideoListenAudioPreferenceKey: String?
     var automaticVideoListenAudioVariantID: String?

@@ -245,6 +245,7 @@ struct VideoDetailSummaryCard: View {
                 onLike: actionHandlers.onLike,
                 onCoin: actionHandlers.onCoin,
                 onFavorite: actionHandlers.onFavorite,
+                onRepost: actionHandlers.onRepost,
                 onTripleAction: actionHandlers.onTripleAction,
                 onOpenDanmakuComposer: actionHandlers.onOpenDanmakuComposer,
                 onNoticeMessage: actionHandlers.onNoticeMessage)
@@ -578,6 +579,7 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
     @State private var isShowingSubtitleSelection = false
     @State private var isShowingQualitySelection = false
     @State private var isShowingCastSelection = false
+    @State private var repostComposerTarget: BiliRepostTarget?
     var route: Binding<VideoDetailSheetRoute?>
     var isShowingFavoriteFolders, isShowingCoinPicker, isShowingDanmakuSettings,
         isShowingNetworkDiagnostics: Binding<Bool>
@@ -701,6 +703,26 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                     relatedStore: viewModel.relatedRenderStore,
                     libraryStore: libraryStore
                 ).softTopScrollEdgeContainer()
+            }
+            .onReceive(viewModel.$repostComposerTarget.removeDuplicates()) { target in
+                if repostComposerTarget != target {
+                    repostComposerTarget = target
+                }
+            }
+            .appFullWidthVideoSheet(
+                item: $repostComposerTarget,
+                context: sheetContext,
+                kind: .mediumOrLarge,
+                anchorsToSplitPlayerColumn: true
+            ) { target in
+                DynamicRepostComposerSheet(target: target) { result in
+                    viewModel.recordVideoRepostSucceeded(result: result)
+                }
+            }
+            .onChange(of: repostComposerTarget) { _, newValue in
+                if newValue == nil, viewModel.repostComposerTarget != nil {
+                    viewModel.repostComposerTarget = nil
+                }
             }
             .onReceive(viewModel.$isShowingSubtitleSelection.removeDuplicates()) { isShowing in
                 if isShowingSubtitleSelection != isShowing {

@@ -980,6 +980,7 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
         var likeCount = 0
         var coinCount = 0
         var favoriteCount = 0
+        var repostCount = 0
         var tripleCount = 0
         let spec = VideoDetailNativeActionsSpec(
             descriptionStore: descriptionStore,
@@ -991,6 +992,7 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
             onLike: { likeCount += 1 },
             onCoin: { coinCount += 1 },
             onFavorite: { favoriteCount += 1 },
+            onRepost: { repostCount += 1 },
             onTripleAction: { tripleCount += 1 },
             onOpenDanmakuComposer: nil,
             onShowNetworkDiagnostics: {},
@@ -1078,12 +1080,15 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
             let likeButton = buttons.first(where: { $0.accessibilityIdentifier == "video.detail.like" }),
             let coinButton = buttons.first(where: { $0.accessibilityIdentifier == "video.detail.coin" }),
             let favoriteButton = buttons.first(where: { $0.accessibilityIdentifier == "video.detail.favorite" }),
+            let repostButton = buttons.first(where: { $0.accessibilityIdentifier == "video.detail.repost" }),
             let moreButton = buttons.first(where: { $0.accessibilityIdentifier == "video.detail.more" })
         else {
-            XCTFail("Expected creator profile, follow button, and all 4 native action strip buttons")
+            XCTFail("Expected creator profile, follow button, and all 5 native action strip buttons")
             return
         }
         XCTAssertTrue(ownerProfileControl.isUserInteractionEnabled)
+        XCTAssertLessThan(favoriteButton.frame.maxX, repostButton.frame.minX)
+        XCTAssertLessThan(repostButton.frame.maxX, moreButton.frame.minX)
         XCTAssertNotNil(moreButton.menu)
         XCTAssertEqual(moreButton.menu?.children.count, 2)
 
@@ -1091,10 +1096,12 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
         likeButton.sendActions(for: .touchUpInside)
         coinButton.sendActions(for: .touchUpInside)
         favoriteButton.sendActions(for: .touchUpInside)
+        repostButton.sendActions(for: .touchUpInside)
         XCTAssertEqual(followCount, 1)
         XCTAssertEqual(likeCount, 1)
         XCTAssertEqual(coinCount, 1)
         XCTAssertEqual(favoriteCount, 1)
+        XCTAssertEqual(repostCount, 1)
         XCTAssertEqual(tripleCount, 0)
 
         var likedState = VideoInteractionState()
