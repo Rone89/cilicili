@@ -428,6 +428,36 @@ nonisolated enum DanmakuDuplicateMerger {
         return computed
     }
 
+    private static func clusterKey(for item: DanmakuItem, keyCache: inout [String: String]) -> ClusterKey? {
+        if item.isSelfSent { return nil }
+        let keyText = cachedNormalizedKey(for: item.text, cache: &keyCache)
+        guard !keyText.isEmpty else { return nil }
+        let bucket: ModeBucket = item.isTopAnchored ? .top : (item.isBottomAnchored ? .bottom : .scroll)
+        return ClusterKey(mode: bucket, normalizedText: keyText)
+    }
+
+    private static func appendOrMergeItem(
+        _ item: DanmakuItem,
+        window: TimeInterval,
+        into output: inout [DanmakuItem],
+        activeClusterIndexByKey: inout [ClusterKey: Int],
+        keyCache: inout [String: String]
+    ) {
+        guard let clusterKey = clusterKey(for: item, keyCache: &keyCache) else {
+            output.append(item)
+            return
+        }
+        if let existingIndex = activeClusterIndexByKey[clusterKey] {
+            let existing = output[existingIndex]
+            if item.time - existing.time <= window, item.time >= existing.time - 0.001 {
+                output[existingIndex] = existing.withMergedCount(existing.mergedCount + max(1, item.mergedCount))
+                return
+            }
+        }
+        activeClusterIndexByKey[clusterKey] = output.count
+        output.append(item)
+    }
+
     static func merge(_ items: [DanmakuItem], windowSeconds: TimeInterval = defaultWindowSeconds) -> [DanmakuItem] {
         guard items.count > 1 else { return items }
         let window = max(0.5, windowSeconds)
@@ -439,26 +469,9 @@ nonisolated enum DanmakuDuplicateMerger {
         keyCache.reserveCapacity(min(items.count, 256))
 
         for item in items {
-            if item.isSelfSent {
-                output.append(item)
-                continue
-            }
-            let keyText = cachedNormalizedKey(for: item.text, cache: &keyCache)
-            guard !keyText.isEmpty else {
-                output.append(item)
-                continue
-            }
-            let bucket: ModeBucket = item.isTopAnchored ? .top : (item.isBottomAnchored ? .bottom : .scroll)
-            let clusterKey = ClusterKey(mode: bucket, normalizedText: keyText)
-            if let existingIndex = activeClusterIndexByKey[clusterKey] {
-                let existing = output[existingIndex]
-                if item.time - existing.time <= window, item.time >= existing.time - 0.001 {
-                    output[existingIndex] = existing.withMergedCount(existing.mergedCount + max(1, item.mergedCount))
-                    continue
-                }
-            }
-            activeClusterIndexByKey[clusterKey] = output.count
-            output.append(item)
+            appendOrMergeItem(
+                item, window: window, into: &output, activeClusterIndexByKey: &activeClusterIndexByKey,
+                keyCache: &keyCache)
         }
         return output
     }
@@ -488,35 +501,15 @@ nonisolated enum DanmakuDuplicateMerger {
         keyCache.reserveCapacity(min((output.count - seedStart) + tail.count, 256))
 
         for idx in seedStart..<output.count {
-            let existing = output[idx]
-            if existing.isSelfSent { continue }
-            let keyText = cachedNormalizedKey(for: existing.text, cache: &keyCache)
-            guard !keyText.isEmpty else { continue }
-            let bucket: ModeBucket = existing.isTopAnchored ? .top : (existing.isBottomAnchored ? .bottom : .scroll)
-            activeClusterIndexByKey[ClusterKey(mode: bucket, normalizedText: keyText)] = idx
+            if let key = clusterKey(for: output[idx], keyCache: &keyCache) {
+                activeClusterIndexByKey[key] = idx
+            }
         }
 
         for item in tail {
-            if item.isSelfSent {
-                output.append(item)
-                continue
-            }
-            let keyText = cachedNormalizedKey(for: item.text, cache: &keyCache)
-            guard !keyText.isEmpty else {
-                output.append(item)
-                continue
-            }
-            let bucket: ModeBucket = item.isTopAnchored ? .top : (item.isBottomAnchored ? .bottom : .scroll)
-            let clusterKey = ClusterKey(mode: bucket, normalizedText: keyText)
-            if let existingIndex = activeClusterIndexByKey[clusterKey] {
-                let existing = output[existingIndex]
-                if item.time - existing.time <= window, item.time >= existing.time - 0.001 {
-                    output[existingIndex] = existing.withMergedCount(existing.mergedCount + max(1, item.mergedCount))
-                    continue
-                }
-            }
-            activeClusterIndexByKey[clusterKey] = output.count
-            output.append(item)
+            appendOrMergeItem(
+                item, window: window, into: &output, activeClusterIndexByKey: &activeClusterIndexByKey,
+                keyCache: &keyCache)
         }
         return output
     }

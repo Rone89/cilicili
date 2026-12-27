@@ -304,8 +304,9 @@ nonisolated enum RemoteImageDecodePool {
         }
         return next
     }
-    static func decode(
-        data: Data, scale: CGFloat, targetPixelSize: Int?, priority: RemoteImageLoadPriority
+    static func performDecode(
+        scale: CGFloat, targetPixelSize: Int?, priority: RemoteImageLoadPriority,
+        dataProvider: @escaping @Sendable () -> Data?
     ) async -> (image: UIImage, sourcePixelSize: CGSize?)? {
         guard !Task.isCancelled else { return nil }
         let profile = currentProfile
@@ -314,6 +315,7 @@ nonisolated enum RemoteImageDecodePool {
             await withCheckedContinuation { continuation in
                 let operation = BlockOperation {
                     guard !cancelled.withLock({ $0 }),
+                        let data = dataProvider(), !data.isEmpty,
                         let decodedResult = UIImage.downsampledImageWithSourcePixelSize(
                             data: data, scale: scale, targetPixelSize: targetPixelSize)
                     else {
@@ -334,35 +336,16 @@ nonisolated enum RemoteImageDecodePool {
             cancelled.withLock { $0 = true }
         }
     }
+    static func decode(
+        data: Data, scale: CGFloat, targetPixelSize: Int?, priority: RemoteImageLoadPriority
+    ) async -> (image: UIImage, sourcePixelSize: CGSize?)? {
+        await performDecode(scale: scale, targetPixelSize: targetPixelSize, priority: priority) { data }
+    }
     static func readAndDecodeFromDisk(
         fileURL: URL, scale: CGFloat, targetPixelSize: Int?, priority: RemoteImageLoadPriority
     ) async -> (image: UIImage, sourcePixelSize: CGSize?)? {
-        guard !Task.isCancelled else { return nil }
-        let profile = currentProfile
-        let cancelled = OSAllocatedUnfairLock(initialState: false)
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                let operation = BlockOperation {
-                    guard !cancelled.withLock({ $0 }),
-                        let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe), !data.isEmpty,
-                        let decodedResult = UIImage.downsampledImageWithSourcePixelSize(
-                            data: data, scale: scale, targetPixelSize: targetPixelSize)
-                    else {
-                        continuation.resume(returning: nil)
-                        return
-                    }
-                    let decoded = decodedResult.image
-                    let displayImage = (decodedResult.didDecodeImmediately || decoded.hasAlphaChannel)
-                        ? decoded : (decoded.preparingForDisplay() ?? decoded)
-                    continuation.resume(returning: (displayImage, decodedResult.sourcePixelSize))
-                }
-                operation.queuePriority = priority == .visible ? .veryHigh : .normal
-                operation.qualityOfService =
-                    priority == .visible ? profile.visibleQualityOfService : profile.prefetchQualityOfService
-                queue.addOperation(operation)
-            }
-        } onCancel: {
-            cancelled.withLock { $0 = true }
+        await performDecode(scale: scale, targetPixelSize: targetPixelSize, priority: priority) {
+            try? Data(contentsOf: fileURL, options: .mappedIfSafe)
         }
     }
 }

@@ -185,63 +185,26 @@ struct LiveDanmakuOverlaySnapshot: Equatable {
 
 @MainActor final class LiveDanmakuOverlayState: ObservableObject {
     @Published private(set) var snapshot: LiveDanmakuOverlaySnapshot
-    private let store: LiveDanmakuRenderStore
-    private let rotationState: LiveRotationSurfaceAlignmentState
-    private var cancellables = Set<AnyCancellable>()
-    private var publishTask: Task<Void, Never>?
-    private var defersUpdates = false
-    private var hasDeferredSnapshotUpdate = false
+    private var coalescer: DeferredSnapshotCoalescer<LiveDanmakuOverlaySnapshot>?
     init(store: LiveDanmakuRenderStore, rotationState: LiveRotationSurfaceAlignmentState) {
-        self.store = store
-        self.rotationState = rotationState
-        self.snapshot = LiveDanmakuOverlaySnapshot(store: store)
-        Publishers.MergeMany(
+        let initial = LiveDanmakuOverlaySnapshot(store: store)
+        self.snapshot = initial
+        let publisher = Publishers.MergeMany(
             store.$itemsRevision.map { _ in () }.eraseToAnyPublisher(),
             store.$playbackTime.map { _ in () }.eraseToAnyPublisher(),
             store.$isEnabled.map { _ in () }.eraseToAnyPublisher(),
             store.$settings.map { _ in () }.eraseToAnyPublisher()
-        ).sink { [weak self] in self?.schedulePublish() }.store(in: &cancellables)
+        ).eraseToAnyPublisher()
+        self.coalescer = DeferredSnapshotCoalescer(
+            initialSnapshot: initial,
+            changePublisher: publisher,
+            makeSnapshot: { LiveDanmakuOverlaySnapshot(store: store) },
+            onPublish: { [weak self] next in self?.snapshot = next },
+            onDeferred: { rotationState.recordOverlayDeferred() },
+            onFlush: { rotationState.recordOverlayFlush() }
+        )
     }
-    deinit { publishTask?.cancel() }
-    func setUpdatesDeferred(_ deferred: Bool) {
-        guard defersUpdates != deferred else { return }
-        defersUpdates = deferred
-        if !deferred {
-            publishTask?.cancel()
-            publishTask = nil
-            publishCurrentSnapshot()
-        }
-    }
-    private func schedulePublish() {
-        if defersUpdates {
-            markDeferredSnapshotUpdateIfNeeded()
-            return }
-        guard publishTask == nil else { return }
-        publishTask = Task { @MainActor [weak self] in
-            await Task.yield()
-            guard let self, !Task.isCancelled else { return }
-            self.publishTask = nil
-            self.publishCurrentSnapshot()
-        }
-    }
-    private func publishCurrentSnapshot() {
-        let nextSnapshot = LiveDanmakuOverlaySnapshot(store: store)
-        guard nextSnapshot != snapshot else {
-            hasDeferredSnapshotUpdate = false
-            return }
-        if defersUpdates {
-            markDeferredSnapshotUpdateIfNeeded()
-            return }
-        let hadDeferred = hasDeferredSnapshotUpdate
-        hasDeferredSnapshotUpdate = false
-        snapshot = nextSnapshot
-        if hadDeferred { rotationState.recordOverlayFlush() }
-    }
-    private func markDeferredSnapshotUpdateIfNeeded() {
-        guard !hasDeferredSnapshotUpdate else { return }
-        hasDeferredSnapshotUpdate = true
-        rotationState.recordOverlayDeferred()
-    }
+    func setUpdatesDeferred(_ deferred: Bool) { coalescer?.setUpdatesDeferred(deferred) }
 }
 
 nonisolated enum LiveDanmakuCanvasPolicy {

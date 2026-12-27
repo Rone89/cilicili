@@ -821,32 +821,15 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
             warm.playlistText.contains("#EXTM3U")
         {
             healthTracker.recordSuccess(url: warm.requestedURL, elapsedMilliseconds: 0)
-            let rewritten = LiveHLSManifestRewriter.rewrite(
+            let body = await rewritePlaylistAndSchedulePrefetch(
                 playlistText: warm.playlistText,
                 resolvedPlaylistURL: warm.finalURL,
                 maxPrefetchMediaSegments: prefetchCount,
-                registerPlaylist: { [weak self] url in
-                    self?.registerPlaylistRoute(for: url) ?? url.absoluteString
-                },
-                registerResource: { [weak self] url, isInit in
-                    self?.registerResourceRoute(for: url, isInit: isInit) ?? url.absoluteString
-                })
-            if rewritten.isPrefetchableMediaPlaylist {
-                for target in rewritten.prefetchTargets {
-                    let targetURL = target.url
-                    let isInit = target.isInit
-                    await prefetchStore.schedulePrefetch(url: targetURL, isInit: isInit) { [weak self] in
-                        guard let self else { throw CancellationError() }
-                        return try await self.fetchResourceWithFailover(
-                            remoteURL: targetURL, timeout: prefetchSegmentTimeout, allowsTransientRetry: false)
-                    }
-                }
-            }
+                prefetchSegmentTimeout: prefetchSegmentTimeout)
             let ageMs = max(0, Int(((CACurrentMediaTime() - warm.fetchedAt) * 1_000).rounded()))
             PlayerMetricsLog.logger.info(
                 "[LiveHLSProxy] warmPlaylistHit id=\(self.metricsID, privacy: .public) ageMs=\(ageMs, privacy: .public)"
             )
-            let body = Data(rewritten.rewrittenPlaylist.utf8)
             sendBody(
                 body, contentType: "application/vnd.apple.mpegurl", request: request,
                 extraHeaders: [("Cache-Control", "no-store")], to: connection)
@@ -869,33 +852,11 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
                 }
                 let elapsedMs = max((CACurrentMediaTime() - start) * 1_000, 0)
                 if explicitURL == nil { healthTracker.recordSuccess(url: candidateURL, elapsedMilliseconds: elapsedMs) }
-
-                let rewritten = LiveHLSManifestRewriter.rewrite(
+                let body = await rewritePlaylistAndSchedulePrefetch(
                     playlistText: playlistText,
                     resolvedPlaylistURL: response.finalURL,
                     maxPrefetchMediaSegments: prefetchCount,
-                    registerPlaylist: { [weak self] url in
-                        self?.registerPlaylistRoute(for: url) ?? url.absoluteString
-                    },
-                    registerResource: { [weak self] url, isInit in
-                        self?.registerResourceRoute(for: url, isInit: isInit) ?? url.absoluteString
-                    })
-
-                // Immediately prefetch init map (for fMP4) + latest live-edge segments in the background so
-                // `AVPlayer`'s follow-up GET hits local memory or joins the in-flight transfer.
-                if rewritten.isPrefetchableMediaPlaylist {
-                    for target in rewritten.prefetchTargets {
-                        let targetURL = target.url
-                        let isInit = target.isInit
-                        await prefetchStore.schedulePrefetch(url: targetURL, isInit: isInit) { [weak self] in
-                            guard let self else { throw CancellationError() }
-                            return try await self.fetchResourceWithFailover(
-                                remoteURL: targetURL, timeout: prefetchSegmentTimeout, allowsTransientRetry: false)
-                        }
-                    }
-                }
-
-                let body = Data(rewritten.rewrittenPlaylist.utf8)
+                    prefetchSegmentTimeout: prefetchSegmentTimeout)
                 sendBody(
                     body, contentType: "application/vnd.apple.mpegurl", request: request,
                     extraHeaders: [("Cache-Control", "no-store")], to: connection)
@@ -905,6 +866,38 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
             }
         }
         sendError(lastStatus == 404 ? 404 : 502, reason: "Bad Gateway", to: connection)
+    }
+
+    func rewritePlaylistAndSchedulePrefetch(
+        playlistText: String,
+        resolvedPlaylistURL: URL,
+        maxPrefetchMediaSegments: Int,
+        prefetchSegmentTimeout: TimeInterval
+    ) async -> Data {
+        let rewritten = LiveHLSManifestRewriter.rewrite(
+            playlistText: playlistText,
+            resolvedPlaylistURL: resolvedPlaylistURL,
+            maxPrefetchMediaSegments: maxPrefetchMediaSegments,
+            registerPlaylist: { [weak self] url in
+                self?.registerPlaylistRoute(for: url) ?? url.absoluteString
+            },
+            registerResource: { [weak self] url, isInit in
+                self?.registerResourceRoute(for: url, isInit: isInit) ?? url.absoluteString
+            })
+        // Immediately prefetch init map (for fMP4) + latest live-edge segments in the background so
+        // `AVPlayer`'s follow-up GET hits local memory or joins the in-flight transfer.
+        if rewritten.isPrefetchableMediaPlaylist {
+            for target in rewritten.prefetchTargets {
+                let targetURL = target.url
+                let isInit = target.isInit
+                await prefetchStore.schedulePrefetch(url: targetURL, isInit: isInit) { [weak self] in
+                    guard let self else { throw CancellationError() }
+                    return try await self.fetchResourceWithFailover(
+                        remoteURL: targetURL, timeout: prefetchSegmentTimeout, allowsTransientRetry: false)
+                }
+            }
+        }
+        return Data(rewritten.rewrittenPlaylist.utf8)
     }
 
     private func serveResource(_ route: ResourceRoute, request: HLSProxyRequest, to connection: NWConnection) async {

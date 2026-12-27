@@ -478,6 +478,48 @@ extension DanmakuSynchronizedLayerView {
         activePrewarmTasks.removeValue(forKey: id)
         for key in keys { inFlightPrewarmKeys.remove(key) }
     }
+    private func dispatchPrewarmBatch(_ jobs: [DanmakuPrewarmRawJob], priority: TaskPriority) {
+        let queuedKeys = jobs.map(\.key)
+        for key in queuedKeys { inFlightPrewarmKeys.insert(key) }
+        let taskID = UUID()
+        let cache = textCache
+        let countLock = backgroundPrewarmCountLock
+        let abortLock = prewarmAbortedExpiredCountLock
+        let gate = prewarmClockGate
+        let capturedGen = gate.currentGeneration()
+        debugDispatchedPrewarmBatchCount &+= 1
+        activePrewarmTasks[taskID] = Task.detached(priority: priority) { [weak self] in
+            for job in jobs {
+                if Task.isCancelled || !gate.isCurrent(capturedGen) { break }
+                guard gate.shouldRasterize(generation: capturedGen, itemTime: job.item.time) else {
+                    abortLock.withLock { $0 += 1 }
+                    continue
+                }
+                if cache.object(forKey: job.key) != nil { continue }
+                guard let built = Self.buildTextGlyphIfNeeded(
+                    item: job.item, viewportWidth: job.viewportWidth, fontWeight: job.fontWeight,
+                    fontScale: job.fontScale, scale: job.scale, cachedEmotes: job.emotes,
+                    usesSingleStroke: job.usesSingleStroke,
+                    shouldContinue: { !Task.isCancelled && gate.shouldRasterize(generation: capturedGen, itemTime: job.item.time) })
+                else {
+                    abortLock.withLock { $0 += 1 }
+                    if !gate.isCurrent(capturedGen) { break }
+                    continue
+                }
+                let cost = built.cached.image.bytesPerRow * built.cached.image.height
+                countLock.withLock { $0 += 1 }
+                if cost <= DanmakuGlyphRasterPolicy.maxCacheableSingleGlyphBytes {
+                    cache.setObject(built.cached, forKey: job.key, cost: cost)
+                    if job.item.inlineEmotes.isEmpty {
+                        DanmakuSharedTextGlyphCache.setObject(built.cached, forKey: job.key as NSString, cost: cost)
+                    }
+                }
+            }
+            await MainActor.run { [weak self] in
+                self?.finishPrewarmTask(id: taskID, keys: queuedKeys)
+            }
+        }
+    }
     func isTextCached(for item: DanmakuItem, settings: DanmakuSettings, usesSingleStroke: Bool = false) -> Bool {
         let key = Self.cacheKey(
             for: item, viewportWidth: max(viewportWidth, 1), settings: settings, scale: resolvedDisplayScale,
@@ -539,46 +581,7 @@ extension DanmakuSynchronizedLayerView {
         }
         if !emoteURLsToPrefetch.isEmpty { requestEmoteImages(emoteURLsToPrefetch) }
         guard !jobs.isEmpty else { return }
-        let queuedKeys = jobs.map(\.key)
-        for key in queuedKeys { inFlightPrewarmKeys.insert(key) }
-        let taskID = UUID()
-        let cache = textCache
-        let countLock = backgroundPrewarmCountLock
-        let abortLock = prewarmAbortedExpiredCountLock
-        let gate = prewarmClockGate
-        let capturedGen = gate.currentGeneration()
-        debugDispatchedPrewarmBatchCount &+= 1
-        activePrewarmTasks[taskID] = Task.detached(priority: .userInitiated) { [weak self] in
-            for job in jobs {
-                if Task.isCancelled || !gate.isCurrent(capturedGen) { break }
-                guard gate.shouldRasterize(generation: capturedGen, itemTime: job.item.time) else {
-                    abortLock.withLock { $0 += 1 }
-                    continue
-                }
-                if cache.object(forKey: job.key) != nil { continue }
-                guard let built = Self.buildTextGlyphIfNeeded(
-                    item: job.item, viewportWidth: job.viewportWidth, fontWeight: job.fontWeight,
-                    fontScale: job.fontScale, scale: job.scale, cachedEmotes: job.emotes,
-                    usesSingleStroke: job.usesSingleStroke,
-                    shouldContinue: { !Task.isCancelled && gate.shouldRasterize(generation: capturedGen, itemTime: job.item.time) })
-                else {
-                    abortLock.withLock { $0 += 1 }
-                    if !gate.isCurrent(capturedGen) { break }
-                    continue
-                }
-                let cost = built.cached.image.bytesPerRow * built.cached.image.height
-                countLock.withLock { $0 += 1 }
-                if cost <= DanmakuGlyphRasterPolicy.maxCacheableSingleGlyphBytes {
-                    cache.setObject(built.cached, forKey: job.key, cost: cost)
-                    if job.item.inlineEmotes.isEmpty {
-                        DanmakuSharedTextGlyphCache.setObject(built.cached, forKey: job.key as NSString, cost: cost)
-                    }
-                }
-            }
-            await MainActor.run { [weak self] in
-                self?.finishPrewarmTask(id: taskID, keys: queuedKeys)
-            }
-        }
+        dispatchPrewarmBatch(jobs, priority: .userInitiated)
     }
     func prewarmUpcomingTextCache(
         after startHorizon: Double, through endHorizon: Double, currentTime: Double? = nil,
@@ -690,46 +693,7 @@ extension DanmakuSynchronizedLayerView {
             lastPrewarmedHorizon = earliestDeferredTime.map { min($0, firstJobTime) } ?? firstJobTime
             return
         }
-        let queuedKeys = jobs.map(\.key)
-        for key in queuedKeys { inFlightPrewarmKeys.insert(key) }
-        let taskID = UUID()
-        let cache = textCache
-        let countLock = backgroundPrewarmCountLock
-        let abortLock = prewarmAbortedExpiredCountLock
-        let gate = prewarmClockGate
-        let capturedGen = gate.currentGeneration()
-        debugDispatchedPrewarmBatchCount &+= 1
-        activePrewarmTasks[taskID] = Task.detached(priority: .utility) { [weak self] in
-            for job in jobs {
-                if Task.isCancelled || !gate.isCurrent(capturedGen) { break }
-                guard gate.shouldRasterize(generation: capturedGen, itemTime: job.item.time) else {
-                    abortLock.withLock { $0 += 1 }
-                    continue
-                }
-                if cache.object(forKey: job.key) != nil { continue }
-                guard let built = Self.buildTextGlyphIfNeeded(
-                    item: job.item, viewportWidth: job.viewportWidth, fontWeight: job.fontWeight,
-                    fontScale: job.fontScale, scale: job.scale, cachedEmotes: job.emotes,
-                    usesSingleStroke: job.usesSingleStroke,
-                    shouldContinue: { !Task.isCancelled && gate.shouldRasterize(generation: capturedGen, itemTime: job.item.time) })
-                else {
-                    abortLock.withLock { $0 += 1 }
-                    if !gate.isCurrent(capturedGen) { break }
-                    continue
-                }
-                let cost = built.cached.image.bytesPerRow * built.cached.image.height
-                countLock.withLock { $0 += 1 }
-                if cost <= DanmakuGlyphRasterPolicy.maxCacheableSingleGlyphBytes {
-                    cache.setObject(built.cached, forKey: job.key, cost: cost)
-                    if job.item.inlineEmotes.isEmpty {
-                        DanmakuSharedTextGlyphCache.setObject(built.cached, forKey: job.key as NSString, cost: cost)
-                    }
-                }
-            }
-            await MainActor.run { [weak self] in
-                self?.finishPrewarmTask(id: taskID, keys: queuedKeys)
-            }
-        }
+        dispatchPrewarmBatch(jobs, priority: .utility)
     }
     private func requestEmoteImages(_ urls: [URL]) {
         guard !urls.isEmpty else { return }

@@ -520,28 +520,10 @@ import UIKit
         removeContentOverlayHostingController()
         if let controller, controller.player === player { controller.player = nil }
     }
-    func prepareSynchronouslyIfPossible(source: PlayerStreamSource) -> Bool {
-        guard source.playbackContentMode == .video,
-            source.videoURL != nil,
-            source.audioURL != nil,
-            let videoStream = source.videoStream,
-            let audioStream = source.audioStream,
-            videoStream.segmentBase?.indexByteRange != nil,
-            audioStream.segmentBase?.indexByteRange != nil,
-            (try? Self.enforceHardwareDecodingCompatibility(for: source)) != nil
-        else { return false }
-        let nextGeneration = playbackGeneration &+ 1
-        guard let manifest = BiliHLSManifestBuilder.makeSynchronouslyIfCached(
-            source: source, shouldValidateHardwareDecoding: true,
-            onRemoteFailure: { [weak self] reason in
-                self?.handleHLSRemoteFailure(reason, generation: nextGeneration)
-            }),
-            let bridge = manifest.bridge
-        else { return false }
-
-        let prepareStart = CACurrentMediaTime()
-        playbackGeneration = nextGeneration
-        let generation = nextGeneration
+    private func resetPlaybackStateForPrepare(
+        source: PlayerStreamSource, generation: Int, startStage: String, startedAt: CFTimeInterval
+    ) {
+        playbackGeneration = generation
         isStopped = false
         isVideoSurfaceSuspendedForBackgroundPlayback = false
         invalidateAudioSessionActivation()
@@ -568,8 +550,32 @@ import UIKit
         resetSeekProtectionAndWatchdogs()
         applyTargetAudioState()
         onLoadingProgressChange?(0.18)
-        recordPrepareStage(source: source, stage: "start-sync", startedAt: prepareStart)
+        recordPrepareStage(source: source, stage: startStage, startedAt: startedAt)
         publishPlaybackState(.preparing)
+    }
+    func prepareSynchronouslyIfPossible(source: PlayerStreamSource) -> Bool {
+        guard source.playbackContentMode == .video,
+            source.videoURL != nil,
+            source.audioURL != nil,
+            let videoStream = source.videoStream,
+            let audioStream = source.audioStream,
+            videoStream.segmentBase?.indexByteRange != nil,
+            audioStream.segmentBase?.indexByteRange != nil,
+            (try? Self.enforceHardwareDecodingCompatibility(for: source)) != nil
+        else { return false }
+        let nextGeneration = playbackGeneration &+ 1
+        guard let manifest = BiliHLSManifestBuilder.makeSynchronouslyIfCached(
+            source: source, shouldValidateHardwareDecoding: true,
+            onRemoteFailure: { [weak self] reason in
+                self?.handleHLSRemoteFailure(reason, generation: nextGeneration)
+            }),
+            let bridge = manifest.bridge
+        else { return false }
+
+        let prepareStart = CACurrentMediaTime()
+        let generation = nextGeneration
+        resetPlaybackStateForPrepare(
+            source: source, generation: generation, startStage: "start-sync", startedAt: prepareStart)
 
         let prepared = Self.makePreparedItem(
             url: manifest.masterPlaylistURL, bridge: bridge, source: source, traceAsset: "localHLS",
@@ -629,36 +635,9 @@ import UIKit
         defer {
             PlayerMetricsLog.endSignpostedInterval("AVPlayerBridgePrepare", signpostState, message: signpostMessage)
         }
-        playbackGeneration &+= 1
-        let generation = playbackGeneration
-        isStopped = false
-        isVideoSurfaceSuspendedForBackgroundPlayback = false
-        invalidateAudioSessionActivation()
-        tearDownCurrentItemForReplacement()
-        audioSession.prewarmIfNeeded()
-        self.source = source
-        PlayerMetricsLog.record(.manifestStage, metricsID: source.metricsID, title: source.title,
-            message: "streamInfo" + " video=\(source.videoStream?.codecs ?? "-")"
-                + " res=\(source.videoStream?.resolutionLabel ?? "-")" + " fps=\(source.videoStream?.frameRate ?? "-")"
-                + " audio=\(source.audioStream?.codecs ?? "-")" + " range=\(source.dynamicRange.rawValue)"
-                + " hw=\(source.videoStream?.isHardwareDecodingCompatibleVideo ?? false)")
-        let recoveryKey = playbackFailureRecoveryKey(for: source)
-        if !isPlaybackFailureRecoveryInProgress { playbackFailureRecoveryAttempts[recoveryKey] = 0 }
-        wantsPlayback = false
-        didReportFirstFrame = false
-        didSeekDirectLiveHLS = false
-        isStartupFastStartActive = false
-        didPromoteFromStandbyPrewarm = false
-        manualPreferredPeakBitRate = nil
-        lastRecordedAccessLogStallCount = 0
-        lastPlaybackFailureReason = nil
-        seekWarmupTask?.cancel()
-        seekWarmupTask = nil
-        resetSeekProtectionAndWatchdogs()
-        applyTargetAudioState()
-        onLoadingProgressChange?(0.18)
-        recordPrepareStage(source: source, stage: "start", startedAt: prepareStart)
-        publishPlaybackState(.preparing)
+        let generation = playbackGeneration &+ 1
+        resetPlaybackStateForPrepare(
+            source: source, generation: generation, startStage: "start", startedAt: prepareStart)
         let prepared: PreparedPlayerItem
         do {
             prepared = try await Self.makePlayerItem(source: source,

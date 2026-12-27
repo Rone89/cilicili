@@ -35,65 +35,28 @@ struct LiveRoomChatTimelineSnapshot: Equatable {
 
 @MainActor final class LiveRoomChatTimelineState: ObservableObject {
     @Published private(set) var snapshot: LiveRoomChatTimelineSnapshot
-    private let store: LiveDanmakuRenderStore
-    private let rotationState: LiveRotationSurfaceAlignmentState
-    private var cancellables = Set<AnyCancellable>()
-    private var publishTask: Task<Void, Never>?
-    private var defersUpdates = false
-    private var hasDeferredSnapshotUpdate = false
+    private var coalescer: DeferredSnapshotCoalescer<LiveRoomChatTimelineSnapshot>?
     init(store: LiveDanmakuRenderStore, rotationState: LiveRotationSurfaceAlignmentState) {
-        self.store = store
-        self.rotationState = rotationState
-        self.snapshot = LiveRoomChatTimelineSnapshot(store: store)
-        Publishers.MergeMany(
+        let initial = LiveRoomChatTimelineSnapshot(store: store)
+        self.snapshot = initial
+        let publisher = Publishers.MergeMany(
             store.$chatItemsRevision.map { _ in () }.eraseToAnyPublisher(),
             store.$isEnabled.map { _ in () }.eraseToAnyPublisher(),
             store.$connectionPhase.map { _ in () }.eraseToAnyPublisher(),
             store.$connectionError.map { _ in () }.eraseToAnyPublisher(),
             store.$isLoadingHistory.map { _ in () }.eraseToAnyPublisher(),
             store.$historyError.map { _ in () }.eraseToAnyPublisher()
-        ).sink { [weak self] in self?.schedulePublish() }.store(in: &cancellables)
+        ).eraseToAnyPublisher()
+        self.coalescer = DeferredSnapshotCoalescer(
+            initialSnapshot: initial,
+            changePublisher: publisher,
+            makeSnapshot: { LiveRoomChatTimelineSnapshot(store: store) },
+            onPublish: { [weak self] next in self?.snapshot = next },
+            onDeferred: { rotationState.recordChatDeferred() },
+            onFlush: { rotationState.recordChatFlush() }
+        )
     }
-    deinit { publishTask?.cancel() }
-    func setUpdatesDeferred(_ deferred: Bool) {
-        guard defersUpdates != deferred else { return }
-        defersUpdates = deferred
-        if !deferred {
-            publishTask?.cancel()
-            publishTask = nil
-            publishCurrentSnapshot()
-        }
-    }
-    private func schedulePublish() {
-        if defersUpdates {
-            markDeferredSnapshotUpdateIfNeeded()
-            return }
-        guard publishTask == nil else { return }
-        publishTask = Task { @MainActor [weak self] in
-            await Task.yield()
-            guard let self, !Task.isCancelled else { return }
-            self.publishTask = nil
-            self.publishCurrentSnapshot()
-        }
-    }
-    private func publishCurrentSnapshot() {
-        let nextSnapshot = LiveRoomChatTimelineSnapshot(store: store)
-        guard nextSnapshot != snapshot else {
-            hasDeferredSnapshotUpdate = false
-            return }
-        if defersUpdates {
-            markDeferredSnapshotUpdateIfNeeded()
-            return }
-        let hadDeferred = hasDeferredSnapshotUpdate
-        hasDeferredSnapshotUpdate = false
-        snapshot = nextSnapshot
-        if hadDeferred { rotationState.recordChatFlush() }
-    }
-    private func markDeferredSnapshotUpdateIfNeeded() {
-        guard !hasDeferredSnapshotUpdate else { return }
-        hasDeferredSnapshotUpdate = true
-        rotationState.recordChatDeferred()
-    }
+    func setUpdatesDeferred(_ deferred: Bool) { coalescer?.setUpdatesDeferred(deferred) }
 }
 
 struct LiveRoomShellContentView: View {
