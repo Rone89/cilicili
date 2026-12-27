@@ -177,6 +177,47 @@ final class SIDXParserTests: XCTestCase {
         XCTAssertEqual(references[1].startTime, 2.5, accuracy: 0.000_1)
         XCTAssertEqual(references[1].startTimeTicks, 2_500)
     }
+    @MainActor func testSkipsLeadingBoxWhenComputingAbsoluteMediaRange() throws {
+        let prefix = Data([0, 0, 0, 8] + "free".utf8)
+        let index = makeSIDX(timescale: 1_000, earliestPresentationTime: 0, firstOffset: 10,
+            references: [(size: 120, duration: 2_000)])
+        let references = try SIDXParser.parseReferences(from: prefix + index, sidxStartOffset: 100)
+        XCTAssertEqual(references.first?.range, HTTPByteRange(start: 162, endInclusive: 281))
+    }
+    @MainActor func testValidIndexDoesNotRetry() async throws {
+        let data = makeSIDX(timescale: 1000, earliestPresentationTime: 0, firstOffset: 0,
+            references: [(size: 20, duration: 1000)])
+        let refs = try await SIDXParser.resolveReferences(from: data,
+            indexRange: HTTPByteRange(start: 50, endInclusive: 93)) { _ in
+                XCTFail("Unexpected network retry")
+                throw CancellationError()
+            }
+        XCTAssertEqual(refs.first?.range.start, 94)
+    }
+    @MainActor func testTruncatedIndexRecoversFromShiftedWindowAndSkipsInvalidMarker() async throws {
+        let data = makeSIDX(timescale: 1000, earliestPresentationTime: 0, firstOffset: 5,
+            references: [(size: 20, duration: 1000)])
+        let prefix = Data([0, 0, 0, 2] + "sidx".utf8)
+        let refs = try await SIDXParser.resolveReferences(from: data.dropLast(),
+            indexRange: HTTPByteRange(start: 40_000, endInclusive: 40_042)) { window in
+                XCTAssertEqual(window, HTTPByteRange(start: 7232, endInclusive: 72_810))
+                return prefix + data
+            }
+        XCTAssertEqual(refs.first?.range.start, 7289)
+    }
+    @MainActor func testInvalidWindowFailsWithoutPartialSegmentList() async {
+        let data = makeSIDX(timescale: 1000, earliestPresentationTime: 0, firstOffset: 0,
+            references: [(size: 20, duration: 1000), (size: 30, duration: 1000)]).dropLast()
+        do {
+            _ = try await SIDXParser.resolveReferences(from: data,
+                indexRange: HTTPByteRange(start: 10, endInclusive: 64)) { window in
+                    XCTAssertEqual(window.start, 0)
+                    return data
+                }
+            XCTFail("Truncated index was accepted")
+        } catch PlayerEngineError.unsupportedMedia {
+        } catch { XCTFail("Unexpected error: \(error)") }
+    }
     private func makeSIDX(
         timescale: UInt32, earliestPresentationTime: UInt32, firstOffset: UInt32,
         references: [(size: UInt32, duration: UInt32)]

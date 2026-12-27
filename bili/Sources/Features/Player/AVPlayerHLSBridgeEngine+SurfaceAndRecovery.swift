@@ -102,6 +102,7 @@ extension AVPlayerHLSBridgeEngine {
         didAttemptInitialRecoveryFrameSeed = false
     }
     func resetSeekProtectionAndWatchdogs() {
+        seekWarmups.cancelAll()
         seekProtectionReleaseTask?.cancel()
         seekProtectionReleaseTask = nil
         seekProtectionTargetTime = nil
