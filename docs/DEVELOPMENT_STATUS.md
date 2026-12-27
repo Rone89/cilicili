@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1303`，已统一视频操作按钮的玻璃材质与图标视觉尺寸，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1304`，已恢复全屏时间与电量的玻璃胶囊，未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,10 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 全屏时间与电量（2026-12-27，Build 1304）
+- **实现**　`main` 本地提交 `60e63f12`，时间和电量共用非交互 Clear 胶囊，左右各 12 pt，与标题等高，无额外黑色衬底。投屏按钮保持独立。
+- **验证**　通用 iOS 模拟器 arm64 Debug 构建和 `git diff --check` 通过。未运行单测或截图验证，RCe2027 仍为 1303，待验全屏观感。
 
 ### 真机安装（2026-12-27，Build 1303）
 - **已安装**　`main` 基于 `e83cb4f7`（功能提交 `8e4ed123`）完成 Release 无签名构建，保留本机 Release 标识，经 `SKIP_BUILD=1 make device-install` 重签校验并安装。RCe2027 应用列表确认 2.2.4（1303）已原位升级 1301，另一份 1294 保留。
