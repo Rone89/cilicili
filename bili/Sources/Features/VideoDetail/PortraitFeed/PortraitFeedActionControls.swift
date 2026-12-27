@@ -399,7 +399,7 @@ struct PortraitFeedLandscapeFullscreenButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .biliPlayerLegibleClearGlass(interactive: true, in: Capsule())
+        .biliPlayerClearGlass(interactive: true, in: Capsule())
         .frame(minHeight: 44)
         .contentShape(Rectangle())
         .accessibilityLabel("全屏观看")
@@ -425,7 +425,7 @@ struct PortraitFeedPausedCenterPlayButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .biliPlayerLegibleClearGlass(interactive: true, in: Circle())
+        .biliPlayerClearGlass(interactive: true, in: Circle())
         .accessibilityLabel("继续播放")
         .accessibilityIdentifier("ui.player.portraitFeed.pausedResume")
     }

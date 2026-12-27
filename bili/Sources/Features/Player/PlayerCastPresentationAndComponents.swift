@@ -347,7 +347,7 @@ struct PlayerCastOverlayButton: View {
     }
 
     private var iconSize: CGFloat {
-        min(max((resolvedDiameter * 0.40).rounded(.toNearestOrEven), 13), max(metrics.iconSize - 1, 13))
+        PlayerControlIcon.pointSize("tv.badge.wifi", base: min(metrics.iconSize, resolvedDiameter * 0.46))
     }
 
     /// `tv.badge.wifi` carries a bottom-right badge; a subtle 0.25pt upward nudge keeps optical balance.
@@ -373,6 +373,7 @@ struct PlayerCastOverlayButton: View {
                 }
                 Image(systemName: "tv.badge.wifi")
                     .font(.system(size: iconSize, weight: .semibold))
+                    .imageScale(.medium)
                     .foregroundStyle(Color.white)
                     .offset(y: opticalVerticalOffset)
             }

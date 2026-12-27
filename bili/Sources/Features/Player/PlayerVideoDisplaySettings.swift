@@ -392,7 +392,7 @@ struct PlayerFullscreenScreenLockOverlay: View {
                 if shouldRenderButton {
                     Button(action: onToggleLock) {
                         Image(systemName: isLocked ? "lock.fill" : "lock.open")
-                            .font(.system(size: max(metrics.iconSize + 1, 15), weight: .semibold))
+                            .font(.system(size: metrics.iconSize, weight: .semibold))
                             .foregroundStyle(Color.white)
                             .frame(width: max(metrics.controlHeight, 40), height: max(metrics.controlHeight, 40))
                     }

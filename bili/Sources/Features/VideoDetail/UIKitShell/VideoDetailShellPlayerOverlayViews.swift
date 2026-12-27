@@ -1353,9 +1353,8 @@ private struct SurfaceOnlyUIKitSendDanmakuButton: UIViewRepresentable {
         var configuration = UIButton.Configuration.plain()
         configuration.baseForegroundColor = .white
         configuration.contentInsets = .zero
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
-            pointSize: metrics.iconSize, weight: .semibold)
-        configuration.image = UIImage(named: "DanmakuCompose")
+        configuration.image = UIImage(named: "DanmakuCompose", in: .main,
+            with: PlayerControlIcon.configuration("DanmakuCompose", base: metrics.iconSize))
         return configuration
     }
     @MainActor final class Coordinator {
@@ -1416,7 +1415,7 @@ private struct SurfaceOnlyUIKitMoreControlsButton: UIViewRepresentable {
         }
         iconView.image = UIImage(
             systemName: systemImageName,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: metrics.iconSize, weight: .semibold))
+            withConfiguration: PlayerControlIcon.configuration(systemImageName, base: metrics.iconSize))
     }
     private static let iconViewTag = 1_634_081
     final class Coordinator {
@@ -1457,7 +1456,7 @@ private struct VideoDetailLeadingMediaControlsGroup: View {
                     selectPlayVariant: selectPlayVariant)
                 Color.white.opacity(0.28).frame(width: 0.5, height: metrics.controlHeight * 0.44)
                 subtitleButton.frame(width: metrics.controlHeight, height: metrics.controlHeight)
-            }.padding(.horizontal, 4).biliPlayerLegibleClearGlass(interactive: true, in: Capsule())
+            }.padding(.horizontal, 4).biliPlayerClearGlass(interactive: true, in: Capsule())
                 .biliPlayerExpandedHitTarget(metrics: metrics)
         } else {
             HStack(spacing: metrics.controlSpacing) {
@@ -1469,7 +1468,7 @@ private struct VideoDetailLeadingMediaControlsGroup: View {
                 }
                 if showsSubtitle {
                     subtitleButton.frame(width: metrics.controlHeight, height: metrics.controlHeight)
-                        .biliPlayerLegibleClearGlass(interactive: true, in: Circle()).biliPlayerExpandedHitTarget(
+                        .biliPlayerClearGlass(interactive: true, in: Circle()).biliPlayerExpandedHitTarget(
                             metrics: metrics)
                 }
             }
@@ -1503,12 +1502,12 @@ private struct VideoDetailTrailingDanmakuAndMoreControlsGroup: View {
                     metrics: metrics, systemImageName: "gear", onPressBegan: onMorePressBegan,
                     onPressEnded: onMorePressEnded, action: onMoreAction
                 ).frame(width: metrics.controlHeight, height: metrics.controlHeight).accessibilityLabel("更多播放设置")
-            }.padding(.horizontal, 4).biliPlayerLegibleClearGlass(interactive: true, in: Capsule())
+            }.padding(.horizontal, 4).biliPlayerClearGlass(interactive: true, in: Capsule())
                 .biliPlayerExpandedHitTarget(metrics: metrics)
         } else {
             SurfaceOnlyUIKitSendDanmakuButton(metrics: metrics, action: onOpenDanmakuComposer).frame(
                 width: metrics.controlHeight, height: metrics.controlHeight
-            ).biliPlayerLegibleClearGlass(interactive: true, in: Circle()).biliPlayerExpandedHitTarget(metrics: metrics)
+            ).biliPlayerClearGlass(interactive: true, in: Circle()).biliPlayerExpandedHitTarget(metrics: metrics)
         }
     }
 }

@@ -389,9 +389,8 @@ import UIKit
         nativeInlineFullscreenButtonShowsExitIcon = showsExitIcon
         var config = button.configuration ?? UIButton.Configuration.plain()
         config.baseForegroundColor = .white
-        config.image = UIImage(
-            systemName: showsExitIcon ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
+        let symbol = showsExitIcon ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+        config.image = UIImage(systemName: symbol, withConfiguration: PlayerControlIcon.configuration(symbol, base: 16))
         button.configuration = config
         button.accessibilityLabel = showsExitIcon ? "退出全屏" : "全屏"
     }
@@ -487,7 +486,7 @@ import UIKit
         config.baseForegroundColor = .white
         config.image = UIImage(
             systemName: "arrow.down.right.and.arrow.up.left",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
+            withConfiguration: PlayerControlIcon.configuration("arrow.down.right.and.arrow.up.left", base: 16))
         button.configuration = config
         button.accessibilityLabel = "退出全屏"
         button.accessibilityIdentifier = "ui.player.nativeInlineExitFullscreenButton"
@@ -638,7 +637,7 @@ import UIKit
         let qualityGlassView = wrapInNativeMediaGlass(qualityButton)
         let sendDanmakuButton = makeNativeGlassControl(
             image: UIImage(
-                named: "DanmakuCompose", in: .main, with: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)),
+                named: "DanmakuCompose", in: .main, with: PlayerControlIcon.configuration("DanmakuCompose", base: 16)),
             accessibilityLabel: "发弹幕", accessibilityIdentifier: "ui.player.nativeSendDanmakuButton")
         sendDanmakuButton.addAction(UIAction { _ in onOpenDanmakuComposer() }, for: .primaryActionTriggered)
         let sendDanmakuGlassView = wrapInNativeMediaGlass(sendDanmakuButton)
@@ -699,16 +698,15 @@ import UIKit
         private func applyAdaptiveAppearance() {
             if UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled {
                 effect = nil
-                backgroundColor = UIColor.black.withAlphaComponent(0.78)
+                backgroundColor = UIColor.black.withAlphaComponent(PlayerClearGlassLegibilityPolicy.reducedTransparencyBackingOpacity)
                 layer.borderWidth = 0.75
-                layer.borderColor = UIColor.white.withAlphaComponent(0.32).cgColor
+                layer.borderColor = UIColor.white.withAlphaComponent(PlayerClearGlassLegibilityPolicy.reducedTransparencyBorderOpacity).cgColor
             } else {
                 backgroundColor = .clear
                 layer.borderWidth = 0
                 layer.borderColor = nil
                 let glassEffect = UIGlassEffect(style: .clear)
                 glassEffect.isInteractive = true
-                glassEffect.tintColor = UIColor.black.withAlphaComponent(0.20)
                 effect = glassEffect
             }
         }
@@ -751,7 +749,7 @@ import UIKit
     ) -> UIButton {
         makeNativeGlassControl(
             image: UIImage(
-                systemName: systemImage, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)),
+                systemName: systemImage, withConfiguration: PlayerControlIcon.configuration(systemImage, base: 16)),
             accessibilityLabel: accessibilityLabel, accessibilityIdentifier: accessibilityIdentifier)
     }
     private static func makeNativeGlassControl(
@@ -804,7 +802,7 @@ import UIKit
             self.isFullScreen = isFullScreen
             let platterHeight: CGFloat = isFullScreen ? 44 : 38
             let spacing: CGFloat = isFullScreen ? 10 : 8
-            let symbolConfiguration = UIImage.SymbolConfiguration(pointSize: isFullScreen ? 17 : 15, weight: .medium)
+            let iconSize: CGFloat = isFullScreen ? 18 : 16
             containerEffect.spacing = spacing
             stackView.spacing = spacing
             qualityHeightConstraint.constant = platterHeight
@@ -813,10 +811,10 @@ import UIKit
             optionsWidthConstraint.constant = platterHeight
             optionsHeightConstraint.constant = platterHeight
             var dmConfig = sendDanmakuButton.configuration ?? UIButton.Configuration.plain()
-            dmConfig.image = UIImage(named: "DanmakuCompose", in: .main, with: symbolConfiguration)
+            dmConfig.image = UIImage(named: "DanmakuCompose", in: .main, with: PlayerControlIcon.configuration("DanmakuCompose", base: iconSize))
             sendDanmakuButton.configuration = dmConfig
             var optConfig = optionsButton.configuration ?? UIButton.Configuration.plain()
-            optConfig.image = UIImage(systemName: "gear", withConfiguration: symbolConfiguration)
+            optConfig.image = UIImage(systemName: "gear", withConfiguration: PlayerControlIcon.configuration("gear", base: iconSize))
             optionsButton.configuration = optConfig
         }
     }

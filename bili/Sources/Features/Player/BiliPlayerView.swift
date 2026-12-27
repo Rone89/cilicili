@@ -363,7 +363,9 @@ private struct BiliPlayerViewContent: View {
             showsRateChoices = false
             isMoreControlsPresented = true
         } label: {
-            Image(systemName: "gear").font(.system(size: metrics.iconSize + 3, weight: .semibold))
+            Image(systemName: "gear")
+                .font(.system(size: PlayerControlIcon.pointSize("gear", base: metrics.iconSize), weight: .semibold))
+                .imageScale(.medium)
                 .foregroundStyle(.white).frame(width: metrics.controlHeight, height: metrics.controlHeight)
         }.biliPlayerCompactGlassCircle(metrics: metrics).accessibilityLabel("更多播放设置")
             .accessibilityIdentifier("ui.player.more")

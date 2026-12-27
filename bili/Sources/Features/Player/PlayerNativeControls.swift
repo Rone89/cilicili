@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 nonisolated enum PlayerHardwareKeyboardCommand: String, CaseIterable, Equatable, Sendable {
     case togglePlayPause
@@ -29,6 +30,28 @@ nonisolated enum PlayerHardwareKeyboardPolicy {
             return min(max(raw, 0), duration)
         }
         return max(raw, 0)
+    }
+}
+
+/// Match optical bounds across filled, outlined and custom symbols without resizing their hit targets.
+nonisolated enum PlayerControlIcon {
+    static func pointSize(_ symbol: String, base: CGFloat) -> CGFloat {
+        let scale: CGFloat
+        switch symbol {
+        case "play.fill": scale = 1.10
+        case "pause.fill": scale = 1.14
+        case "arrow.up.left.and.arrow.down.right", "arrow.down.right.and.arrow.up.left": scale = 1.08
+        case "gear": scale = 0.90
+        case "DanmakuCompose", "captions.bubble", "captions.bubble.fill", "text.bubble", "text.bubble.fill":
+            scale = 0.94
+        case "tv.badge.wifi", "rectangle.portrait.rotate": scale = 0.82
+        default: scale = 1
+        }
+        return (base * scale * 2).rounded() / 2
+    }
+
+    static func configuration(_ symbol: String, base: CGFloat) -> UIImage.SymbolConfiguration {
+        UIImage.SymbolConfiguration(pointSize: pointSize(symbol, base: base), weight: .semibold, scale: .medium)
     }
 }
 
@@ -249,7 +272,8 @@ struct PlayerNativeGlassIconButton: View {
     let action: () -> Void
     @ViewBuilder var body: some View {
         let icon = Image(systemName: systemName)
-            .font(.system(size: metrics.iconSize, weight: .semibold))
+            .font(.system(size: PlayerControlIcon.pointSize(systemName, base: metrics.iconSize), weight: .semibold))
+            .imageScale(.medium)
             .frame(width: metrics.controlHeight, height: metrics.controlHeight)
         let btn = Button(action: action) {
             if usesSymbolReplaceTransition && !reduceMotion {
@@ -341,7 +365,7 @@ struct PlayerPortraitFeedEntryButton: View {
             action()
         } label: {
             PlayerPortraitFeedEntrySymbol(
-                width: (metrics.iconSize * 0.92).rounded(), height: (metrics.iconSize * 1.2).rounded()
+                width: (metrics.iconSize * 0.80).rounded(), height: metrics.iconSize
             ).frame(width: metrics.controlHeight, height: metrics.controlHeight)
                 .biliLiquidGlassForeground(shadowOpacity: 0.20)
         }.biliPlayerCompactGlassCircle(metrics: metrics)
@@ -367,7 +391,7 @@ struct PlayerPortraitFeedEntrySymbol: View {
             path.move(to: CGPoint(x: arm, y: height))
             path.addLine(to: CGPoint(x: 0, y: height))
             path.addLine(to: CGPoint(x: 0, y: height - arm))
-        }.stroke(style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+        }.stroke(style: StrokeStyle(lineWidth: height * 0.12, lineCap: .round, lineJoin: .round))
             .frame(width: width, height: height).accessibilityHidden(true)
     }
 }

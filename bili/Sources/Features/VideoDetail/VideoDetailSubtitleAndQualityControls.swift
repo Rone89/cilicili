@@ -476,9 +476,8 @@ struct VideoDetailSubtitleControlButton: UIViewRepresentable {
         var configuration = UIButton.Configuration.plain()
         configuration.baseForegroundColor = .white
         configuration.contentInsets = .zero
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
-            pointSize: metrics.iconSize, weight: .semibold)
-        configuration.image = UIImage(systemName: symbolName)
+        configuration.image = UIImage(systemName: symbolName,
+            withConfiguration: PlayerControlIcon.configuration(symbolName, base: metrics.iconSize))
         button.configuration = configuration
     }
     @MainActor final class Coordinator {

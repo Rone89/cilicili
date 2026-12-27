@@ -265,7 +265,7 @@ struct PortraitFeedBottomToolbar: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .biliPlayerLegibleClearGlass(interactive: true, in: Circle())
+                .biliPlayerClearGlass(interactive: true, in: Circle())
                 .accessibilityLabel("返回")
                 .accessibilityIdentifier("ui.player.portraitFeed.back")
 
@@ -306,7 +306,7 @@ struct PortraitFeedBottomToolbar: View {
                 .padding(.horizontal, 6)
                 .frame(maxWidth: .infinity)
                 .frame(height: height)
-                .biliPlayerLegibleClearGlass(interactive: true, in: Capsule())
+                .biliPlayerClearGlass(interactive: true, in: Capsule())
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("ui.player.portraitFeed.interactionToolbar")
             }

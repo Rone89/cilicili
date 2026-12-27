@@ -15,6 +15,30 @@ import XCTest
         }
         super.tearDown()
     }
+    func testPlaybackIconsHaveComparableVisibleBounds() throws {
+        for name in ["play.fill", "pause.fill", "gear", "arrow.down.right.and.arrow.up.left",
+                     "arrow.up.left.and.arrow.down.right", "captions.bubble", "captions.bubble.fill", "DanmakuCompose",
+                     "tv.badge.wifi", "lock.fill", "lock.open", "rectangle.portrait.rotate", "text.bubble"] {
+            let config = PlayerControlIcon.configuration(name, base: PlayerNativeControlMetrics.portrait.iconSize)
+            let icon = try XCTUnwrap(UIImage(systemName: name, withConfiguration: config)
+                ?? UIImage(named: name, in: .main, with: config))
+            let context = try XCTUnwrap(CGContext(data: nil, width: 160, height: 160, bitsPerComponent: 8, bytesPerRow: 160,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue))
+            context.scaleBy(x: 4, y: 4)
+            UIGraphicsPushContext(context)
+            icon.draw(at: CGPoint(x: 5, y: 5))
+            UIGraphicsPopContext()
+            let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            let pixels = (0..<25600).filter { bytes[$0] > 80 }
+            let x = pixels.map { $0 % 160 }
+            let width = try XCTUnwrap(x.max()) - XCTUnwrap(x.min()) + 1
+            let height = try XCTUnwrap(pixels.last) / 160 - XCTUnwrap(pixels.first) / 160 + 1
+            // The cast badge and rotate arrows extend beyond the main glyph.
+            let extent = CGFloat(max(width, height)) / 4
+            let limit: CGFloat = ["tv.badge.wifi", "rectangle.portrait.rotate"].contains(name) ? 19.5 : 17
+            XCTAssertTrue((13.5...limit).contains(extent), "\(name) has visible extent \(extent) pt")
+        }
+    }
     func testFullscreenTargetOrientationFollowsContentAspect() {
         XCTAssertEqual(
             NativeFullscreenOrientationLease.fullscreenTargetOrientation(
@@ -219,6 +243,13 @@ import XCTest
         XCTAssertGreaterThan(qualityQuickButton.bounds.height, 10)
         XCTAssertEqual(qualityQuickButton.overrideUserInterfaceStyle, .dark)
         XCTAssertEqual(qualityQuickButton.traitCollection.userInterfaceStyle, .dark)
+        let preview = UIGraphicsImageRenderer(bounds: surfaceHost.bounds).image { _ in
+            surfaceHost.drawHierarchy(in: surfaceHost.bounds, afterScreenUpdates: true)
+        }
+        let attachment = XCTAttachment(image: preview, quality: .original)
+        attachment.name = "Player controls"
+        attachment.lifetime = .keepAlways
+        add(attachment)
         let qualityFrameInOverlay = qualityQuickButton.convert(qualityQuickButton.bounds, to: overlayHosting.view)
         XCTAssertGreaterThan(qualityFrameInOverlay.midY, overlayHosting.view.bounds.midY)
         let qualityCenterInBridge = qualityQuickButton.convert(
