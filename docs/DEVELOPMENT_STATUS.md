@@ -18,6 +18,7 @@
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
 
 ### 复核（2026-12-27：第十轮优化及 Build 1294 全量单测）
+- **接续归档**　已核对本地备份与工作区内容完全一致，主仓 `main` 从 `49a1acd6` 快进至原审查提交 `e3926778`，确认 Git 可写。此次归档仅涉及文档，沿用下列测试结论，未重新构建、安装或推送。
 - **范围**　`main`，对照 Build 1282（`76f7c5d1`）与 Build 1294（功能提交 `ddb644dd`，审查基线 `49a1acd6`）。本轮仅更新交接记录，未改产品代码、构建号或真机安装。排除 `App/UITestFixtures` 后，生产 Swift 文件中 ≥2,000 行的由 7 个降到 0 个，≥1,800 行的仍有 10 个。原 241 个 `LibraryStore` 的 `cc.bili.*` 字符串键均保留，新增锁定倍速提醒键。
 - **实跑**　经本轮授权使用 iPhone Duo（iOS 27.1）串行运行 Build 1294 的 `biliTests`，2,434 项中 2,433 通过、1 项 iPad 专用跳过、0 失败。全量执行 `RootTabBarVisibilityTests.testDuoInnerLandscapeVideoDetailPushStaysPresentedAndRestoresTabBarOnReturn` 时出现 3 条视图更新期发布日志（xcresult 合并为 1 项告警），单独复跑 5/5 通过且未复现告警。结果见本机 `build/logs/review-1294-full-duo.xcresult` 与 `build/logs/review-1294-duo-root-repeat.xcresult`。历史 Release 日志仍有 6 条 Swift 弃用告警。
 - **隔离复现，待修复**　用源码中的方法和模拟依赖在 Mac 上对照执行。① `BiliPlayerLifecycleHost.swift` 中 A 的 `handleAppear` 排队后，同轮切到 B，若 A 尚未终止且希望自动播放，旧回调会重新绑定 A 并请求播放。Build 1282 对照最终仍绑定 B。② `VideoSurfaceView` 和 `DirectUIKitPlayerSurfaceHostView` 的画中画同步先按当前值短路，同轮开→关或关→开时旧请求会覆盖最终值。建议补充切换、销毁和连续反向设置测试，再为延迟任务加失效检查。
