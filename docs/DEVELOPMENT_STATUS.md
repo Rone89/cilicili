@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1289`，已完成第十轮 P0（Build `1283`–`1285`）、P2 重复代码合并（Build `1286`–`1287`）与 P3 两座超大文件拆分（Build `1288`–`1289`），未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1291`，已完成第十轮 P0（Build `1283`–`1285`）、P2 去重（Build `1286`–`1287`）与四座超大文件拆分（Build `1288`–`1291`），未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,13 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-27：第十轮详情页两大壳体拆分 `VideoDetailShellContentView` 与 `PortraitFeedViews`，Build 1290 – 1291）
+- **分支与提交**　`main`，基于 `a9e5ea57` 完成两批无损拆分本地提交（由主代理全程直接开发与验收，未推送远端）：
+  - **`5fca9970`（Build `1290`）**：将 2,283 行的 `VideoDetailShellContentView.swift` 拆分为 6 个 `< 525` 行职责文件——`VideoDetailPausedHeaderAndSheetDriver.swift`（434）、`VideoDetailPausedCollapsedBar.swift`（372）、`VideoDetailNestedSheetChrome.swift`（522）、`VideoDetailShellContentView.swift`（262）、`VideoDetailSplitColumnPanes.swift`（390）、`VideoDetailSplitColumnOverlays.swift`（320）。
+  - **`3db65ad8`（Build `1291`）**：将 2,177 行的 `PortraitFeedViews.swift` 拆分为 5 个 `< 490` 行职责文件——`PortraitFeedChromePolicyAndModels.swift`（487）、`PortraitFeedTopToolbarAndChrome.swift`（459）、`PortraitFeedActionControls.swift`（437）、`PortraitFeedMetadataAndBottomToolbar.swift`（396）、`PortraitFeedViews.swift`（412）。
+- **已验证**　两批均通过 arm64 模拟器 Release `build` 与 Debug `build-for-testing`（全仓 Release 仍仅剩 6 条既有 API 弃用告警，11 个拆分文件 **0 警告**）；`iPhone Duo`（iOS 27.1）串行实跑：Build `1290` 4 套详情页壳体关联单测 **142/142 通过**，Build `1291` 3 套竖屏流与竖屏播放关联单测 **108/108 通过**（**0 失败、0 视图更新期发布警告**）。全仓 `>= 2000` 行生产文件已由 7 个降至 **3 个**（`PlayerRenderingEngine`、`HomeFeedNativeCollectionViewCells`、`VideoDetailSwiftUIContainer`）。
+- **待办**　Build `1291` 尚未安装至真机 `RCe2027` 验收（当前真机为 Build `1285`）；可继续收尾最后 3 个 `>= 2000` 行生产大文件或先安装真机实测。
 
 ### 本轮更新（2026-12-27：第十轮 P3 超大文件拆分 `AccountLibraryManagement` 与 `PerformanceServices`，Build 1288 – 1289）
 - **分支与提交**　`main`，基于 `b9a189aa` 完成两批无损按域拆分本地提交（由主代理直接开发与验收，未推送远端）：
