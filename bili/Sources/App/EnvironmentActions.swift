@@ -155,3 +155,22 @@ typealias EnvironmentQuery<Output> = EnvironmentHandler<Void, Output>
         openAppURLSlot.update(openAppURL)
     }
 }
+
+/// The registry must live outside RootTabView because its handlers capture that view.
+struct RootRoutingEnvironment: ViewModifier {
+    @State private var routingActions = RootRoutingActionRegistry()
+    let configure: (RootRoutingActionRegistry) -> Void
+
+    func body(content: Content) -> some View {
+        configure(routingActions)
+        return content.environment(\.openVideoAction, routingActions.openVideo).environment(
+            \.openLiveRoomAction, routingActions.openLiveRoom
+        ).environment(
+            \.prewarmLiveRoomAction, routingActions.prewarmLiveRoom
+        ).environment(
+            \.prewarmVideoRouteAction, routingActions.prewarmVideoRoute
+        ).environment(\.openPgcSeasonRouteAction, routingActions.openPgcSeasonRoute).environment(
+            \.openVideoOwnerRouteAction, routingActions.openVideoOwnerRoute
+        ).environment(\.openAppURLAction, routingActions.openAppURL)
+    }
+}

@@ -59,6 +59,28 @@ final class P0ViewUpdateAndEnvironmentActionTests: XCTestCase {
         XCTAssertTrue(query.action())
     }
 
+    @MainActor func testUnmountingRootRoutingEnvironmentReleasesRegistry() async throws {
+        weak var registry: RootRoutingActionRegistry?
+        var retainedHandle: EnvironmentAction<URL>?
+        do {
+            let root = RootTabView()
+            let host = Color.clear.modifier(RootRoutingEnvironment { actions in
+                root.configureRoutingActions(actions)
+                registry = actions
+                retainedHandle = actions.openAppURL
+            })
+            let (window, tearDown) = try makeHostedWindow(rootView: host)
+            XCTAssertNotNil(window.rootViewController)
+            XCTAssertNotNil(registry)
+            tearDown()
+        }
+        for _ in 0..<20 where registry != nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNotNil(retainedHandle)
+        XCTAssertNil(registry)
+    }
+
     @MainActor func testRootRoutingActionRegistryPreservesHandleIdentityAcrossUpdates() {
         let registry = RootRoutingActionRegistry()
         let openVideoHandle = registry.openVideo

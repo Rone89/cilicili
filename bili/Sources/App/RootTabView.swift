@@ -131,7 +131,6 @@ struct RootTabView: View {
     @State var mineSearchQuery = ""
     @FocusState var isMineSearchFocused: Bool
     @State var homeActionStore = HomeFeedScreenActionStore()
-    @State private var routingActions = RootRoutingActionRegistry()
     @State var didConsumeStartupVideo = false
     @State var didConsumeStartupLiveRoom = false
     @State var didConsumeStartupUploader = false
@@ -218,15 +217,6 @@ struct RootTabView: View {
             isPadDisplay: isPadDisplay, hidesPlaybackStatusBar: hidesPlaybackStatusBar)
         let hidesGlobalHomeIndicator = AdaptiveLayoutPolicy.shouldHideRootBrowsingHomeIndicator(
             hidesPlaybackStatusBar: hidesPlaybackStatusBar)
-        routingActions.update(
-            openVideo: openVideo,
-            openLiveRoom: openLiveRoom,
-            prewarmLiveRoom: beginLiveRoomPreload,
-            prewarmVideoRoute: beginPlaybackPreload,
-            openPgcSeasonRoute: openPgcSeasonRoute,
-            openVideoOwnerRoute: openVideoOwnerRoute,
-            openAppURL: openAppURL
-        )
         return rootTabBar.nativeBottomScrollEdgeBlur().overlay {
             if showsColdLaunchPortraitCurtain {
                 PortraitFeedColdLaunchCurtain()
@@ -290,15 +280,7 @@ struct RootTabView: View {
                     hidesHomeIndicator: hidesGlobalHomeIndicator
                 ).frame(width: 0, height: 0).allowsHitTesting(false)
             }
-        }.environment(\.openVideoAction, routingActions.openVideo).environment(
-            \.openLiveRoomAction, routingActions.openLiveRoom
-        ).environment(
-            \.prewarmLiveRoomAction, routingActions.prewarmLiveRoom
-        ).environment(
-            \.prewarmVideoRouteAction, routingActions.prewarmVideoRoute
-        ).environment(\.openPgcSeasonRouteAction, routingActions.openPgcSeasonRoute).environment(
-            \.openVideoOwnerRouteAction, routingActions.openVideoOwnerRoute
-        ).environment(\.openAppURLAction, routingActions.openAppURL).environment(
+        }.modifier(RootRoutingEnvironment(configure: configureRoutingActions)).environment(
             \.appThemeTintColor, rootSettings.appTintColor
         )
             .environment(\.appThemeTintFillColor, rootSettings.appTintFillColor).environment(
@@ -436,6 +418,18 @@ struct RootTabView: View {
     private var usesBottomCompactTabBarOnPad: Bool {
         RootTabBarPlacementPolicy.usesCompactBottomTabBar(userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
     }
+    func configureRoutingActions(_ routingActions: RootRoutingActionRegistry) {
+        routingActions.update(
+            openVideo: openVideo,
+            openLiveRoom: openLiveRoom,
+            prewarmLiveRoom: beginLiveRoomPreload,
+            prewarmVideoRoute: beginPlaybackPreload,
+            openPgcSeasonRoute: openPgcSeasonRoute,
+            openVideoOwnerRoute: openVideoOwnerRoute,
+            openAppURL: openAppURL
+        )
+    }
+
     private var rootTabBar: some View {
         let rootSettings = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
         let appTintColor = rootSettings.appTintColor
