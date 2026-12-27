@@ -581,7 +581,7 @@ struct VideoDetailActionStrip: View, Equatable {
             if usesWideOwnerStrip {
                 wideOwnerCapsuleStrip(usesPlain: usesPlain, showsCounts: effectiveShowsCounts)
             } else {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: VideoDetailSummarySpacingPolicy.compactOwnerToActions) {
                     if hasOwner {
                         compactCreatorIdentityRow
                     }

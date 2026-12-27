@@ -1055,8 +1055,9 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
         }
         XCTAssertFalse(actionsCell.clipsToBounds)
         XCTAssertFalse(actionsCell.contentView.clipsToBounds)
-        // Compact portrait now renders dedicated creator identity row (44pt) + 12pt spacing + 4 circular actions (44pt).
-        let expectedCompactHeight = VideoDetailActionStrip.Metrics.rowHeight * 2 + 12
+        // Compact portrait renders dedicated creator identity row (44pt) + calibrated spacing + 4 circular actions (44pt).
+        let expectedCompactHeight =
+            VideoDetailActionStrip.Metrics.rowHeight * 2 + VideoDetailSummarySpacingPolicy.compactOwnerToActions
         XCTAssertEqual(actionsCell.frame.height, expectedCompactHeight, accuracy: 1)
 
         func collectViews(in view: UIView) -> [UIView] {

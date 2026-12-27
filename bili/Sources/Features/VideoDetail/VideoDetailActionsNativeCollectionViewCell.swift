@@ -141,7 +141,7 @@ struct VideoDetailNativeActionsLayout {
         let ownerTextBlockHeight =
             ceil(subheadlineSemiboldFont.lineHeight) + (hasSubtitle ? (2 + ceil(captionFont.lineHeight)) : 0)
         let wideOwnerRowHeight = max(rowHeight, ownerTextBlockHeight + 8)
-        let compactOwnerActionSpacing: CGFloat = 12
+        let compactOwnerActionSpacing = VideoDetailSummarySpacingPolicy.compactOwnerToActions
         let hasOwner = owner != nil
         let compactOwnerRowHeight: CGFloat = {
             guard hasOwner else { return 0 }

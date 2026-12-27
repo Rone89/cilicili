@@ -122,9 +122,10 @@ nonisolated enum VideoDetailSummaryBlockID: Int, Hashable, Sendable {
 nonisolated enum VideoDetailSummarySpacingPolicy {
     static let titleToMetadata: CGFloat = 6
     static let metadataToInlineDescription: CGFloat = 10
-    static let infoToActions: CGFloat = 16
+    static let infoToActions: CGFloat = 10
+    static let compactOwnerToActions: CGFloat = 14
     static let actionsToDescription: CGFloat = 16
-    static let overviewToCard: CGFloat = 18
+    static let overviewToCard: CGFloat = 16
     static let cardToCard: CGFloat = 12
     static let noticeTopSpacing: CGFloat = 12
     static let defaultBlockSpacing: CGFloat = PlaybackDetailContentMetrics.spacing
