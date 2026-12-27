@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1287`，已完成第十轮 P0（Build `1283`–`1285`）与 P2 全部两批重复代码合并（Build `1286`–`1287`），未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1289`，已完成第十轮 P0（Build `1283`–`1285`）、P2 重复代码合并（Build `1286`–`1287`）与 P3 两座超大文件拆分（Build `1288`–`1289`），未推送远端；本地远端跟踪引用 `origin/main` 为 `97ea26d0` 对应 Build `1167`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,13 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-27：第十轮 P3 超大文件拆分 `AccountLibraryManagement` 与 `PerformanceServices`，Build 1288 – 1289）
+- **分支与提交**　`main`，基于 `b9a189aa` 完成两批无损按域拆分本地提交（由主代理直接开发与验收，未推送远端）：
+  - **`50886f12`（Build `1288`）**：将全仓第一大文件 `AccountLibraryManagement.swift`（2,322 行）拆分为 5 个职责文件（均 `< 535` 行）——`AccountLibraryModelsAndPolicies.swift`（501）、`AccountLibrarySharedComponents.swift`（376）、`AccountLibraryManagement.swift`（462）、`AccountLibraryListPage.swift`（460）、`FavoriteFolderPagesAndManagement.swift`（531）。
+  - **`2545f3e6`（Build `1289`）**：将 2,231 行的 `PerformanceServices.swift`（巨型 `actor VideoPreloadCenter`）无损拆分为 5 个职责文件（均 `< 550` 行）——`PerformanceServices.swift`（459）、`VideoPreloadCenter+PlayURLAndDetail.swift`（505）、`VideoPreloadCenter+WebpagePGCAndHistory.swift`（329）、`VideoPreloadCenter+MediaWarmup.swift`（549）、`VideoPreloadCenter+RelatedPrefetch.swift`（419）。
+- **已验证**　两批均通过通用 iOS Simulator Release `build` 与 Debug `build-for-testing`（全仓 Release 仍仅剩 6 条既有 API 弃用告警，10 个拆分文件 **0 警告**）；`iPhone Duo`（iOS 27.1）串行实跑：Build `1288` 5 套 `AccountLibrary` 关联单测 **39/39 通过**，Build `1289` 5 套 `VideoPreloadCenter` 关联单测 **144/144 通过**（**0 失败、0 视图更新期发布警告**）。全仓 `>= 2000` 行文件已由 8 个降至 6 个（其中 1 个为 `#if DEBUG` 测试夹具）。
+- **待办**　Build `1289` 尚未安装至真机 `RCe2027` 验收（当前真机为 Build `1285`）；剩余 5 个生产 `>= 2000` 行超大文件集中在详情页（`VideoDetailShellContentView`、`PortraitFeedViews`、`VideoDetailSwiftUIContainer`）、播放器（`PlayerRenderingEngine`）与首页卡片（`HomeFeedNativeCollectionViewCells`）。
 
 ### 本轮更新（2026-12-27：第十轮 P2-A/P2-B 全仓重复代码合并，Build 1286 – 1287）
 - **分支与提交**　`main`，基于 `3dfb6c1e` 完成两批本地提交（均由 `Gemini Helium (XHigh)` 子代理开发、主代理独立审查与回归验收，未推送远端）：
