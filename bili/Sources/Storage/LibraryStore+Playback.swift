@@ -23,6 +23,8 @@ import Observation
     var playbackNetworkAddressFamilyPreference: PlaybackNetworkAddressFamilyPreference = .automatic
     var prefersBackupAudioURL = false
     var playbackCDNProbeSnapshot: PlaybackCDNProbeSnapshot?
+    var playbackCDNProbeSnapshotsByContext: [String: PlaybackCDNProbeSnapshot] = [:]
+    var temporarilyAvoidedPlaybackCDNPreferences: [PlaybackCDNPreference: Date] = [:]
 
     @ObservationIgnored let playbackStreamSourcePreferenceSubject =
         CurrentValueSubject<PlaybackStreamSourcePreference, Never>(LibraryStore.defaultPlaybackStreamSourcePreference)
@@ -62,7 +64,7 @@ extension LibraryStore {
     var automaticPlaybackCDNRecommendation: PlaybackCDNPreference? { playbackCDNRecommendation(allowExpired: true) }
     var activePlaybackCDNAvoidanceDescription: String? {
         let now = Date()
-        let active = temporarilyAvoidedPlaybackCDNPreferences.filter { $0.value > now }.sorted {
+        let active = playbackState.temporarilyAvoidedPlaybackCDNPreferences.filter { $0.value > now }.sorted {
             $0.value != $1.value ? $0.value < $1.value : $0.key.title < $1.key.title
         }
         guard !active.isEmpty else { return nil }
@@ -70,7 +72,7 @@ extension LibraryStore {
             .joined(separator: "、")
     }
     var playbackCDNProbeSnapshotForCurrentContext: PlaybackCDNProbeSnapshot? {
-        playbackCDNProbeSnapshotsByContext[currentPlaybackCDNProbeContextKey]
+        playbackState.playbackCDNProbeSnapshotsByContext[currentPlaybackCDNProbeContextKey]
     }
     var recentPlaybackCDNProbeVideo: PlaybackCDNProbeVideo? {
         ensurePlaybackProgressLoaded()
@@ -231,13 +233,13 @@ extension LibraryStore {
         _ preference: PlaybackCDNPreference, duration: TimeInterval = 10 * 60
     ) -> Bool {
         guard playbackCDNPreference == .automatic, preference.isManualHost else { return false }
-        temporarilyAvoidedPlaybackCDNPreferences[preference] = Date().addingTimeInterval(max(30, duration))
+        playbackState.temporarilyAvoidedPlaybackCDNPreferences[preference] = Date().addingTimeInterval(max(30, duration))
         objectWillChange.send()
         return true
     }
     func setPlaybackCDNProbeSnapshot(_ snapshot: PlaybackCDNProbeSnapshot?) {
         let contextKey = currentPlaybackCDNProbeContextKey
-        let previousSnapshot = playbackCDNProbeSnapshotsByContext[contextKey]
+        let previousSnapshot = playbackState.playbackCDNProbeSnapshotsByContext[contextKey]
         let currentPreference = previousSnapshot?.recommendedPreference
             ?? previousSnapshot?.actionableResults.first?.preference
         let keepsCurrentRecommendation = playbackCDNPreference == .automatic
@@ -247,14 +249,14 @@ extension LibraryStore {
                 previous: previousSnapshot, keepsCurrentRecommendation: keepsCurrentRecommendation)
             : snapshot
         updateValue(playbackState, \.playbackCDNProbeSnapshot, stabilized)
-        playbackCDNProbeSnapshotsByContext[contextKey] = stabilized
+        playbackState.playbackCDNProbeSnapshotsByContext[contextKey] = stabilized
         if let stabilized, let data = try? JSONEncoder.bili.encode(stabilized) {
             userDefaults.set(data, forKey: Self.playbackCDNProbeSnapshotKey)
         } else if stabilized == nil {
             userDefaults.removeObject(forKey: Self.playbackCDNProbeSnapshotKey)
         }
-        if !playbackCDNProbeSnapshotsByContext.isEmpty,
-            let data = try? JSONEncoder.bili.encode(playbackCDNProbeSnapshotsByContext)
+        if !playbackState.playbackCDNProbeSnapshotsByContext.isEmpty,
+            let data = try? JSONEncoder.bili.encode(playbackState.playbackCDNProbeSnapshotsByContext)
         {
             userDefaults.set(data, forKey: Self.playbackCDNProbeSnapshotsByContextKey)
         } else {
@@ -262,7 +264,7 @@ extension LibraryStore {
         }
     }
     func syncPlaybackCDNProbeSnapshotForCurrentContext() {
-        let currentSnapshot = playbackCDNProbeSnapshotsByContext[currentPlaybackCDNProbeContextKey]
+        let currentSnapshot = playbackState.playbackCDNProbeSnapshotsByContext[currentPlaybackCDNProbeContextKey]
         updateValue(playbackState, \.playbackCDNProbeSnapshot, currentSnapshot)
     }
     private func playbackCDNRecommendation(allowExpired: Bool) -> PlaybackCDNPreference? {
@@ -276,16 +278,16 @@ extension LibraryStore {
         }.first { !isPlaybackCDNTemporarilyAvoided($0) }
     }
     private func isPlaybackCDNTemporarilyAvoided(_ preference: PlaybackCDNPreference, now: Date = Date()) -> Bool {
-        (temporarilyAvoidedPlaybackCDNPreferences[preference] ?? .distantPast) > now
+        (playbackState.temporarilyAvoidedPlaybackCDNPreferences[preference] ?? .distantPast) > now
     }
     private func clearTemporaryPlaybackCDNAvoidance() {
-        guard !temporarilyAvoidedPlaybackCDNPreferences.isEmpty else { return }
-        temporarilyAvoidedPlaybackCDNPreferences.removeAll()
+        guard !playbackState.temporarilyAvoidedPlaybackCDNPreferences.isEmpty else { return }
+        playbackState.temporarilyAvoidedPlaybackCDNPreferences.removeAll()
         objectWillChange.send()
     }
     private func clearPlaybackCDNProbeSnapshots() {
         updateValue(playbackState, \.playbackCDNProbeSnapshot, nil)
-        playbackCDNProbeSnapshotsByContext.removeAll()
+        playbackState.playbackCDNProbeSnapshotsByContext.removeAll()
         userDefaults.removeObject(forKey: Self.playbackCDNProbeSnapshotKey)
         userDefaults.removeObject(forKey: Self.playbackCDNProbeSnapshotsByContextKey)
     }

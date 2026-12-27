@@ -20,6 +20,36 @@ final class LibraryStoreObservationIsolationTests: XCTestCase {
         return (LibraryStore(userDefaults: defaults), defaults, suiteName)
     }
 
+    @MainActor func testCDNProbeAndAvoidanceInvalidateTheirOwnReaders() {
+        let (store, defaults, suite) = makeIsolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let probes = ChangeCounter()
+        let avoidance = ChangeCounter()
+        withObservationTracking {
+            _ = store.playbackCDNProbeSnapshotForCurrentContext
+        } onChange: { probes.increment() }
+        withObservationTracking {
+            _ = store.activePlaybackCDNAvoidanceDescription
+        } onChange: { avoidance.increment() }
+
+        store.setDefaultPlaybackRate(1.5)
+        XCTAssertEqual(probes.value, 0)
+        let snapshot = PlaybackCDNProbeSnapshot(probedAt: Date(), recommendedPreference: nil, results: [])
+        store.setPlaybackCDNProbeSnapshot(snapshot)
+        XCTAssertEqual(probes.value, 1)
+        XCTAssertEqual(avoidance.value, 0)
+        XCTAssertTrue(store.temporarilyAvoidAutomaticPlaybackCDN(.ali))
+        XCTAssertEqual(avoidance.value, 1)
+        XCTAssertNotNil(store.activePlaybackCDNAvoidanceDescription)
+
+        withObservationTracking {
+            _ = store.activePlaybackCDNAvoidanceDescription
+        } onChange: { avoidance.increment() }
+        store.setPlaybackCDNPreference(.ali)
+        XCTAssertEqual(avoidance.value, 2)
+        XCTAssertNil(store.activePlaybackCDNAvoidanceDescription)
+    }
+
     @MainActor func testFontSizeObservationIsolation() {
         let (store, defaults, suite) = makeIsolatedStore()
         defer { defaults.removePersistentDomain(forName: suite) }

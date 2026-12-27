@@ -58,12 +58,12 @@ extension LibraryStore {
         if let data = userDefaults.data(forKey: Self.playbackCDNProbeSnapshotsByContextKey),
             let snapshots = try? JSONDecoder.bili.decode([String: PlaybackCDNProbeSnapshot].self, from: data)
         {
-            playbackCDNProbeSnapshotsByContext = snapshots
+            playbackState.playbackCDNProbeSnapshotsByContext = snapshots
             updateValue(playbackState, \.playbackCDNProbeSnapshot, snapshots[contextKey], notifyObjectWillChange: false)
         } else if let data = userDefaults.data(forKey: Self.playbackCDNProbeSnapshotKey),
             let snapshot = try? JSONDecoder.bili.decode(PlaybackCDNProbeSnapshot.self, from: data)
         {
-            playbackCDNProbeSnapshotsByContext = [contextKey: snapshot]
+            playbackState.playbackCDNProbeSnapshotsByContext = [contextKey: snapshot]
             updateValue(playbackState, \.playbackCDNProbeSnapshot, snapshot, notifyObjectWillChange: false)
         } else {
             updateValue(playbackState, \.playbackCDNProbeSnapshot, nil, notifyObjectWillChange: false)

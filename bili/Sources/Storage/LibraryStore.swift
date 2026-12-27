@@ -198,8 +198,6 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     let playbackProgressStorage: PlaybackProgressStorage
 
     var watchLaterMembershipCache: WatchLaterMembershipCache?
-    var playbackCDNProbeSnapshotsByContext: [String: PlaybackCDNProbeSnapshot] = [:]
-    var temporarilyAvoidedPlaybackCDNPreferences: [PlaybackCDNPreference: Date] = [:]
     var playbackProgressByBVID: [String: StoredPlaybackProgress] = [:]
     var pgcIdentityByBVID: [String: StoredPGCIdentity] = [:]
     var sessionWatchedBVIDs = Set<String>()
