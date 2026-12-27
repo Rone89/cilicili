@@ -511,6 +511,7 @@ import UIKit
     }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        fullscreenStage.reconcileLandscapeLayoutIfNeeded()
         reconcileTransparentNavigationBarSafeAreaIfNeeded()
         syncCollapsedNavigationBarMetricsIfNeeded()
         if isViewActive {

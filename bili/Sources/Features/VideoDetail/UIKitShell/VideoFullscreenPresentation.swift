@@ -1129,6 +1129,37 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         }
     }
 
+    // The transition size belongs to the detail controller, but the stage lives in
+    // the navigation view. Its bounds can settle after the rotation completion.
+    func reconcileLandscapeLayoutIfNeeded() {
+        guard mode == .activeLandscape, !isInteractiveDragging, activePropertyAnimator == nil,
+            stageClipView.transform.isIdentity, let host = mountedHostView,
+            host.bounds.width > host.bounds.height, host.bounds.height > 1 else { return }
+        let canvas = CGRect(origin: .zero, size: host.bounds.size)
+        guard stageRootView.frame != host.bounds || backdropView.frame != canvas ||
+            stageClipView.frame != canvas || !stageView.transform.isIdentity || stageView.frame != canvas ||
+            stageView.subviews.contains(where: { !$0.transform.isIdentity || $0.frame != canvas })
+        else { return }
+        settleLandscapeLayout(in: host.bounds)
+    }
+
+    private func settleLandscapeLayout(in hostBounds: CGRect) {
+        UIView.performWithoutAnimation {
+            stageRootView.frame = hostBounds
+            let canvas = stageRootView.bounds
+            backdropView.frame = canvas
+            backdropView.alpha = 1
+            stageClipView.transform = .identity
+            stageClipView.layer.cornerRadius = 0
+            stageClipView.frame = canvas
+            stageView.transform = .identity
+            stageView.frame = stageClipView.bounds
+            layoutLoanedContent(in: stageView.bounds)
+            stageView.layoutIfNeeded()
+            surfaceHost?.refreshLayoutImmediately()
+        }
+    }
+
     private func animateDirectIntoLandscape(in hostView: UIView, surfaceHost: VideoDetailShellSurfaceHost) {
         onImmersiveChanged(true)
         let targetBounds = hostView.bounds
@@ -1170,6 +1201,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             else { return }
             self.activePropertyAnimator = nil
             self.mode = .activeLandscape
+            self.reconcileLandscapeLayoutIfNeeded()
             self.surfaceHost?.setTransitionChromeHidden(false, animated: true, duration: 0.18)
         }
         activePropertyAnimator = animator
@@ -1208,8 +1240,11 @@ nonisolated enum VideoFullscreenTransitionGeometry {
                 layoutLoanedContent(in: targetBounds)
                 stageView.layoutIfNeeded()
             }
-            coordinator.animate(alongsideTransition: { [weak self] _ in
-                guard let self else { return }
+            // UIKit can decline to run the alongside block, or complete it after
+            // the navigation view has already resized. Keep recovery armed for both entry paths.
+            scheduleEntryWatchdog()
+            let accepted = coordinator.animate(alongsideTransition: { [weak self] _ in
+                guard let self, self.mode == .enteringLandscape else { return }
                 self.stageRootView.frame = targetBounds
                 self.backdropView.frame = targetBounds
                 self.backdropView.alpha = 1
@@ -1217,7 +1252,9 @@ nonisolated enum VideoFullscreenTransitionGeometry {
                 self.stageView.center = CGPoint(x: targetBounds.midX, y: targetBounds.midY)
                 self.stageView.transform = .identity
             }, completion: { [weak self] context in
-                guard let self else { return }
+                guard let self, self.mode == .enteringLandscape else { return }
+                self.entryWatchdogTask?.cancel()
+                self.entryWatchdogTask = nil
                 let orientation = self.mountedHostView?.window?.windowScene?.effectiveGeometry.interfaceOrientation
                     ?? (context.isCancelled ? .portrait : .landscapeRight)
                 _ = self.rotationCoordinator.finishSystemTransition(
@@ -1229,10 +1266,15 @@ nonisolated enum VideoFullscreenTransitionGeometry {
                     return
                 }
                 guard self.mode == .enteringLandscape else { return }
+                let bounds = self.mountedHostView?.bounds ?? targetBounds
+                self.settleLandscapeLayout(in: bounds.width > bounds.height && bounds.height > 1 ? bounds : targetBounds)
                 self.mode = .activeLandscape
                 onEntered?()
                 self.surfaceHost?.setTransitionChromeHidden(false, animated: true, duration: 0.18)
             })
+            if !accepted, mode == .enteringLandscape {
+                settleLandscapeLayout(in: targetBounds)
+            }
         } else {
             rotationCoordinator.beginSystemTransition(toLandscape: false)
             onImmersiveChanged(false)
@@ -1458,19 +1500,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             if let hostView = self.mountedHostView,
                hostView.window?.windowScene?.effectiveGeometry.interfaceOrientation.isLandscape == true
             {
-                let targetBounds = hostView.bounds
-                UIView.performWithoutAnimation {
-                    self.stageRootView.frame = targetBounds
-                    self.backdropView.frame = targetBounds
-                    self.backdropView.alpha = 1
-                    self.stageClipView.transform = .identity
-                    self.stageClipView.layer.cornerRadius = 0
-                    self.stageClipView.frame = targetBounds
-                    self.stageView.transform = .identity
-                    self.stageView.frame = targetBounds
-                    self.layoutLoanedContent(in: targetBounds)
-                    self.stageView.layoutIfNeeded()
-                }
+                self.settleLandscapeLayout(in: hostView.bounds)
                 self.rotationCoordinator.reconcileStableState(isLandscape: true, isPortraitFullscreen: false)
                 VideoFullscreenOrientationLease.shared.beginInteractiveRotation(ownerID: self.leaseOwnerID)
                 self.onImmersiveChanged(true)
