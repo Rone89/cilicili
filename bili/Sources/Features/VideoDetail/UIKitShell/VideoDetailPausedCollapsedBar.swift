@@ -51,13 +51,15 @@ import UIKit
         expandButton.addTarget(self, action: #selector(handleExpandTap), for: .touchUpInside)
         contentContainer.addSubview(expandButton)
 
-        titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        titleLabel.font = Self.makeDynamicTitleFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textAlignment = .center
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.numberOfLines = 1
         titleLabel.isUserInteractionEnabled = false
 
-        subtitleLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        subtitleLabel.font = Self.makeDynamicSubtitleFont()
+        subtitleLabel.adjustsFontForContentSizeCategory = true
         subtitleLabel.textAlignment = .center
         subtitleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.numberOfLines = 1
@@ -83,8 +85,23 @@ import UIKit
         addGestureRecognizer(pan)
         downwardPanGesture = pan
 
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
+            (self: VideoDetailPausedCollapsedBarView, _) in
+            self.setNeedsLayout()
+        }
+
         updateResolvedColors()
         applyRatioAppearance(0, isAnimatedStep: false)
+    }
+
+    private static func makeDynamicTitleFont() -> UIFont {
+        let base = UIFont.systemFont(ofSize: 15, weight: .semibold)
+        return UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: base)
+    }
+
+    private static func makeDynamicSubtitleFont() -> UIFont {
+        let base = UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        return UIFontMetrics(forTextStyle: .caption2).scaledFont(for: base)
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -252,7 +269,7 @@ import UIKit
         contentContainer.frame = CGRect(x: 0, y: barTop, width: bounds.width, height: barHeight)
 
         let sideMargin: CGFloat = 14
-        let buttonDiameter: CGFloat = 40
+        let buttonDiameter: CGFloat = 44
         let buttonY = max((barHeight - buttonDiameter) / 2, 0)
         resumeButton.frame = CGRect(x: sideMargin, y: buttonY, width: buttonDiameter, height: buttonDiameter)
         expandButton.frame = CGRect(
@@ -263,7 +280,11 @@ import UIKit
         let titleMaxX = expandButton.frame.minX - 12
         let titleWidth = max(titleMaxX - titleMinX, 40)
         titleButton.frame = CGRect(x: titleMinX, y: 0, width: titleWidth, height: barHeight)
-        titleStack.frame = CGRect(x: 0, y: max((barHeight - 36) / 2, 0), width: titleWidth, height: min(36, barHeight))
+        let titleH = ceil(titleLabel.font.lineHeight)
+        let subH = subtitleLabel.isHidden ? 0 : (titleStack.spacing + ceil(subtitleLabel.font.lineHeight))
+        let desiredStackH = min(ceil(titleH + subH), barHeight)
+        titleStack.frame = CGRect(
+            x: 0, y: max((barHeight - desiredStackH) / 2, 0), width: titleWidth, height: desiredStackH)
         contentContainer.transform = savedTransform
     }
 

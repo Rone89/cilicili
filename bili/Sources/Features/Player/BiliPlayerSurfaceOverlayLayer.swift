@@ -224,6 +224,14 @@ struct BiliPlayerControlsOverlayLayer: View {
     }
 }
 
+nonisolated enum PlayerControlEdgeScrimPolicy {
+    static let topMaxOpacity: Double = 0.54
+    static let topMidOpacity: Double = 0.28
+    static let topTailOpacity: Double = 0.08
+    static let bottomMidOpacity: Double = 0.24
+    static let bottomMaxOpacity: Double = 0.58
+}
+
 private struct PlayerControlEdgeScrimLayer: View {
     let contentInsets: EdgeInsets
     var showsTopScrim = true
@@ -233,18 +241,22 @@ private struct PlayerControlEdgeScrimLayer: View {
             let visibleHeight = max(1, proxy.size.height - contentInsets.top - contentInsets.bottom)
             VStack(spacing: 0) {
                 if showsTopScrim {
-                    LinearGradient(stops: [.init(color: .black.opacity(0.64), location: 0),
-                            .init(color: .black.opacity(0.36), location: 0.45),
-                            .init(color: .black.opacity(0.10), location: 0.78), .init(color: .clear, location: 1),
-                        ], startPoint: .top, endPoint: .bottom
-                    ).frame(width: visibleWidth, height: min(max(visibleHeight * 0.24, 80), 132))
+                    LinearGradient(stops: [
+                        .init(color: .black.opacity(PlayerControlEdgeScrimPolicy.topMaxOpacity), location: 0),
+                        .init(color: .black.opacity(PlayerControlEdgeScrimPolicy.topMidOpacity), location: 0.48),
+                        .init(color: .black.opacity(PlayerControlEdgeScrimPolicy.topTailOpacity), location: 0.78),
+                        .init(color: .clear, location: 1),
+                    ], startPoint: .top, endPoint: .bottom
+                    ).frame(width: visibleWidth, height: min(max(visibleHeight * 0.25, 84), 136))
                         .frame(maxWidth: .infinity, alignment: .top)
                 }
                 Spacer(minLength: 0)
                 LinearGradient(stops: [
-                        .init(color: .clear, location: 0), .init(color: .black.opacity(0.18), location: 0.52),
-                        .init(color: .black.opacity(0.44), location: 1), ], startPoint: .top, endPoint: .bottom
-                ).frame(width: visibleWidth, height: min(max(visibleHeight * 0.28, 72), 148))
+                    .init(color: .clear, location: 0),
+                    .init(color: .black.opacity(PlayerControlEdgeScrimPolicy.bottomMidOpacity), location: 0.45),
+                    .init(color: .black.opacity(PlayerControlEdgeScrimPolicy.bottomMaxOpacity), location: 1),
+                ], startPoint: .top, endPoint: .bottom
+                ).frame(width: visibleWidth, height: min(max(visibleHeight * 0.30, 84), 156))
                     .frame(maxWidth: .infinity, alignment: .bottom)
             }.padding(contentInsets)
         }.allowsHitTesting(false).accessibilityHidden(true)

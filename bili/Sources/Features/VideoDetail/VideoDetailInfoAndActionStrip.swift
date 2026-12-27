@@ -159,8 +159,17 @@ struct VideoDetailActionCapsuleStripLayout: Equatable {
     }
 }
 
+struct VideoDetailCompactFourActionStripLayout {
+    let contentWidth: CGFloat
+    var rowHeight: CGFloat { VideoDetailActionStrip.Metrics.rowHeight }
+    var columnWidth: CGFloat { min(rowHeight, max(contentWidth / 4, 1)) }
+    var actionSpacing: CGFloat { max(contentWidth - columnWidth * 4, 0) / 3 }
+    var contentGroupWidth: CGFloat { columnWidth * 4 + actionSpacing * 3 }
+}
+
 struct VideoDetailActionStripModel: Equatable {
     let owner: VideoOwner?
+    var ownerFanCountText: String? = nil
     var aid: Int? = nil
     var bvid: String? = nil
     let canFavorite: Bool
@@ -173,6 +182,13 @@ struct VideoDetailActionStripModel: Equatable {
     var likeCount: Int? = nil
     var totalCoinCount: Int? = nil
     var favoriteCount: Int? = nil
+
+    var displayOwnerFanSubtitle: String? {
+        guard let raw = ownerFanCountText?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !raw.isEmpty, raw != "-", raw != "粉丝 -", raw != "粉丝-"
+        else { return nil }
+        return raw
+    }
 }
 
 nonisolated enum VideoDetailCoinAccessibilityPolicy {
@@ -559,29 +575,205 @@ struct VideoDetailActionStrip: View, Equatable {
             settingEnabled: showsActionCounts, userInterfaceIdiom: idiom)
         let usesWideOwnerStrip = VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(
             contentWidth: model.contentWidth, isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay)
-        let layout = VideoDetailActionStripLayout(contentWidth: model.contentWidth)
+        let layout = VideoDetailCompactFourActionStripLayout(contentWidth: model.contentWidth)
+        let hasOwner = (model.owner?.mid ?? 0) > 0
         Group {
             if usesWideOwnerStrip {
                 wideOwnerCapsuleStrip(usesPlain: usesPlain, showsCounts: effectiveShowsCounts)
-            } else if usesPlain {
-                stripRow(layout: layout, usesPlain: true, showsCounts: effectiveShowsCounts)
             } else {
-                GlassEffectContainer(spacing: min(layout.actionSpacing, 24)) {
-                    stripRow(layout: layout, usesPlain: false, showsCounts: false)
-                }
-                .overlay {
-                    if effectiveShowsCounts {
-                        stripCountBadgesOverlay(layout: layout, usesPlain: false)
+                VStack(alignment: .leading, spacing: VideoDetailSummarySpacingPolicy.compactOwnerToActions) {
+                    if hasOwner {
+                        compactCreatorIdentityRow
+                    }
+                    if usesPlain {
+                        compactFourActionRow(layout: layout, usesPlain: true, showsCounts: effectiveShowsCounts)
+                    } else {
+                        GlassEffectContainer(spacing: min(layout.actionSpacing, 24)) {
+                            compactFourActionRow(layout: layout, usesPlain: false, showsCounts: false)
+                        }
+                        .overlay {
+                            if effectiveShowsCounts {
+                                compactFourActionBadgesOverlay(layout: layout, usesPlain: false)
+                            }
+                        }
                     }
                 }
             }
         }
-        .frame(width: model.contentWidth, alignment: usesWideOwnerStrip ? .leading : .center)
+        .frame(width: model.contentWidth, alignment: .leading)
         .frame(
             minHeight: layout.rowHeight,
-            maxHeight: usesWideOwnerStrip && dynamicTypeSize.isAccessibilitySize ? nil : layout.rowHeight,
-            alignment: usesWideOwnerStrip ? .leading : .center
+            maxHeight: (usesWideOwnerStrip && !dynamicTypeSize.isAccessibilitySize) ? layout.rowHeight : nil,
+            alignment: .leading
         )
+    }
+    @ViewBuilder private var compactCreatorIdentityRow: some View {
+        if let owner = model.owner, owner.mid > 0 {
+            let isFollowing = model.isFollowing
+            let profileView = VideoOwnerRouteLink(owner: owner) {
+                HStack(spacing: 10) {
+                    PlaybackDetailOwnerAvatarImage(
+                        urlString: owner.face?.normalizedBiliURL(),
+                        side: 36,
+                        pixelSize: Metrics.avatarPixelSize,
+                        showsShadow: false,
+                        showsBorder: false
+                    )
+                    .overlay {
+                        Circle()
+                            .strokeBorder(Color(uiColor: .separator).opacity(0.28), lineWidth: 0.6)
+                            .accessibilityHidden(true)
+                    }
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(owner.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        if let fanSubtitle = model.displayOwnerFanSubtitle {
+                            Text(fanSubtitle)
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("查看 \(owner.name) 的个人空间")
+            .accessibilityIdentifier("video.detail.ownerMenu")
+
+            let followView = Button(action: onFollow) {
+                HStack(spacing: 4) {
+                    if model.isMutatingFollow {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(isFollowing ? .secondary : .white)
+                    } else {
+                        Image(systemName: isFollowing ? "checkmark" : "plus")
+                            .font(.caption.weight(.bold))
+                            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                    }
+                    Text(isFollowing ? "已关注" : "关注")
+                        .font(.footnote.weight(.semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(isFollowing ? Color.primary : Color.white)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 34)
+                .background(
+                    isFollowing ? Color(uiColor: .secondarySystemFill) : appTintFillColor,
+                    in: Capsule(style: .continuous)
+                )
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(model.isMutatingFollow)
+            .accessibilityLabel(isFollowing ? "已关注 \(owner.name)" : "关注 \(owner.name)")
+            .accessibilityHint(isFollowing ? "取消关注这位 UP 主" : "关注这位 UP 主")
+            .accessibilityIdentifier("video.detail.ownerMenu.follow")
+            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: isFollowing)
+
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    profileView
+                    followView
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(spacing: 12) {
+                    profileView
+                    Spacer(minLength: 8)
+                    followView
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .center)
+            }
+        }
+    }
+    private func compactFourActionRow(
+        layout: VideoDetailCompactFourActionStripLayout, usesPlain: Bool, showsCounts: Bool
+    ) -> some View {
+        let likeBadge = showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.likeCount) : nil
+        let coinBadge = showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.totalCoinCount) : nil
+        let favBadge = showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.favoriteCount) : nil
+        return HStack(spacing: layout.actionSpacing) {
+            stripButton(
+                title: model.isLiked ? "已点赞" : "点赞",
+                icon: model.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup",
+                badgeText: likeBadge,
+                isSelected: model.isLiked,
+                foregroundStyle: iconForegroundStyle(model.isLiked, usesPlain: usesPlain),
+                tint: iconTint(model.isLiked, usesPlain: usesPlain),
+                disabled: model.isMutatingLike, usesPlain: usesPlain,
+                accessibilityValue: likeBadge ?? "",
+                interItemSpacing: layout.actionSpacing,
+                width: layout.columnWidth,
+                height: layout.rowHeight,
+                action: handleLikeTap
+            )
+            .modifier(VideoDetailTripleLongPressModifier(onTripleAction: onTripleAction) {
+                suppressNextLikeTap = true
+            })
+            .accessibilityIdentifier("video.detail.like")
+            stripButton(
+                title: model.isCoined ? "已投币" : "投币",
+                icon: model.isCoined ? BiliCoinSymbol.filled : BiliCoinSymbol.outline,
+                badgeText: coinBadge,
+                isSelected: model.isCoined,
+                foregroundStyle: iconForegroundStyle(model.isCoined, usesPlain: usesPlain),
+                tint: iconTint(model.isCoined, usesPlain: usesPlain),
+                disabled: model.isMutatingCoin,
+                usesPlain: usesPlain, blocksTouches: false,
+                accessibilityValue: VideoDetailCoinAccessibilityPolicy.coinAccessibilityValue(
+                    badgeText: coinBadge, userCoinCount: model.coinCount),
+                interItemSpacing: layout.actionSpacing,
+                width: layout.columnWidth,
+                height: layout.rowHeight, action: onCoin
+            ).accessibilityIdentifier("video.detail.coin")
+            stripButton(
+                title: model.isFavorited ? "已收藏" : "收藏",
+                icon: model.isFavorited ? "star.fill" : "star",
+                badgeText: favBadge,
+                isSelected: model.isFavorited,
+                foregroundStyle: iconForegroundStyle(model.isFavorited, usesPlain: usesPlain),
+                tint: iconTint(model.isFavorited, usesPlain: usesPlain),
+                disabled: model.isMutatingFavorite || !model.canFavorite, usesPlain: usesPlain,
+                accessibilityValue: favBadge ?? "",
+                interItemSpacing: layout.actionSpacing,
+                width: layout.columnWidth, height: layout.rowHeight, action: onFavorite
+            ).accessibilityIdentifier("video.detail.favorite")
+            VideoDetailMoreMenu(
+                api: dependencies.api, aid: model.aid, bvid: model.bvid, shareURL: model.shareURL,
+                shareSubject: model.shareSubject, shareMessage: model.shareMessage, usesPlainStyle: usesPlain,
+                onTripleAction: onTripleAction, onErrorNotice: onNoticeMessage
+            ).frame(width: layout.columnWidth, height: layout.rowHeight)
+        }.frame(width: layout.contentGroupWidth, height: layout.rowHeight, alignment: .leading)
+    }
+    private func compactFourActionBadgesOverlay(
+        layout: VideoDetailCompactFourActionStripLayout, usesPlain: Bool
+    ) -> some View {
+        let likeBadge = VideoDetailActionCountFormatter.badgeText(for: model.likeCount)
+        let coinBadge = VideoDetailActionCountFormatter.badgeText(for: model.totalCoinCount)
+        let favBadge = VideoDetailActionCountFormatter.badgeText(for: model.favoriteCount)
+        return HStack(spacing: layout.actionSpacing) {
+            badgeOverlaySlot(
+                badgeText: likeBadge, isSelected: model.isLiked, usesPlain: usesPlain,
+                interItemSpacing: layout.actionSpacing, width: layout.columnWidth, height: layout.rowHeight)
+            badgeOverlaySlot(
+                badgeText: coinBadge, isSelected: model.isCoined, usesPlain: usesPlain,
+                interItemSpacing: layout.actionSpacing, width: layout.columnWidth, height: layout.rowHeight)
+            badgeOverlaySlot(
+                badgeText: favBadge, isSelected: model.isFavorited, usesPlain: usesPlain,
+                interItemSpacing: layout.actionSpacing, width: layout.columnWidth, height: layout.rowHeight)
+            Color.clear.frame(width: layout.columnWidth, height: layout.rowHeight)
+        }
+        .frame(width: layout.contentGroupWidth, height: layout.rowHeight, alignment: .leading)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
     @ViewBuilder private func wideOwnerCapsuleStrip(usesPlain: Bool, showsCounts: Bool) -> some View {
         let ownerSection = wideOwnerIdentityAndFollowControl
@@ -1185,7 +1377,8 @@ struct VideoDetailActionStripContainer: View {
         let owner = descriptionStore.owner.flatMap { $0.mid > 0 ? $0 : nil }
         let mutating = store.isMutatingInteraction
         let model = VideoDetailActionStripModel(
-            owner: owner, aid: aid, bvid: descriptionStore.bvidText, canFavorite: descriptionStore.canFavorite,
+            owner: owner, ownerFanCountText: descriptionStore.fanCountText, aid: aid, bvid: descriptionStore.bvidText,
+            canFavorite: descriptionStore.canFavorite,
             shareURL: descriptionStore.shareURL, shareSubject: descriptionStore.shareSubject,
             shareMessage: descriptionStore.shareMessage, contentWidth: contentWidth,
             isFollowing: interaction.isFollowing, isLiked: interaction.isLiked,

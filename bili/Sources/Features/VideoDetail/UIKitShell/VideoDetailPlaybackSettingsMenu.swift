@@ -227,7 +227,6 @@ struct PlaybackSettingsQuickActionsGrid: View {
     let onOpenQueue: () -> Void
     let onOpenAudio: () -> Void
     let onShowToast: (String) -> Void
-    @State private var isCapturingScreenshot = false
     private var columns: [GridItem] {
         let count = PlaybackSettingsLayoutPolicy.quickActionsColumnCount(
             isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
@@ -262,46 +261,8 @@ struct PlaybackSettingsQuickActionsGrid: View {
                 PlaybackSettingsWatchLaterTile(
                     detailViewModel: detailViewModel, libraryStore: libraryStore, style: style, onShowToast: onShowToast
                 )
-                quickTile(
-                    title: isCapturingScreenshot ? "保存中" : "截图", systemImage: "camera", isActive: false,
-                    isLoading: isCapturingScreenshot, isDisabled: isCapturingScreenshot, action: captureScreenshot
-                ).accessibilityIdentifier("ui.player.screenshot")
-                quickTile(
-                    title: "应用外画中画", systemImage: libraryStore.pictureInPictureEnabled ? "pip.fill" : "pip",
-                    isActive: libraryStore.pictureInPictureEnabled
-                ) { libraryStore.setPictureInPictureEnabled(!libraryStore.pictureInPictureEnabled) }.sensoryFeedback(
-                    .selection, trigger: libraryStore.pictureInPictureEnabled
-                ).accessibilityIdentifier("ui.player.pictureInPicture")
-                quickTile(
-                    title: "应用内小窗",
-                    systemImage: libraryStore.autoPictureInPictureOnExitEnabled
-                        ? "rectangle.inset.bottomright.filled" : "rectangle.on.rectangle",
-                    isActive: libraryStore.autoPictureInPictureOnExitEnabled
-                ) { libraryStore.setAutoPictureInPictureOnExitEnabled(!libraryStore.autoPictureInPictureOnExitEnabled) }
-                .sensoryFeedback(.selection, trigger: libraryStore.autoPictureInPictureOnExitEnabled)
-                .accessibilityIdentifier("ui.player.autoPictureInPictureOnExit")
-                quickTile(
-                    title: "后台播放",
-                    systemImage: libraryStore.backgroundPlaybackEnabled ? "speaker.wave.2.fill" : "speaker.wave.2",
-                    isActive: libraryStore.backgroundPlaybackEnabled
-                ) {
-                    let next = !libraryStore.backgroundPlaybackEnabled
-                    libraryStore.setBackgroundPlaybackEnabled(next)
-                    viewModel.setBackgroundPlaybackEnabled(next)
-                }.sensoryFeedback(.selection, trigger: libraryStore.backgroundPlaybackEnabled).accessibilityIdentifier(
-                    "ui.player.backgroundPlayback")
                 sleepTimerTile
             }
-        }
-    }
-    private func captureScreenshot() {
-        guard !isCapturingScreenshot else { return }
-        isCapturingScreenshot = true
-        Task { @MainActor in
-            defer { isCapturingScreenshot = false }
-            let result = await PlaybackScreenshotSaver.captureAndSave(from: viewModel)
-            if result == .saved { Haptics.success() }
-            onShowToast(result.toastMessage)
         }
     }
     @ViewBuilder private var sleepTimerTile: some View {
@@ -465,6 +426,117 @@ private struct PlaybackSettingsWatchLaterTile: View {
         let normalizedEntry = entry.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
         return !normalizedTarget.isEmpty && !normalizedEntry.isEmpty
             && normalizedEntry.caseInsensitiveCompare(normalizedTarget) == .orderedSame
+    }
+}
+
+struct PlaybackSettingsMultitaskAndCaptureRows: View {
+    let viewModel: PlayerStateViewModel
+    let libraryStore: LibraryStore
+    let usesLandscapePanel: Bool
+    let onShowToast: (String) -> Void
+    @State private var isCapturingScreenshot = false
+
+    private var pipBinding: Binding<Bool> {
+        Binding(
+            get: { libraryStore.pictureInPictureEnabled },
+            set: { libraryStore.setPictureInPictureEnabled($0) })
+    }
+    private var exitMiniWindowBinding: Binding<Bool> {
+        Binding(
+            get: { libraryStore.autoPictureInPictureOnExitEnabled },
+            set: { libraryStore.setAutoPictureInPictureOnExitEnabled($0) })
+    }
+    private var backgroundPlaybackBinding: Binding<Bool> {
+        Binding(
+            get: { libraryStore.backgroundPlaybackEnabled },
+            set: { next in
+                libraryStore.setBackgroundPlaybackEnabled(next)
+                viewModel.setBackgroundPlaybackEnabled(next)
+            })
+    }
+
+    var body: some View {
+        if usesLandscapePanel {
+            VStack(spacing: 0) {
+                SurfaceOnlyLandscapeToggleRow(
+                    title: "系统画中画",
+                    systemImage: libraryStore.pictureInPictureEnabled ? "pip.fill" : "pip",
+                    accessory: nil,
+                    isOn: pipBinding
+                ).accessibilityIdentifier("ui.player.pictureInPicture")
+                Divider().padding(.leading, 44)
+                SurfaceOnlyLandscapeToggleRow(
+                    title: "返回变小窗",
+                    systemImage: libraryStore.autoPictureInPictureOnExitEnabled
+                        ? "rectangle.inset.bottomright.filled" : "rectangle.on.rectangle",
+                    accessory: nil,
+                    isOn: exitMiniWindowBinding
+                ).accessibilityIdentifier("ui.player.autoPictureInPictureOnExit")
+                Divider().padding(.leading, 44)
+                SurfaceOnlyLandscapeToggleRow(
+                    title: "后台播放",
+                    systemImage: libraryStore.backgroundPlaybackEnabled ? "speaker.wave.2.fill" : "speaker.wave.2",
+                    accessory: nil,
+                    isOn: backgroundPlaybackBinding
+                ).accessibilityIdentifier("ui.player.backgroundPlayback")
+                Divider().padding(.leading, 44)
+                SurfaceOnlyLandscapeMenuRow(
+                    title: isCapturingScreenshot ? "正在保存截图…" : "画面截图",
+                    systemImage: "camera",
+                    accessory: nil,
+                    showsChevron: false,
+                    action: captureScreenshot
+                )
+                .disabled(isCapturingScreenshot)
+                .opacity(isCapturingScreenshot ? 0.5 : 1)
+                .accessibilityIdentifier("ui.player.screenshot")
+            }.surfaceOnlyLandscapeGlassGroup()
+        } else {
+            Toggle(isOn: pipBinding) {
+                PlaybackSettingsRowLabel(
+                    title: "系统画中画",
+                    subtitle: "切到桌面或其他应用时悬浮播放",
+                    systemImage: libraryStore.pictureInPictureEnabled ? "pip.fill" : "pip")
+            }.accessibilityIdentifier("ui.player.pictureInPicture")
+            Toggle(isOn: exitMiniWindowBinding) {
+                PlaybackSettingsRowLabel(
+                    title: "返回变小窗",
+                    subtitle: "退出播放页时自动缩小到应用内小窗",
+                    systemImage: libraryStore.autoPictureInPictureOnExitEnabled
+                        ? "rectangle.inset.bottomright.filled" : "rectangle.on.rectangle")
+            }.accessibilityIdentifier("ui.player.autoPictureInPictureOnExit")
+            Toggle(isOn: backgroundPlaybackBinding) {
+                PlaybackSettingsRowLabel(
+                    title: "后台播放",
+                    subtitle: "锁屏或退回后台后继续播放音频",
+                    systemImage: libraryStore.backgroundPlaybackEnabled ? "speaker.wave.2.fill" : "speaker.wave.2")
+            }.accessibilityIdentifier("ui.player.backgroundPlayback")
+            Button(action: captureScreenshot) {
+                HStack {
+                    PlaybackSettingsRowLabel(
+                        title: isCapturingScreenshot ? "正在保存截图…" : "画面截图",
+                        systemImage: "camera")
+                    Spacer()
+                    if isCapturingScreenshot {
+                        ProgressView().controlSize(.small)
+                    }
+                }
+            }
+            .tint(.primary)
+            .disabled(isCapturingScreenshot)
+            .accessibilityIdentifier("ui.player.screenshot")
+        }
+    }
+
+    private func captureScreenshot() {
+        guard !isCapturingScreenshot else { return }
+        isCapturingScreenshot = true
+        Task { @MainActor in
+            defer { isCapturingScreenshot = false }
+            let result = await PlaybackScreenshotSaver.captureAndSave(from: viewModel)
+            if result == .saved { Haptics.success() }
+            onShowToast(result.toastMessage)
+        }
     }
 }
 
@@ -1377,6 +1449,19 @@ struct SurfaceOnlyMoreControlsSheet: View {
                         style: .sheet
                     ).listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
                 }
+                if !detailViewModel.isVideoListenModeEnabled {
+                    Section("小窗与画面") {
+                        PlaybackSettingsMultitaskAndCaptureRows(
+                            viewModel: viewModel, libraryStore: libraryStore, usesLandscapePanel: false,
+                            onShowToast: { message in
+                                if reduceMotion {
+                                    toastMessage = message
+                                } else {
+                                    withAnimation(.easeInOut(duration: 0.2)) { toastMessage = message }
+                                }
+                            })
+                    }
+                }
                 Section {
                     if !detailViewModel.isVideoListenModeEnabled {
                         Button {
@@ -1662,6 +1747,15 @@ struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
                     style: .landscapeGlass
                 ).padding(12).surfaceOnlyLandscapeGlassGroup()
                 if !detailViewModel.isVideoListenModeEnabled {
+                    PlaybackSettingsMultitaskAndCaptureRows(
+                        viewModel: viewModel, libraryStore: libraryStore, usesLandscapePanel: true,
+                        onShowToast: { message in
+                            if reduceMotion {
+                                toastMessage = message
+                            } else {
+                                withAnimation(.easeInOut(duration: 0.2)) { toastMessage = message }
+                            }
+                        })
                     VStack(spacing: 0) {
                         if qualityStore.hasQualityMenu {
                             SurfaceOnlyLandscapeMenuRow(

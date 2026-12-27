@@ -285,7 +285,7 @@ import UIKit
         private func deterministicRelatedRowHeight(for layout: VideoDetailRelatedListLayout) -> CGFloat {
             let typography = currentTypographyCache()
             let bodyHeight = max(layout.coverSize.height, typography.textColumnHeight)
-            return ceil(bodyHeight) + VideoDetailRelatedStyle.rowVerticalPadding * 2 + (layout.columnCount == 1 ? 1 : 0)
+            return ceil(bodyHeight) + VideoDetailRelatedStyle.rowVerticalPadding * 2
         }
 
         private func relatedHeaderHeight(displayScale: CGFloat) -> CGFloat {
@@ -1495,21 +1495,17 @@ import UIKit
                 let displayScale = collectionView.traitCollection.displayScale > 0
                     ? collectionView.traitCollection.displayScale : 3
                 if let prepared = preparedRow(for: id, layout: relatedLayout, displayScale: displayScale) {
-                    let isLastItem = orderedRelatedIDs.last == id
-                    let showsDivider = relatedLayout.columnCount == 1 && !isLastItem
                     cell.configure(
-                        prepared: prepared, layout: relatedLayout, showsDivider: showsDivider,
+                        prepared: prepared, layout: relatedLayout, showsDivider: false,
                         typography: currentTypographyCache(), displayScale: displayScale)
                 }
                 return cell
-            case .placeholder(let index):
+            case .placeholder:
                 let cell =
                     collectionView.dequeueReusableCell(
                         withReuseIdentifier: Self.placeholderCellReuseID, for: indexPath)
                     as! VideoDetailRelatedPlaceholderCollectionViewCell
-                let showsDivider =
-                    relatedLayout.columnCount == 1 && index < VideoDetailRelatedStyle.placeholderCount - 1
-                cell.configure(layout: relatedLayout, showsDivider: showsDivider)
+                cell.configure(layout: relatedLayout, showsDivider: false)
                 return cell
             case .failed(let message):
                 let cell =

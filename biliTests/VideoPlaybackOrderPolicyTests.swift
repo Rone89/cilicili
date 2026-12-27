@@ -976,6 +976,7 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
             related: (1...4).map { makeVideo(bvid: "BVActRel\($0)", aid: 900 + $0, cid: 9000 + $0) },
             state: .loaded, lastLoadTimedOut: false)
 
+        var followCount = 0
         var likeCount = 0
         var coinCount = 0
         var favoriteCount = 0
@@ -986,7 +987,7 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
             placeholderStore: placeholderStore,
             aid: 99999,
             showsNetworkDiagnosticsButton: false,
-            onFollow: {},
+            onFollow: { followCount += 1 },
             onLike: { likeCount += 1 },
             onCoin: { coinCount += 1 },
             onFavorite: { favoriteCount += 1 },
@@ -1054,7 +1055,10 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
         }
         XCTAssertFalse(actionsCell.clipsToBounds)
         XCTAssertFalse(actionsCell.contentView.clipsToBounds)
-        XCTAssertEqual(actionsCell.frame.height, VideoDetailActionStrip.Metrics.rowHeight, accuracy: 1)
+        // Compact portrait renders dedicated creator identity row (44pt) + calibrated spacing + 4 circular actions (44pt).
+        let expectedCompactHeight =
+            VideoDetailActionStrip.Metrics.rowHeight * 2 + VideoDetailSummarySpacingPolicy.compactOwnerToActions
+        XCTAssertEqual(actionsCell.frame.height, expectedCompactHeight, accuracy: 1)
 
         func collectViews(in view: UIView) -> [UIView] {
             var result: [UIView] = [view]
@@ -1066,24 +1070,28 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
             allSubviews.contains { String(describing: type(of: $0)).contains("HostingView") },
             "Pure UIKit actions cell must not embed any SwiftUI HostingView")
 
+        let controls = allSubviews.compactMap { $0 as? UIControl }
         let buttons = allSubviews.compactMap { $0 as? UIButton }
         guard
-            let ownerButton = buttons.first(where: { $0.accessibilityIdentifier == "video.detail.ownerMenu" }),
+            let ownerProfileControl = controls.first(where: { $0.accessibilityIdentifier == "video.detail.ownerMenu" }),
+            let followButton = buttons.first(where: { $0.accessibilityIdentifier == "video.detail.ownerMenu.follow" }),
             let likeButton = buttons.first(where: { $0.accessibilityIdentifier == "video.detail.like" }),
             let coinButton = buttons.first(where: { $0.accessibilityIdentifier == "video.detail.coin" }),
             let favoriteButton = buttons.first(where: { $0.accessibilityIdentifier == "video.detail.favorite" }),
             let moreButton = buttons.first(where: { $0.accessibilityIdentifier == "video.detail.more" })
         else {
-            XCTFail("Expected all 5 native action strip buttons")
+            XCTFail("Expected creator profile, follow button, and all 4 native action strip buttons")
             return
         }
-        XCTAssertNotNil(ownerButton.menu)
+        XCTAssertTrue(ownerProfileControl.isUserInteractionEnabled)
         XCTAssertNotNil(moreButton.menu)
         XCTAssertEqual(moreButton.menu?.children.count, 2)
 
+        followButton.sendActions(for: .touchUpInside)
         likeButton.sendActions(for: .touchUpInside)
         coinButton.sendActions(for: .touchUpInside)
         favoriteButton.sendActions(for: .touchUpInside)
+        XCTAssertEqual(followCount, 1)
         XCTAssertEqual(likeCount, 1)
         XCTAssertEqual(coinCount, 1)
         XCTAssertEqual(favoriteCount, 1)
