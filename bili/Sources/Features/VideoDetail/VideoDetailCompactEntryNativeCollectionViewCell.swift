@@ -94,9 +94,11 @@ struct VideoDetailNativeCompactEntryLayout {
     static let horizontalPadding: CGFloat = 14
     static let verticalPadding: CGFloat = 10
     static let rowSpacing: CGFloat = 6
-    static let stepButtonTouchSide: CGFloat = 40
+    static let stepButtonTouchSide: CGFloat = 44
     static let stepButtonCircleSide: CGFloat = 34
-    static let stepButtonSpacing: CGFloat = 8
+    static let stepButtonSpacing: CGFloat = 6
+    static let progressPillHorizontalPadding: CGFloat = 8
+    static let progressPillVerticalPadding: CGFloat = 2
 
     static func measure(
         spec: VideoDetailNativeCompactEntrySpec,
@@ -138,7 +140,9 @@ struct VideoDetailNativeCompactEntryLayout {
             return "\(spec.sectionTitle)，\(collectionPart)当前 \(numberPart)\(current.displayTitle)，进度 \(progressBadgeText)"
         }()
 
-        let row1Height = max(ceil(sectionFont.lineHeight), ceil(progressFont.lineHeight))
+        let row1Height = max(
+            ceil(sectionFont.lineHeight),
+            ceil(progressFont.lineHeight) + progressPillVerticalPadding * 2)
         let row2Height = max(ceil(valueFont.lineHeight), stepButtonTouchSide)
         let totalHeight = ceil(verticalPadding + row1Height + rowSpacing + row2Height + verticalPadding)
 
@@ -237,6 +241,7 @@ private final class VideoDetailCompactStepCircleButton: UIControl {
     private let cardTapControl = UIControl()
     private let sectionTitleLabel = UILabel()
     private let collectionTitleLabel = UILabel()
+    private let progressPillView = UIView()
     private let progressLabel = UILabel()
     private let chevronImageView = UIImageView()
     private let valueLabel = UILabel()
@@ -284,16 +289,20 @@ private final class VideoDetailCompactStepCircleButton: UIControl {
         collectionTitleLabel.isUserInteractionEnabled = false
         cardTapControl.addSubview(collectionTitleLabel)
 
-        progressLabel.textColor = UIColor(CommentPalette.secondaryMeta)
-        progressLabel.backgroundColor = surface
-        progressLabel.isOpaque = true
-        progressLabel.numberOfLines = 1
-        progressLabel.textAlignment = .right
-        progressLabel.isUserInteractionEnabled = false
-        cardTapControl.addSubview(progressLabel)
+        progressPillView.backgroundColor = .tertiarySystemFill
+        progressPillView.layer.cornerCurve = .continuous
+        progressPillView.isUserInteractionEnabled = false
+        cardTapControl.addSubview(progressPillView)
 
-        chevronImageView.tintColor = UIColor(CommentPalette.tertiaryMeta)
-        chevronImageView.contentMode = .center
+        progressLabel.textColor = UIColor(CommentPalette.secondaryMeta)
+        progressLabel.backgroundColor = .clear
+        progressLabel.isOpaque = false
+        progressLabel.numberOfLines = 1
+        progressLabel.textAlignment = .center
+        progressLabel.isUserInteractionEnabled = false
+        progressPillView.addSubview(progressLabel)
+
+        chevronImageView.isHidden = true
         chevronImageView.isUserInteractionEnabled = false
         chevronImageView.isAccessibilityElement = false
         cardTapControl.addSubview(chevronImageView)
@@ -360,22 +369,21 @@ private final class VideoDetailCompactStepCircleButton: UIControl {
         self.onOpenSheet = onOpenSheet
         self.onStepItem = onStepItem
 
-        if sectionTitleLabel.font != layout.sectionFont { sectionTitleLabel.font = layout.sectionFont }
-        if sectionTitleLabel.text != layout.sectionTitleText { sectionTitleLabel.text = layout.sectionTitleText }
-
         if let collection = layout.collectionTitleText, !collection.isEmpty {
+            sectionTitleLabel.isHidden = true
             collectionTitleLabel.isHidden = false
             if collectionTitleLabel.font != layout.collectionFont { collectionTitleLabel.font = layout.collectionFont }
             if collectionTitleLabel.text != collection { collectionTitleLabel.text = collection }
         } else {
+            sectionTitleLabel.isHidden = false
+            if sectionTitleLabel.font != layout.sectionFont { sectionTitleLabel.font = layout.sectionFont }
+            if sectionTitleLabel.text != layout.sectionTitleText { sectionTitleLabel.text = layout.sectionTitleText }
             collectionTitleLabel.isHidden = true
         }
 
         if progressLabel.font != layout.progressFont { progressLabel.font = layout.progressFont }
         if progressLabel.text != layout.progressBadgeText { progressLabel.text = layout.progressBadgeText }
-
-        let chevronConfig = UIImage.SymbolConfiguration(pointSize: layout.chevronPointSize, weight: .semibold)
-        chevronImageView.image = UIImage(systemName: "chevron.right", withConfiguration: chevronConfig)
+        chevronImageView.isHidden = true
 
         if valueLabel.font != layout.valueFont { valueLabel.font = layout.valueFont }
         if valueLabel.text != layout.currentValueText { valueLabel.text = layout.currentValueText }
@@ -416,23 +424,21 @@ private final class VideoDetailCompactStepCircleButton: UIControl {
         let row1Y = vPad
         let row1H = layout.row1Height
 
-        let chevronW: CGFloat = 10
-        let chevronX = hPad + innerWidth - chevronW
-        chevronImageView.frame = CGRect(x: chevronX, y: row1Y, width: chevronW, height: row1H)
+        let pillHPad = VideoDetailNativeCompactEntryLayoutCalculator.progressPillHorizontalPadding
+        let pillVPad = VideoDetailNativeCompactEntryLayoutCalculator.progressPillVerticalPadding
+        let progressTextSize = progressLabel.sizeThatFits(CGSize(width: innerWidth * 0.5, height: row1H))
+        let pillW = ceil(progressTextSize.width) + pillHPad * 2
+        let pillH = min(ceil(progressTextSize.height) + pillVPad * 2, row1H)
+        let progressX = hPad + innerWidth - pillW
+        progressPillView.frame = CGRect(x: progressX, y: row1Y + (row1H - pillH) * 0.5, width: pillW, height: pillH)
+        progressPillView.layer.cornerRadius = pillH * 0.5
+        progressLabel.frame = progressPillView.bounds
 
-        let progressSize = progressLabel.sizeThatFits(CGSize(width: innerWidth * 0.5, height: row1H))
-        let progressW = ceil(progressSize.width)
-        let progressX = chevronX - 6 - progressW
-        progressLabel.frame = CGRect(x: progressX, y: row1Y, width: progressW, height: row1H)
-
-        let sectionSize = sectionTitleLabel.sizeThatFits(CGSize(width: innerWidth * 0.5, height: row1H))
-        let sectionW = ceil(sectionSize.width)
-        sectionTitleLabel.frame = CGRect(x: hPad, y: row1Y, width: sectionW, height: row1H)
-
+        let headerMaxW = max(progressX - 8 - hPad, 0)
         if !collectionTitleLabel.isHidden {
-            let collectionX = sectionTitleLabel.frame.maxX + 6
-            let collectionW = max(progressX - 8 - collectionX, 0)
-            collectionTitleLabel.frame = CGRect(x: collectionX, y: row1Y, width: collectionW, height: row1H)
+            collectionTitleLabel.frame = CGRect(x: hPad, y: row1Y, width: headerMaxW, height: row1H)
+        } else {
+            sectionTitleLabel.frame = CGRect(x: hPad, y: row1Y, width: headerMaxW, height: row1H)
         }
 
         let row2Y = row1Y + row1H + rowSpacing

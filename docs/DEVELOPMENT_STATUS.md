@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前版本 `2.3`（Build `1305`，版本提交 `f4137fcf`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前版本 `2.3`（Build `1308`，功能提交 `2cddc220`）
 - **最新已发布版本**：`2.3`（Build `1305`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.70 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`60b910497b24b0b9c64dfa55663e475656891d007b2841ca8ada8216b93d858c`）
 - **开发环境与约束**：
@@ -17,6 +17,10 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.3）
 
+### 点播加载优化 Draft PR [#106](https://github.com/Rone89/cilicili/pull/106)（2026-12-27）
+- **已提交**　从 `feature/hls-loading-recovery`（`d146cf4a`）向 `main` 提交草稿，同步 `origin/main` 的 `4068500d` 并保留双方开发记录。PR 未合并。
+- **待验**　双方均为 2.3 Build 1308。下方 125 项测试和真机启动结果来自同步前的点播分支，本轮未重新编译或运行组合回归。
+
 ### 真机安装（2026-12-27，2.3 Build 1308）
 - **已安装**　从 `feature/hls-loading-recovery` 的 `ceddff26`（功能提交 `b1c99e6b`）无签名构建 Release，保留原应用标识，重签校验后通过 `SKIP_BUILD=1 make device-install` 在 RCe2027 原位重装同版本 1308，系统确认启动成功。
 - **待验**　未改应用代码或构建号，沿用此前 Duo 的 125 项测试结果。异常视频和弱网拖动表现仍待真机实测。
@@ -25,6 +29,12 @@
 - **已实现**　独立工作树 `ccswift-hls-loading`，分支 `feature/hls-loading-recovery`，从 `main` 的 `23464ae6` 分出。Build 1306 `e290e576` 修复前置 box 偏移，1307 `0a9309e8` 为播放与预热加入 SIDX 校验和一次有界补读（两侧各扩 32 KiB，总计最多 512 KiB），1308 `b1c99e6b` 按会话、轨道、字节范围复用拖动预热，仅取消过期预热，底层共享请求仍由缓存管理。
 - **已验证**　用户指定 iPhone Duo（iOS 27.1）。1306、1307 分别通过 2、18 项。1308 两组专项共 125 项通过（41 + 84），涵盖索引、代理、连续拖动、缓存取消、调度和播放恢复。六项配置同步，git diff --check 通过。既有编译警告仍在，未跑全量。
 - **待验**　未安装真机。异常索引实片、弱网连续拖动恢复耗时和流量变化待 RCe2027 实测。未合并、未推送。
+
+### 视频播放页 UI 优化（2026-12-27，2.3 Build 1306–1308 · 已合入 `main` 并推送 GitHub）
+- **分支与合入**　在独立 worktree 分支 `feat/video-player-ui-polish`（基于 `c3c11b59`）依次完成 `6f1884de`（Build `1306`）、`5b90990c`（Build `1307`）与 `2cddc220`（Build `1308`），经真机 `RCe2027` 验收确认后，按用户指令合入 `main`、清理临时 worktree 与分支，并同步推送至 GitHub `origin/main`（本次未创建新 Release/Tag）。
+- **已实现**　① 色彩无障碍校准（`ThemeAndFormatters.swift`）：樱花粉亮色文本校准至 `#C82860`（白底 5.35:1 / `#F2F2F7` 底 4.79:1）、主按钮填充校准至 `#D6336B`（亮/深色模式配白字均为 4.62:1，满足 WCAG AA 4.5:1）、深色文本校准至 `#FF6B98`（`#1C1C1E` 底 6.41:1）；② 暂停折叠迷你条（`VideoDetailPausedCollapsedBar.swift`）按钮热区升至 `44×44 pt` 且标题/副标接入 Dynamic Type 防裁切；③ 播放器浮层（`PlayerNativeControls.swift` / `BiliPlayerSurfaceOverlayLayer.swift` / `VideoDetailShellPlayerOverlayViews.swift`）：底部进度条静息收细 `8→4 pt`、拖动弹簧膨胀至 `10 pt` 并放大时间码，底缘暗晕增强至 `0→58%` 保护亮画面 Clear 玻璃可读性，横屏顶栏标题与时间·电量统一 Clear 玻璃材质，竖屏控条采用三档宽度自适应尺寸（`≥414 pt` 为 `36 pt / 间距 10 pt`、`390..<414 pt` 为 `34 pt / 10 pt`、`<390 pt` 为 `32 pt / 12 pt`，竖屏流入口行最大间距 `8 pt`），兼顾防误触与窄屏零溢出；④ 详情内容区与视觉等距校准（`VideoDetailDetailCollectionCells.swift` / `VideoDetailInfoNativeCollectionViewCell.swift` / `VideoDetailActionsNativeCollectionViewCell.swift` / `VideoDetailInfoAndActionStrip.swift` / `VideoDetailView.swift`）：竖屏新增独立创作者身份栏（36 pt 头像 + 昵称 + 粉丝副标 + 单点关注主按钮），标题元信息行恢复纯净，下方保留 4 钮圆形三连+角标行不重复头像；Build `1308` 保持当前信息顺序与简介展开机制，新增 `VideoDetailSummarySpacingPolicy.compactOwnerToActions = 14`（UIKit 与 SwiftUI 回退共用），同步将 `infoToActions` 调为 `10`、`overviewToCard` 调为 `16`，补偿元信息/44 pt 头像热区/上探角标的隐形留白，使观看数据 ↔ UP主、UP主 ↔ 点赞行、点赞行 ↔ 合集卡片三段视觉间距均衡至约 `16 pt`；⑤ 合集/分P 卡片（`VideoDetailCompactEntryNativeCollectionViewCell.swift`）去掉冗余「合集」前缀与 `>` 箭头、进度改为胶囊徽章、上下集步进热区扩至 `44×44 pt`；⑥ 相关推荐（`VideoDetailRelatedSectionAndActions.swift` / `VideoDetailRelatedCollectionViewHost.swift`）去除行间细灰分割线并改为 `12 pt` 垂直留白与 `10 pt` 连续圆角封面；⑦ 播放设置（`VideoDetailPlaybackSettingsMenu.swift`）将 8 宫格拆为高频 4 格 + 「小窗与画面」分组，并将「应用外画中画 / 应用内小窗」润色为「系统画中画 / 返回变小窗」。同步更新并补齐 `AppleHIGPartOneAccessibilityTests`、`PlayerFormalPlaybackConfigurationTests`、`VideoDetailOwnerMenuTests` 与 `VideoPlaybackOrderPolicyTests` 回归断言。
+- **已验证（单测与真机验收）**　经用户授权在已启动的 `iPhone Duo`（iOS 27.1）串行回归：Build `1307` 全部 14 套关联单测 **287/287 通过**；Build `1308` 串行复跑 4 套详情页布局/操作条/无障碍关联单测 **44/44 通过（0 失败、0 `Publishing changes from within view updates` 运行时警告）**；真机 arm64 Release 无签名编译通过（全仓仅余 6 条既有弃用告警，改动文件 0 新增告警），经 `SKIP_BUILD=1 ./Scripts/install_device.sh` 重签校验并无线安装拉起于 `RCe2027`（`nsk-1695.v-team.cn` `2.3 (1308)`，SHA-256 `f40737991ca00a03249204b96653a50bfdb643421c1499c3b38153fd634aad52`，另一份 `app.bamboo2779.brussels691` `1294` 完整保留），真机观感已获用户确认通过。
+- **后续待办**　本轮未跑全量 `biliTests`、未触发云端回归或重新发布 GitHub Release IPA；后续若需更新 Release 产物可在发版阶段统一打包。
 
 ### Blume 点播加载源码对照（2026-12-27）
 - **范围**　在 `main` 基线 `c3c11b59` 对照 Blume `6acd8484`，仅记录评估，应用与构建号未变。

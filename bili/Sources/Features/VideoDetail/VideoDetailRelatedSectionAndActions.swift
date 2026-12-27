@@ -11,7 +11,7 @@ enum VideoDetailRelatedStyle {
     static let headerSpacing: CGFloat = 8
     static let retryVerticalPadding: CGFloat = 16
     static let retrySpacing: CGFloat = 10
-    static let rowVerticalPadding: CGFloat = 10
+    static let rowVerticalPadding: CGFloat = 6
     static let gridColumnSpacing: CGFloat = 16
     static let gridRowSpacing: CGFloat = 4
     static let placeholderCount = 6
@@ -252,7 +252,6 @@ struct VideoDetailRelatedPlaceholderList: View {
                         titleMinHeight: VideoDetailRelatedStyle.rowTitleMinHeight, authorStyle: .plain,
                         metadataStyle: .related
                     ).padding(.vertical, VideoDetailRelatedStyle.rowVerticalPadding)
-                    Divider().padding(.leading, layout.dividerLeadingPadding)
                 }
             }
         }
