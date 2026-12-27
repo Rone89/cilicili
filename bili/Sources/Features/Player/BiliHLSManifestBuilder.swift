@@ -289,7 +289,7 @@ struct SIDXParser {
             guard cursor + 4 <= count else { throw PlayerEngineError.unsupportedMedia }
             let referenceCount = Int(readUInt16(bytes, offset: cursor + 2))
             cursor += 4
-            var mediaOffset = sidxStartOffset + boxSize + firstOffset
+            var mediaOffset = sidxStartOffset + Int64(offset) + boxSize + firstOffset
             var presentationTime = TimeInterval(earliestPresentationTime) / timescale
             var elapsedTicks: UInt64 = 0
             var references = [Reference]()
