@@ -5,56 +5,72 @@ import XCTest
 @testable import bili
 
 @MainActor final class NativePullRefreshSensitivityTests: XCTestCase {
-    func testTriggerStateRespectsSensitivityThresholdsAndSingleTriggerPerDrag() {
+    func testTriggerStateArmsDuringDragAndConsumesOnceOnRelease() {
         var state = NativePullRefreshTriggerState()
 
-        // System default never triggers early regardless of pull distance.
-        XCTAssertFalse(
-            state.evaluate(pullDistance: 120, isDragging: true, isRefreshing: false, sensitivity: .systemDefault))
-        XCTAssertFalse(state.hasTriggeredInCurrentDrag)
+        // System default never arms regardless of pull distance.
+        XCTAssertEqual(
+            state.evaluateDrag(pullDistance: 120, isDragging: true, isRefreshing: false, sensitivity: .systemDefault),
+            .none)
+        XCTAssertFalse(state.isArmedForRelease)
+        XCTAssertFalse(state.consumeReleaseTrigger(pullDistance: 120, isRefreshing: false, sensitivity: .systemDefault))
 
-        // Sensitive triggers at 72pt and not below.
-        XCTAssertFalse(
-            state.evaluate(pullDistance: 71.5, isDragging: true, isRefreshing: false, sensitivity: .sensitive))
-        XCTAssertTrue(
-            state.evaluate(pullDistance: 72, isDragging: true, isRefreshing: false, sensitivity: .sensitive))
-        XCTAssertTrue(state.hasTriggeredInCurrentDrag)
+        // Sensitive arms once at 72pt and not below.
+        XCTAssertEqual(
+            state.evaluateDrag(pullDistance: 71.5, isDragging: true, isRefreshing: false, sensitivity: .sensitive),
+            .none)
+        XCTAssertEqual(
+            state.evaluateDrag(pullDistance: 72, isDragging: true, isRefreshing: false, sensitivity: .sensitive),
+            .armed)
+        XCTAssertTrue(state.isArmedForRelease)
 
-        // Continuing the same drag past native threshold must not double-trigger.
-        XCTAssertFalse(
-            state.evaluate(pullDistance: 130, isDragging: true, isRefreshing: false, sensitivity: .sensitive))
+        // Continuing the same drag past native threshold does not re-arm.
+        XCTAssertEqual(
+            state.evaluateDrag(pullDistance: 130, isDragging: true, isRefreshing: false, sensitivity: .sensitive),
+            .none)
 
-        // Lifting the finger resets the per-drag latch.
-        XCTAssertFalse(
-            state.evaluate(pullDistance: 80, isDragging: false, isRefreshing: false, sensitivity: .sensitive))
-        XCTAssertFalse(state.hasTriggeredInCurrentDrag)
+        // Releasing while armed triggers once and disarms.
+        XCTAssertTrue(state.consumeReleaseTrigger(pullDistance: 80, isRefreshing: false, sensitivity: .sensitive))
+        XCTAssertFalse(state.isArmedForRelease)
+        XCTAssertFalse(state.consumeReleaseTrigger(pullDistance: 80, isRefreshing: false, sensitivity: .sensitive))
 
-        // Ultra-sensitive triggers at 52pt.
-        XCTAssertFalse(
-            state.evaluate(pullDistance: 51.9, isDragging: true, isRefreshing: false, sensitivity: .ultraSensitive))
-        XCTAssertTrue(
-            state.evaluate(pullDistance: 52, isDragging: true, isRefreshing: false, sensitivity: .ultraSensitive))
+        // Ultra-sensitive arms at 52pt.
+        XCTAssertEqual(
+            state.evaluateDrag(pullDistance: 51.9, isDragging: true, isRefreshing: false, sensitivity: .ultraSensitive),
+            .none)
+        XCTAssertEqual(
+            state.evaluateDrag(pullDistance: 52, isDragging: true, isRefreshing: false, sensitivity: .ultraSensitive),
+            .armed)
     }
 
-    func testTriggerStateIgnoresDecelerationBounceAndActiveRefresh() {
+    func testTriggerStateSupportsPushBackCancelAndIgnoresBounceOrActiveRefresh() {
         var state = NativePullRefreshTriggerState()
 
-        // Fast scroll-to-top overshoot (not dragging) must never trigger refresh.
-        XCTAssertFalse(
-            state.evaluate(pullDistance: 90, isDragging: false, isRefreshing: false, sensitivity: .ultraSensitive))
+        // Fast scroll-to-top overshoot (not dragging) must never arm.
+        XCTAssertEqual(
+            state.evaluateDrag(pullDistance: 90, isDragging: false, isRefreshing: false, sensitivity: .ultraSensitive),
+            .none)
+        XCTAssertFalse(state.isArmedForRelease)
 
-        // Already refreshing must never re-trigger.
-        XCTAssertFalse(
-            state.evaluate(pullDistance: 90, isDragging: true, isRefreshing: true, sensitivity: .ultraSensitive))
+        // Arming and pushing back up cancels before release.
+        XCTAssertEqual(
+            state.evaluateDrag(pullDistance: 60, isDragging: true, isRefreshing: false, sensitivity: .ultraSensitive),
+            .armed)
+        XCTAssertEqual(
+            state.evaluateDrag(pullDistance: 20, isDragging: true, isRefreshing: false, sensitivity: .ultraSensitive),
+            .none)
+        XCTAssertFalse(state.isArmedForRelease)
+        XCTAssertFalse(state.consumeReleaseTrigger(pullDistance: 20, isRefreshing: false, sensitivity: .ultraSensitive))
 
-        // Returning to resting top resets latch even if dragging continues.
-        XCTAssertTrue(
-            state.evaluate(pullDistance: 60, isDragging: true, isRefreshing: false, sensitivity: .ultraSensitive))
-        XCTAssertFalse(
-            state.evaluate(pullDistance: 2, isDragging: true, isRefreshing: false, sensitivity: .ultraSensitive))
-        XCTAssertFalse(state.hasTriggeredInCurrentDrag)
-        XCTAssertTrue(
-            state.evaluate(pullDistance: 60, isDragging: true, isRefreshing: false, sensitivity: .ultraSensitive))
+        // If UIKit natively begins refreshing during a deep drag, release must not double-trigger.
+        XCTAssertEqual(
+            state.evaluateDrag(pullDistance: 60, isDragging: true, isRefreshing: false, sensitivity: .ultraSensitive),
+            .armed)
+        XCTAssertEqual(
+            state.evaluateDrag(pullDistance: 120, isDragging: true, isRefreshing: true, sensitivity: .ultraSensitive),
+            .none)
+        XCTAssertFalse(state.isArmedForRelease)
+        XCTAssertFalse(state.consumeReleaseTrigger(pullDistance: 120, isRefreshing: true, sensitivity: .ultraSensitive))
     }
 
     func testLibraryStorePersistsAndBacksUpNativePullRefreshSensitivity() throws {
@@ -115,11 +131,11 @@ import XCTest
         let scrollView = try XCTUnwrap(refreshableScrollView, "Expected SwiftUI ScrollView with UIRefreshControl")
         let refreshControl = try XCTUnwrap(scrollView.refreshControl)
 
-        // Allow observer KVO attachment task to settle.
         try await Task.sleep(for: .milliseconds(150))
 
-        // Directly verify SwiftUI's attached UIRefreshControl invokes the `.refreshable` closure when triggered.
-        refreshControl.beginRefreshing()
+        // Verify release trigger smoothly begins refreshing and fires SwiftUI's `.refreshable` closure once.
+        NativePullRefreshReleaseTrigger.beginRefreshingSmoothly(
+            in: scrollView, refreshControl: refreshControl, reduceMotion: true)
         refreshControl.sendActions(for: .valueChanged)
 
         for _ in 0..<20 {
@@ -127,7 +143,7 @@ import XCTest
             try await Task.sleep(for: .milliseconds(25))
         }
         let countAfterTrigger = await counter.count
-        XCTAssertEqual(countAfterTrigger, 1, "Expected SwiftUI .refreshable action to run once on early trigger")
+        XCTAssertEqual(countAfterTrigger, 1, "Expected SwiftUI .refreshable action to run once on release trigger")
 
         // Verify observer finds the exact same refreshable UIScrollView from a descendant anchor.
         let anchor = UIView(frame: .zero)
@@ -138,7 +154,7 @@ import XCTest
         window.isHidden = true
     }
 
-    func testScrollObserverTriggersEarlyRefreshOnlyWhenDraggingPastThreshold() {
+    func testScrollObserverDoesNotBeginRefreshingMidDragAndTriggersCleanlyOnRelease() {
         let hostController = UIViewController()
         let window = makeTestWindow(rootViewController: hostController)
         defer { window.isHidden = true }
@@ -158,34 +174,45 @@ import XCTest
         let observer = NativePullRefreshScrollObserver()
         observer.update(anchorView: anchor, sensitivity: .sensitive)
 
-        // Not dragging -> bounce overshoot must not trigger.
+        // Not dragging -> bounce overshoot must not arm or trigger.
         scrollView.stubbedIsDragging = false
         scrollView.contentOffset = CGPoint(x: 0, y: -90)
+        observer.handleDragEnded()
         XCTAssertEqual(valueChangedCount, 0)
         XCTAssertFalse(refreshControl.isRefreshing)
 
-        // Dragging below 72pt -> must not trigger.
+        // Dragging below 72pt -> must not arm or trigger on release.
         scrollView.stubbedIsDragging = true
         scrollView.contentOffset = CGPoint(x: 0, y: -60)
+        scrollView.stubbedIsDragging = false
+        observer.handleDragEnded()
         XCTAssertEqual(valueChangedCount, 0)
         XCTAssertFalse(refreshControl.isRefreshing)
 
-        // Dragging to 74pt -> triggers once.
+        // Dragging to 74pt -> arms, but MUST NOT call beginRefreshing() mid-drag (avoids inset jump!).
+        scrollView.stubbedIsDragging = true
         scrollView.contentOffset = CGPoint(x: 0, y: -74)
+        XCTAssertEqual(valueChangedCount, 0)
+        XCTAssertFalse(refreshControl.isRefreshing)
+
+        // Finger lifts -> triggers cleanly once!
+        scrollView.stubbedIsDragging = false
+        observer.handleDragEnded()
         XCTAssertEqual(valueChangedCount, 1)
         XCTAssertTrue(refreshControl.isRefreshing)
 
-        // Dragging further to 130pt during same gesture -> must not trigger again.
-        scrollView.contentOffset = CGPoint(x: 0, y: -130)
+        // Releasing again while already refreshing does not double-trigger.
+        observer.handleDragEnded()
         XCTAssertEqual(valueChangedCount, 1)
 
         // Detaching on systemDefault stops observing.
         refreshControl.endRefreshing()
-        scrollView.stubbedIsDragging = false
         scrollView.contentOffset = .zero
         observer.update(anchorView: anchor, sensitivity: .systemDefault)
         scrollView.stubbedIsDragging = true
         scrollView.contentOffset = CGPoint(x: 0, y: -95)
+        scrollView.stubbedIsDragging = false
+        observer.handleDragEnded()
         XCTAssertEqual(valueChangedCount, 1)
 
         observer.detach()

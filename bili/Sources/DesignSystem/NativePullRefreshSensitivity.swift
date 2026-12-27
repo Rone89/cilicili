@@ -35,35 +35,91 @@ extension EnvironmentValues {
     @Entry var nativePullRefreshSensitivity: NativePullRefreshSensitivity = .defaultValue
 }
 
+nonisolated enum NativePullRefreshDragEvent: Equatable, Sendable {
+    case none
+    case armed
+}
+
 nonisolated struct NativePullRefreshTriggerState: Equatable, Sendable {
-    static let resetPullDistanceTolerance: CGFloat = 4
+    static let disarmRatio: CGFloat = 0.72
 
-    private(set) var hasTriggeredInCurrentDrag = false
+    private(set) var isArmedForRelease = false
 
-    mutating func evaluate(
+    /// Evaluates continuous drag updates without mutating `UIRefreshControl` mid-drag (which would alter
+    /// `adjustedContentInset.top` during an active pan gesture and cause 1-frame content jumps).
+    mutating func evaluateDrag(
         pullDistance: CGFloat,
         isDragging: Bool,
         isRefreshing: Bool,
         sensitivity: NativePullRefreshSensitivity
-    ) -> Bool {
-        if !isDragging || pullDistance <= Self.resetPullDistanceTolerance {
-            hasTriggeredInCurrentDrag = false
+    ) -> NativePullRefreshDragEvent {
+        if isRefreshing {
+            isArmedForRelease = false
+            return .none
         }
         guard let threshold = sensitivity.triggerDistance,
             isDragging,
+            pullDistance.isFinite
+        else {
+            return .none
+        }
+        if isArmedForRelease {
+            if pullDistance < threshold * Self.disarmRatio {
+                isArmedForRelease = false
+            }
+            return .none
+        }
+        if pullDistance >= threshold {
+            isArmedForRelease = true
+            return .armed
+        }
+        return .none
+    }
+
+    /// Consumes the armed trigger once the user lifts their finger so `UIRefreshControl.beginRefreshing()`
+    /// runs cleanly outside the active pan gesture with zero mid-drag inset snap.
+    mutating func consumeReleaseTrigger(
+        pullDistance: CGFloat,
+        isRefreshing: Bool,
+        sensitivity: NativePullRefreshSensitivity
+    ) -> Bool {
+        let wasArmed = isArmedForRelease
+        isArmedForRelease = false
+        guard wasArmed,
+            let threshold = sensitivity.triggerDistance,
             !isRefreshing,
-            !hasTriggeredInCurrentDrag,
             pullDistance.isFinite,
-            pullDistance >= threshold
+            pullDistance >= threshold * Self.disarmRatio
         else {
             return false
         }
-        hasTriggeredInCurrentDrag = true
         return true
     }
 
     mutating func reset() {
-        hasTriggeredInCurrentDrag = false
+        isArmedForRelease = false
+    }
+}
+
+@MainActor enum NativePullRefreshReleaseTrigger {
+    static func beginRefreshingSmoothly(
+        in scrollView: UIScrollView,
+        refreshControl: UIRefreshControl,
+        reduceMotion: Bool
+    ) {
+        let releaseOffset = scrollView.contentOffset
+        refreshControl.beginRefreshing()
+        // If UIKit synchronously shifted contentOffset when adjusting inset for refreshControl,
+        // restore the exact release offset on this frame to avoid a 1-frame jump, then glide smoothly.
+        if abs(scrollView.contentOffset.y - releaseOffset.y) > 0.5 {
+            scrollView.setContentOffset(releaseOffset, animated: false)
+        }
+        let restingRefreshOffsetY = -scrollView.adjustedContentInset.top
+        if abs(scrollView.contentOffset.y - restingRefreshOffsetY) > 0.5 {
+            scrollView.setContentOffset(
+                CGPoint(x: releaseOffset.x, y: restingRefreshOffsetY),
+                animated: !reduceMotion)
+        }
     }
 }
 
@@ -131,6 +187,9 @@ private struct NativePullRefreshSensitivityObserverView: UIViewRepresentable {
     private var triggerState = NativePullRefreshTriggerState()
 
     func update(anchorView: UIView, sensitivity: NativePullRefreshSensitivity) {
+        if self.sensitivity != sensitivity {
+            triggerState.reset()
+        }
         self.sensitivity = sensitivity
         guard sensitivity.triggerDistance != nil else {
             detach()
@@ -195,26 +254,46 @@ private struct NativePullRefreshSensitivityObserverView: UIViewRepresentable {
 
     @objc private func handlePanGesture(_ gesture: UIPanGestureRecognizer) {
         switch gesture.state {
-        case .ended, .cancelled, .failed:
+        case .ended:
+            handleDragEnded()
+        case .cancelled, .failed:
             triggerState.reset()
         default:
             break
         }
     }
 
+    func handleDragEnded() {
+        guard let scrollView = observedScrollView, let refreshControl = scrollView.refreshControl else {
+            triggerState.reset()
+            return
+        }
+        let pullDistance = -(scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
+        let shouldTrigger = triggerState.consumeReleaseTrigger(
+            pullDistance: pullDistance,
+            isRefreshing: refreshControl.isRefreshing,
+            sensitivity: sensitivity
+        )
+        guard shouldTrigger else { return }
+        NativePullRefreshReleaseTrigger.beginRefreshingSmoothly(
+            in: scrollView,
+            refreshControl: refreshControl,
+            reduceMotion: UIAccessibility.isReduceMotionEnabled)
+        refreshControl.sendActions(for: .valueChanged)
+    }
+
     private func handleContentOffsetChange(in scrollView: UIScrollView) {
         guard let refreshControl = scrollView.refreshControl else { return }
         let pullDistance = -(scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
-        let shouldTrigger = triggerState.evaluate(
+        let event = triggerState.evaluateDrag(
             pullDistance: pullDistance,
             isDragging: scrollView.isDragging,
             isRefreshing: refreshControl.isRefreshing,
             sensitivity: sensitivity
         )
-        guard shouldTrigger else { return }
-        Haptics.light()
-        refreshControl.beginRefreshing()
-        refreshControl.sendActions(for: .valueChanged)
+        if event == .armed {
+            Haptics.light()
+        }
     }
 
     static func findRefreshableScrollView(from anchorView: UIView) -> UIScrollView? {

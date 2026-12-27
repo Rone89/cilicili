@@ -1111,15 +1111,13 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         let insetsTop = scrollView.adjustedContentInset.top
         let sum = scrollView.contentOffset.y + insetsTop
-        if pullRefreshTriggerState.evaluate(
+        if pullRefreshTriggerState.evaluateDrag(
             pullDistance: -sum,
             isDragging: scrollView.isDragging,
             isRefreshing: refreshControl.isRefreshing || refreshTask != nil,
             sensitivity: props.nativePullRefreshSensitivity
-        ) {
+        ) == .armed {
             Haptics.light()
-            refreshControl.beginRefreshing()
-            handlePullToRefresh()
         }
         if let onScrollOffsetChange = props.onScrollOffsetChange,
             lastReportedRawScrollOffset.map({ abs($0 - sum) > 0.5 }) ?? true
@@ -1180,7 +1178,18 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        pullRefreshTriggerState.reset()
+        let pullDistance = -(scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
+        if pullRefreshTriggerState.consumeReleaseTrigger(
+            pullDistance: pullDistance,
+            isRefreshing: refreshControl.isRefreshing || refreshTask != nil,
+            sensitivity: props.nativePullRefreshSensitivity
+        ) {
+            NativePullRefreshReleaseTrigger.beginRefreshingSmoothly(
+                in: scrollView,
+                refreshControl: refreshControl,
+                reduceMotion: props.style.reduceMotion)
+            handlePullToRefresh()
+        }
         if !decelerate {
             setFastScrollSuppressed(false, immediate: true)
         }
