@@ -248,6 +248,41 @@ struct SIDXParser {
         let timescale: UInt32
     }
     private nonisolated static let sidxMagic: UInt32 = 0x7369_6478  // "sidx"
+    // Only retry malformed indexes. Keep the normal bootstrap free of additional I/O.
+    nonisolated static func resolveReferences(
+        from data: Data, indexRange: HTTPByteRange,
+        fetch: @Sendable (HTTPByteRange) async throws -> Data
+    ) async throws -> [Reference] {
+        try Task.checkCancellation()
+        if let references = try? parseReferences(from: data, sidxStartOffset: indexRange.start) {
+            return references
+        }
+        let padding: Int64 = 32 * 1024
+        guard indexRange.start >= 0, indexRange.endInclusive >= indexRange.start,
+            indexRange.endInclusive < Int64.max - padding,
+            indexRange.endInclusive - indexRange.start < 448 * 1024
+        else { throw PlayerEngineError.unsupportedMedia }
+        let window = HTTPByteRange(start: max(0, indexRange.start - padding),
+            endInclusive: indexRange.endInclusive + padding)
+        try Task.checkCancellation()
+        let bytes = try await fetch(window)
+        try Task.checkCancellation()
+        // The window can start inside another MP4 box. Validate each candidate before use.
+        let marker = Data("sidx".utf8)
+        var cursor = bytes.startIndex
+        for _ in 0..<16 {
+            guard let match = bytes.range(of: marker, in: cursor..<bytes.endIndex) else { break }
+            cursor = match.upperBound
+            let start = match.lowerBound - 4
+            guard start >= bytes.startIndex else { continue }
+            let absolute = window.start + Int64(start - bytes.startIndex)
+            guard absolute <= indexRange.endInclusive + padding else { break }
+            if let references = try? parseReferences(from: bytes[start...], sidxStartOffset: absolute) {
+                return references
+            }
+        }
+        throw PlayerEngineError.unsupportedMedia
+    }
     nonisolated static func parseReferences(from data: Data, sidxStartOffset: Int64) throws -> [Reference] {
         try data.withUnsafeBytes { rawBuffer in
             let bytes = rawBuffer.bindMemory(to: UInt8.self)
@@ -266,6 +301,9 @@ struct SIDXParser {
             else { throw PlayerEngineError.unsupportedMedia }
             let boxSize = Int64(readUInt32(bytes, offset: offset))
             let version = bytes[offset + 8]
+            guard version <= 1, boxSize >= 32, boxSize <= count - offset else {
+                throw PlayerEngineError.unsupportedMedia
+            }
             var cursor = offset + 12
             guard cursor + 8 <= count else { throw PlayerEngineError.unsupportedMedia }
             cursor += 4
@@ -283,25 +321,33 @@ struct SIDXParser {
             } else {
                 guard cursor + 16 <= count else { throw PlayerEngineError.unsupportedMedia }
                 earliestPresentationTime = readUInt64(bytes, offset: cursor)
-                firstOffset = Int64(readUInt64(bytes, offset: cursor + 8))
+                guard let value = Int64(exactly: readUInt64(bytes, offset: cursor + 8)) else {
+                    throw PlayerEngineError.unsupportedMedia
+                }
+                firstOffset = value
                 cursor += 16
             }
             guard cursor + 4 <= count else { throw PlayerEngineError.unsupportedMedia }
             let referenceCount = Int(readUInt16(bytes, offset: cursor + 2))
             cursor += 4
-            var mediaOffset = sidxStartOffset + Int64(offset) + boxSize + firstOffset
+            let boxEnd = Int64(offset) + boxSize
+            guard referenceCount > 0, cursor + referenceCount * 12 == boxEnd,
+                sidxStartOffset >= 0, sidxStartOffset <= Int64.max - boxEnd - firstOffset
+            else { throw PlayerEngineError.unsupportedMedia }
+            var mediaOffset = sidxStartOffset + boxEnd + firstOffset
             var presentationTime = TimeInterval(earliestPresentationTime) / timescale
             var elapsedTicks: UInt64 = 0
             var references = [Reference]()
             references.reserveCapacity(referenceCount)
             for _ in 0..<referenceCount {
-                guard cursor + 12 <= count else { break }
                 let typeAndSize = readUInt32(bytes, offset: cursor)
                 let durationTicks = readUInt32(bytes, offset: cursor + 4)
                 cursor += 12
                 let isSubsegment = (typeAndSize & 0x8000_0000) != 0
                 let size = Int64(typeAndSize & 0x7fff_ffff)
-                guard !isSubsegment, size > 0 else { continue }
+                guard !isSubsegment, size > 0, mediaOffset <= Int64.max - size,
+                    earliestPresentationTime <= UInt64.max - elapsedTicks
+                else { throw PlayerEngineError.unsupportedMedia }
                 let duration = TimeInterval(durationTicks) / timescale
                 references.append(Reference(
                         range: HTTPByteRange(start: mediaOffset, endInclusive: mediaOffset + size - 1),

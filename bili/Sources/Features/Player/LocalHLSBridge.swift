@@ -818,8 +818,10 @@ struct LocalHLSBridge: Sendable {
                 await recordManifestStage(
                     metricsID: metricsID, "\(mediaType)SIDXParseStart bytes=\(bootstrapPayload.indexData.count)")
             #endif
-            let references = try SIDXParser.parseReferences(
-                from: bootstrapPayload.indexData, sidxStartOffset: indexRange.start)
+            let references = try await SIDXParser.resolveReferences(
+                from: bootstrapPayload.indexData, indexRange: indexRange) { window in
+                    try await fetchByteRange(window, from: sourceURLs, headers: headers, strategy: .fastFallback)
+                }
             let parseMilliseconds = PlayerMetricsLog.elapsedMilliseconds(since: parseStart)
             #if DEBUG
                 await recordManifestStage(metricsID: metricsID,
@@ -1283,8 +1285,10 @@ struct LocalHLSBridge: Sendable {
                 let initializationData = try await resolvedInitializationData(
                     bootstrapPayload.initializationData, for: track, initialization: initialization, from: sourceURLs,
                     headers: headers)
-                let references = try SIDXParser.parseReferences(
-                    from: bootstrapPayload.indexData, sidxStartOffset: indexRange.start)
+                let references = try await SIDXParser.resolveReferences(
+                    from: bootstrapPayload.indexData, indexRange: indexRange) { window in
+                        try await fetchByteRange(window, from: sourceURLs, headers: headers, strategy: .fastFallback)
+                    }
                 guard !references.isEmpty else { throw PlayerEngineError.unsupportedMedia }
                 let resolvedTimelineOffset = await startupTimelineOffset(
                     for: track, references: references, headers: headers, metricsID: nil)
