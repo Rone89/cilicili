@@ -89,7 +89,8 @@ struct AccountMessageCenterView: View {
             }
         }.navigationTitle(isRootTabContent ? "" : "通知").toolbarTitleDisplayMode(.inline)
             .contentMargins(.top, isRootTabContent ? 0 : nil, for: .scrollContent)
-            .standardPageHorizontalContentMargins().formScrollsToTopOnRootTabReselection()
+            .standardPageHorizontalContentMargins(maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
+            .formScrollsToTopOnRootTabReselection()
             .onScrollGeometryChange(for: AccountMessageTitleScrollSample.self) { geometry in
                 AccountMessageTitleScrollSample(
                     sum: geometry.contentOffset.y + geometry.contentInsets.top, insetsTop: geometry.contentInsets.top)
@@ -636,11 +637,13 @@ private struct AccountMessageCommentThreadSheet: View {
                         CommentReplyRootView(comment: thread.root).padding(.horizontal, 16).id(thread.root.id)
                         CommentSheetSectionBand()
                         ForEach(replyItems) { item in
-                            CommentReplyDetailRow(item: item, showDialog: nil).id(item.id).padding(.horizontal, 24)
+                            CommentReplyDetailRow(item: item, showDialog: nil).id(item.id)
+                                .padding(.leading, 24)
+                                .padding(.trailing, 16)
                                 .frame(maxWidth: .infinity, alignment: .leading).background(
                                     item.id == thread.focusedReplyID ? appTintColor.opacity(0.12) : Color.clear)
                         }
-                    }.padding(.vertical, 16)
+                    }.padding(.vertical, 16).adaptiveReadableWidth(maxWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
                 }.task(id: thread.focusedReplyID) {
                     guard let focusedReplyID = thread.focusedReplyID else { return }
                     await Task.yield()

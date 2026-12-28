@@ -240,7 +240,7 @@ struct AccountLibraryListPage: View {
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("library.history.filter")
-            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
         } footer: {
@@ -363,7 +363,7 @@ struct AccountLibraryListPage: View {
         if !sessionStore.isLoggedIn {
             EmptyStateView(title: kind.loggedOutTitle, systemImage: kind.systemImage, message: "登录账号后即可自动同步与管理。")
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
+                .listRowInsets(EdgeInsets(top: 24, leading: 0, bottom: 24, trailing: 0))
                 .listRowBackground(Color.clear)
         } else if items.isEmpty && state.isLoading {
             LibraryLoadingRow(title: kind.loadingTitle)
@@ -374,7 +374,7 @@ struct AccountLibraryListPage: View {
         } else if items.isEmpty {
             EmptyStateView(title: kind.emptyTitle, systemImage: kind.systemImage, message: "下拉刷新或去浏览感兴趣的视频。")
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
+                .listRowInsets(EdgeInsets(top: 24, leading: 0, bottom: 24, trailing: 0))
                 .listRowBackground(Color.clear)
         } else {
             if kind == .watchLater, visibleItems.isEmpty {

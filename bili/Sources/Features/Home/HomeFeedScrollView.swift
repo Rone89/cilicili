@@ -44,6 +44,7 @@ struct HomeFeedLayoutMetrics: Equatable {
             && lhs.padGridColumnDensity == rhs.padGridColumnDensity
             && lhs.doubleColumns.count == rhs.doubleColumns.count
             && lhs.singleColumnColumns.count == rhs.singleColumnColumns.count
+            && lhs.doubleColumnSpacing == rhs.doubleColumnSpacing
             && lhs.singleColumnGridSpacing == rhs.singleColumnGridSpacing && lhs.feedSpacing == rhs.feedSpacing
             && lhs.feedHorizontalPadding == rhs.feedHorizontalPadding
             && lhs.singleColumnHorizontalPadding == rhs.singleColumnHorizontalPadding
@@ -56,29 +57,48 @@ struct HomeFeedLayoutMetrics: Equatable {
     let coverAspectRatio: VideoCoverAspectRatio
     let padGridColumnDensity: PadGridColumnDensity
     let doubleColumns, feedColumns, singleColumnColumns: [GridItem]
-    let singleColumnGridSpacing, feedSpacing, feedHorizontalPadding, singleColumnHorizontalPadding: CGFloat
+    let doubleColumnSpacing, singleColumnGridSpacing, feedSpacing, feedHorizontalPadding, singleColumnHorizontalPadding:
+        CGFloat
     let maxContentWidth: CGFloat?
     let singleColumnFixedCoverSize, doubleColumnFixedCoverSize, borderedSingleColumnCoverSize: CGSize?
+    /// Horizontal outer margin aligned with the active feed mode (12pt on compact media grids, 16pt on single-column/standard).
+    var effectivePageHorizontalPadding: CGFloat {
+        mode.isDoubleColumn ? feedHorizontalPadding : singleColumnHorizontalPadding
+    }
     init(
         mode: HomeFeedLayout, containerWidth: CGFloat, viewportHeight: CGFloat = 900,
         horizontalSizeClass: UserInterfaceSizeClass? = nil, coverAspectRatio: VideoCoverAspectRatio = .defaultValue,
         padGridColumnDensity: PadGridColumnDensity = .defaultValue,
-        userInterfaceIdiom: UIUserInterfaceIdiom = .unspecified
+        userInterfaceIdiom: UIUserInterfaceIdiom = .unspecified,
+        usesCompactMediaGridInset: Bool = true
     ) {
         self.mode = mode
         self.coverAspectRatio = coverAspectRatio
         self.padGridColumnDensity = padGridColumnDensity
-        let effectiveInset = AdaptiveLayoutPolicy.horizontalInset(
+        let standardInset = AdaptiveLayoutPolicy.horizontalInset(
             for: containerWidth, horizontalSizeClass: horizontalSizeClass, containerHeight: viewportHeight,
             adaptiveEnabled: true)
-        let doubleSpacing: CGFloat = mode == .borderedDoubleColumn ? 12 : 14
+        let gridInset =
+            usesCompactMediaGridInset
+            ? AdaptiveLayoutPolicy.mediaGridHorizontalInset(
+                for: containerWidth, horizontalSizeClass: horizontalSizeClass, containerHeight: viewportHeight,
+                adaptiveEnabled: true)
+            : standardInset
+        let isBorderedDouble = mode == .borderedDoubleColumn
+        let doubleSpacing = AdaptiveLayoutPolicy.mediaGridColumnSpacing(
+            for: containerWidth, horizontalSizeClass: horizontalSizeClass, containerHeight: viewportHeight,
+            isBordered: isBorderedDouble, adaptiveEnabled: true)
+        let doubleRowSpacing = AdaptiveLayoutPolicy.mediaGridRowSpacing(
+            for: containerWidth, horizontalSizeClass: horizontalSizeClass, containerHeight: viewportHeight,
+            isBordered: isBorderedDouble, adaptiveEnabled: true)
+        doubleColumnSpacing = doubleSpacing
         let coverHeightRatio = coverAspectRatio.heightToWidthRatio
         let doubleCount = AdaptiveLayoutPolicy.feedGridColumnCount(
             containerWidth: containerWidth, containerHeight: viewportHeight, horizontalSizeClass: horizontalSizeClass,
-            horizontalInset: effectiveInset, columnSpacing: doubleSpacing, adaptiveEnabled: true,
+            horizontalInset: gridInset, columnSpacing: doubleSpacing, adaptiveEnabled: true,
             padGridColumnDensity: padGridColumnDensity, userInterfaceIdiom: userInterfaceIdiom)
         doubleColumns = Array(repeating: GridItem(.flexible(), spacing: doubleSpacing), count: doubleCount)
-        singleColumnHorizontalPadding = effectiveInset
+        singleColumnHorizontalPadding = standardInset
         let tier = AdaptiveLayoutPolicy.widthTier(
             containerSize: CGSize(width: containerWidth, height: viewportHeight),
             horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: true)
@@ -109,14 +129,10 @@ struct HomeFeedLayoutMetrics: Equatable {
             feedColumns = [GridItem(.flexible(minimum: 0), spacing: 0)]
             feedSpacing = 0
             feedHorizontalPadding = 0
-        case .doubleColumn:
+        case .doubleColumn, .borderedDoubleColumn:
             feedColumns = doubleColumns
-            feedSpacing = 22
-            feedHorizontalPadding = effectiveInset
-        case .borderedDoubleColumn:
-            feedColumns = doubleColumns
-            feedSpacing = 18
-            feedHorizontalPadding = effectiveInset
+            feedSpacing = doubleRowSpacing
+            feedHorizontalPadding = gridInset
         }
         let effectiveWidth = maxContentWidth.map { min(containerWidth, $0) } ?? containerWidth
         let singleWidth =

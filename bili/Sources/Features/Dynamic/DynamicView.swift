@@ -150,7 +150,7 @@ struct DynamicContentRoot: View {
                         }
                         Spacer()
                     }
-                    .padding(.leading, 16)
+                    .padding(.leading, AdaptiveLayoutPolicy.expandedHorizontalInset)
                     dynamicFeedSwitcherControl(wrapsInGlassCapsule: true)
                 }
                 .frame(maxWidth: .infinity, minHeight: HomeTopBarAvatarLayoutPolicy.glassDiameter)
@@ -460,7 +460,7 @@ struct FollowedLiveStrip: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(title).appTypography(.homeCardAuthor, fallback: .footnote.weight(.semibold)).foregroundStyle(
                     CommentPalette.authorName
-                ).accessibilityAddTraits(.isHeader).padding(.horizontal, 2)
+                ).accessibilityAddTraits(.isHeader)
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 10) {
                         if items.isEmpty {
@@ -470,7 +470,7 @@ struct FollowedLiveStrip: View {
                                         VStack(spacing: 5) {
                                             SkeletonBlock(width: 48, height: 48, shape: .circle)
                                             SkeletonBlock(width: 42, height: 10, shape: .capsule)
-                                        }.frame(width: 60)
+                                        }.frame(width: DynamicLiveStripPresentationPolicy.itemWidth(isAccessibilitySize: false))
                                     }
                                 }
                             }.accessibilityElement(children: .ignore).accessibilityLabel("正在加载\(title)")
@@ -487,7 +487,7 @@ struct FollowedLiveStrip: View {
                                     "加载更多关注直播")
                             }
                         }
-                    }.padding(.horizontal, 2)
+                    }
                 }.scrollIndicators(.hidden).scrollClipDisabled()
             }.padding(.bottom, 10).transition(stripTransition)
         }

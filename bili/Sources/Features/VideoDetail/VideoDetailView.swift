@@ -12,8 +12,9 @@ enum VideoDetailTheme {
 
 nonisolated enum VideoDetailSkeletonStyle {
     static let actionStripFillOpacity = 0.92
-    static let commentAvatarSize: CGFloat = 38
-    static let commentRowVerticalPadding: CGFloat = 9
+    /// Matches `CommentRowMetrics.avatarSize` (34pt) to prevent a 4pt horizontal shift when comments load.
+    static let commentAvatarSize: CGFloat = 34
+    static let commentRowVerticalPadding: CGFloat = 12
     static let commentRowSpacing: CGFloat = 10
     static let commentLineSpacing: CGFloat = 8
     static let commentLineCornerRadius: CGFloat = 4
@@ -97,6 +98,7 @@ private struct InitialRelatedSection: View {
 }
 
 private struct VideoDetailInitialContent: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.videoDetailStandardHorizontalInset) private var standardHorizontalInset
     let seedVideo: VideoItem
     @Binding var selectedContentTab: VideoDetailContentTab
@@ -110,6 +112,12 @@ private struct VideoDetailInitialContent: View {
             let width = PlaybackDetailStableLayout.portraitWidth(
                 containerSize: proxy.size, fullscreenSize: proxy.fullscreenContainerGeometry.size,
                 windowSize: UIApplication.shared.playbackDetailForegroundKeyWindow?.bounds.size)
+            let resolvedHorizontalInset =
+                width > 0
+                ? AdaptiveLayoutPolicy.horizontalInset(
+                    for: width, horizontalSizeClass: horizontalSizeClass, containerHeight: proxy.size.height,
+                    adaptiveEnabled: true)
+                : standardHorizontalInset
             let standardHeight = PlaybackDetailPlayerMetrics.standardHeight(for: width)
             let playerHeight: CGFloat = {
                 if VideoDetailShellLayout.usesFullWidthAspectRatioVideo(videoAspectRatio: aspectRatio) {
@@ -125,7 +133,7 @@ private struct VideoDetailInitialContent: View {
                 return standardHeight
             }()
             let commentsTrailingInset = AdaptiveLayoutPolicy.videoDetailCommentsTrailingInset(
-                for: UIApplication.shared.playbackDetailForegroundKeyWindow, baseInset: standardHorizontalInset,
+                for: UIApplication.shared.playbackDetailForegroundKeyWindow, baseInset: resolvedHorizontalInset,
                 containerSize: proxy.size, userInterfaceIdiom: UIDevice.current.userInterfaceIdiom,
                 adaptiveMode: .compactStacked, barAxis: runtimeSettings.duoBarAxis)
             PlaybackDetailPlayerStage(
@@ -133,7 +141,7 @@ private struct VideoDetailInitialContent: View {
             ) {
                 VideoDetailNativeContentTabView(
                     selection: $selectedContentTab, layoutWidth: width, topInset: playerHeight,
-                    standardHorizontalInset: standardHorizontalInset, commentsTrailingInset: commentsTrailingInset,
+                    standardHorizontalInset: resolvedHorizontalInset, commentsTrailingInset: commentsTrailingInset,
                     mountsSecondaryContent: !runtimeSettings.defersVideoDetailSecondaryContent,
                     defaultContentTab: runtimeSettings.defaultContentTab,
                     onScrollOffsetChange: nil
@@ -142,7 +150,9 @@ private struct VideoDetailInitialContent: View {
                         layoutWidth: width, topPadding: PlaybackDetailContentMetrics.topPadding,
                         spacing: PlaybackDetailContentMetrics.spacing, background: VideoDetailTheme.background
                     ) { _ in
-                        initialPageBody(layoutWidth: width, tab: tab, mountsSecondaryContent: mountsSecondaryContent)
+                        initialPageBody(
+                            layoutWidth: width, horizontalInset: resolvedHorizontalInset, tab: tab,
+                            mountsSecondaryContent: mountsSecondaryContent)
                     }
                 }
             } player: {
@@ -166,11 +176,11 @@ private struct VideoDetailInitialContent: View {
         }
     }
     @ViewBuilder private func initialPageBody(
-        layoutWidth: CGFloat, tab: VideoDetailContentTab, mountsSecondaryContent: Bool
+        layoutWidth: CGFloat, horizontalInset: CGFloat, tab: VideoDetailContentTab, mountsSecondaryContent: Bool
     ) -> some View {
         switch tab {
         case .detail:
-            let inset = PlaybackDetailContentMetrics.horizontalPadding(for: standardHorizontalInset)
+            let inset = PlaybackDetailContentMetrics.horizontalPadding(for: horizontalInset)
             let contentWidth = PlaybackDetailContentMetrics.contentWidth(for: layoutWidth, horizontalInset: inset)
             let stripLayout = VideoDetailActionStripLayout(contentWidth: contentWidth)
             let fill = VideoDetailTheme.secondarySurface.opacity(VideoDetailSkeletonStyle.actionStripFillOpacity)
@@ -200,10 +210,11 @@ private struct VideoDetailInitialContent: View {
                         }
                         Spacer()
                         SkeletonBlock(width: 120, height: 14, shape: .capsule)
-                    }.padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                    }.padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
                         .allowsHitTesting(false).accessibilityHidden(true).padding(.horizontal, inset)
                 }
                 InitialRelatedSection(layoutWidth: layoutWidth)
+                    .environment(\.videoDetailStandardHorizontalInset, horizontalInset)
             }
         case .comments:
             if mountsSecondaryContent {
@@ -633,7 +644,10 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                 .environment(\.openVideoOwnerRouteAction, openVideoOwnerRoute)
                 .environment(
                     \.videoDetailStandardHorizontalInset,
-                    sheetContext.adaptiveMode == .twoColumnSplit ? 14 : libraryStore.standardPageHorizontalInset
+                    sheetContext.adaptiveMode == .twoColumnSplit
+                        ? VideoDetailSplitCommentsChromePolicy.resolvedHorizontalPadding(
+                            for: libraryStore.standardPageHorizontalInset)
+                        : libraryStore.standardPageHorizontalInset
                 )
                 .environment(\.commentContentOwnerMID, viewModel.detail.owner?.mid)
                 .commentLikeTarget(
@@ -863,7 +877,9 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
         let referer = bvid.isEmpty ? "https://www.bilibili.com" : "https://www.bilibili.com/video/\(bvid)"
         let sheetHorizontalInset =
             splitColumnOverlay.videoSheetContext.adaptiveMode == .twoColumnSplit
-            ? 14 : libraryStore.standardPageHorizontalInset
+            ? VideoDetailSplitCommentsChromePolicy.resolvedHorizontalPadding(
+                for: libraryStore.standardPageHorizontalInset)
+            : libraryStore.standardPageHorizontalInset
         return viewModel.makeCommentRepliesSheet(
             presentation: presentation, submitReply: submitReply,
             submitReplyWithMetadata: submitReplyWithMetadata

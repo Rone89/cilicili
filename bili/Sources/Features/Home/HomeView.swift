@@ -366,7 +366,7 @@ struct HomeView: View {
                                 .biliGlassEffect(interactive: true, in: Circle())
                             Spacer()
                         }
-                        .padding(.leading, 16)
+                        .padding(.leading, AdaptiveLayoutPolicy.expandedHorizontalInset)
                         if duoOverlayMenuOptions.count > 1 {
                             HomePadPageSwitcherToolbarControl(
                                 selection: activeSelection, menuOptions: duoOverlayMenuOptions,
@@ -388,7 +388,7 @@ struct HomeView: View {
                         onSelect: selectPage, onOpenPortraitStream: launchConfiguration.onOpenPortraitStream,
                         onOpenRootPage: topBarActions.onOpenRootPage
                     )
-                    .padding(.leading, 20)
+                    .padding(.leading, AdaptiveLayoutPolicy.compactHorizontalInset)
                 }
             }.toolbar {
                 HomeTopBar(

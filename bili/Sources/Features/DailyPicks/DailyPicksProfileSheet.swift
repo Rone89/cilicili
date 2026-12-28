@@ -73,6 +73,7 @@ struct DailyPicksProfileSheet: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
                 .padding(.bottom, 28)
+                .adaptiveReadableWidth(maxWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("兴趣画像")

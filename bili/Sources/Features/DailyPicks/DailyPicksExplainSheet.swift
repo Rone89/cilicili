@@ -17,7 +17,7 @@ struct DailyPicksExplainSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     headerCard
                     if let breakdown {
                         scoreDimensionsCard(breakdown)
@@ -30,6 +30,7 @@ struct DailyPicksExplainSheet: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
                 .padding(.bottom, 28)
+                .adaptiveReadableWidth(maxWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("推荐依据")

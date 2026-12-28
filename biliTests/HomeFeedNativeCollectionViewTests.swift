@@ -60,6 +60,90 @@ final class HomeFeedNativeCollectionViewTests: XCTestCase {
         }
     }
 
+    @MainActor func testHomeFeedNativeFlowLayoutMatchesMetricsInsetsAndSpacing() {
+        let suiteName = "HomeFeedNativeSpacingParityTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: suiteName))
+        let api = BiliAPIClient(
+            session: URLSession(configuration: .ephemeral), sessionStore: sessionStore, libraryStore: libraryStore,
+            homeRecommendDiagnosticsStore: HomeRecommendDiagnosticsStore.shared)
+        let viewModel = HomeViewModel(api: api, libraryStore: libraryStore, sessionStore: sessionStore)
+        viewModel.updateFeed((1...6).map { makeVideo(index: $0) })
+        viewModel.state = .loaded
+
+        let scrollActions = HomeFeedScrollActions()
+        let style = makeStyleSnapshot()
+        let actions = makeContentActions()
+        let cases: [(CGSize, UserInterfaceSizeClass, HomeFeedLayout, CGFloat, CGFloat, CGFloat)] = [
+            (CGSize(width: 393, height: 852), .compact, .doubleColumn, 12, 10, 18),
+            (CGSize(width: 393, height: 852), .compact, .borderedDoubleColumn, 12, 10, 14),
+            (CGSize(width: 393, height: 852), .compact, .singleColumn, 16, 18, 0),
+            (CGSize(width: 440, height: 956), .compact, .doubleColumn, 12, 10, 18),
+            (CGSize(width: 466, height: 678), .compact, .doubleColumn, 12, 10, 18),
+            (CGSize(width: 951, height: 669), .regular, .doubleColumn, 28, 14, 20),
+            (CGSize(width: 951, height: 669), .regular, .borderedDoubleColumn, 28, 12, 16),
+        ]
+        for (size, sizeClass, layout, expectedSide, expectedColGap, expectedRowGap) in cases {
+            let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+            let controller = HomeFeedNativeCollectionViewController(
+                props: HomeFeedNativeCollectionViewController.Props(
+                    viewModel: viewModel, scrollActions: scrollActions, layout: layout,
+                    coverAspectRatio: .sixteenByNine, padGridColumnDensity: .standard,
+                    horizontalSizeClass: sizeClass, prefersSoftTopScrollEdgeEffect: false,
+                    bottomScrollEdgeBlurEnabled: true, usesBottomFloatingTabBar: true,
+                    rootTabScrollRequest: nil, chromeTitleState: nil, style: style, actions: actions,
+                    topScrollRequestID: 0, topScrollRequestIsAnimated: false, programmaticRefreshRequestID: 0))
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
+            controller.view.frame = window.bounds
+            controller.view.setNeedsLayout()
+            controller.view.layoutIfNeeded()
+            controller.collectionView.layoutIfNeeded()
+
+            let flow = controller.collectionView.collectionViewLayout
+            let insets = controller.collectionView(controller.collectionView, layout: flow, insetForSectionAt: 0)
+            let interitem = controller.collectionView(
+                controller.collectionView, layout: flow, minimumInteritemSpacingForSectionAt: 0)
+            let lineSpacing = controller.collectionView(
+                controller.collectionView, layout: flow, minimumLineSpacingForSectionAt: 0)
+
+            XCTAssertEqual(insets.left, expectedSide, "Left inset mismatch for \(size) \(layout)")
+            XCTAssertEqual(insets.right, expectedSide, "Right inset mismatch for \(size) \(layout)")
+            XCTAssertEqual(interitem, expectedColGap, "Column spacing mismatch for \(size) \(layout)")
+            XCTAssertEqual(lineSpacing, expectedRowGap, "Row spacing mismatch for \(size) \(layout)")
+        }
+    }
+
+    @MainActor func testVideoDetailCommentHeaderClearsDuoVerticalRailTrailingInset() {
+        let cell = VideoDetailCommentHeaderNativeTableViewCell(style: .default, reuseIdentifier: "header")
+        cell.frame = CGRect(x: 0, y: 0, width: 466, height: 74)
+        cell.configure(
+            selectedSort: .hot,
+            replyCountText: "128",
+            isInputDisabled: false,
+            disabledPlaceholder: nil,
+            horizontalPadding: 16,
+            trailingPadding: AdaptiveLayoutPolicy.duoFoldedOuterVerticalRailCommentsTrailingInset,
+            contentSizeCategory: .large,
+            onOpenCommentComposer: {},
+            selectSort: { _ in })
+        cell.setNeedsLayout()
+        cell.layoutIfNeeded()
+
+        let sortButton = cell.contentView.subviews.compactMap { $0 as? UIButton }.first {
+            $0.accessibilityIdentifier == "comments.sort"
+        }
+        XCTAssertNotNil(sortButton)
+        if let sortButton {
+            XCTAssertLessThanOrEqual(
+                sortButton.frame.maxX,
+                466 - AdaptiveLayoutPolicy.duoFoldedOuterVerticalRailCommentsTrailingInset + 0.5)
+        }
+    }
+
     @MainActor func testHomeFeedCoverRequestMatchesPrefetchProfileCacheKeyAcrossAllLayoutsAndRatios() throws {
         let video = makeVideo(index: 1)
         let display = VideoCardDisplayModel(video: video)

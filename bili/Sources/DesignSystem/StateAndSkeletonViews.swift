@@ -28,15 +28,21 @@ struct BiliContentStateSurface<Actions: View>: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let title, message, systemImage: String
     let tint: Color
+    var horizontalMargin: CGFloat = 0
+    var maxWidth: CGFloat? = AdaptiveLayoutPolicy.singleColumnFeedMaxWidth
     let actions: Actions
     init(
         title: String, message: String, systemImage: String, tint: Color,
+        horizontalMargin: CGFloat = 0,
+        maxWidth: CGFloat? = AdaptiveLayoutPolicy.singleColumnFeedMaxWidth,
         @ViewBuilder actions: () -> Actions = { EmptyView() }
     ) {
         self.title = title
         self.message = message
         self.systemImage = systemImage
         self.tint = tint
+        self.horizontalMargin = horizontalMargin
+        self.maxWidth = maxWidth
         self.actions = actions()
     }
     var body: some View {
@@ -60,7 +66,10 @@ struct BiliContentStateSurface<Actions: View>: View {
         ).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)).overlay {
             RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(
                 Color(.separator).opacity(highContrast ? 0.36 : 0.12), lineWidth: highContrast ? 1.0 : 0.6)
-        }.padding(.horizontal, 18)
+        }
+        .frame(maxWidth: maxWidth ?? .infinity)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .padding(.horizontal, horizontalMargin)
     }
 }
 
@@ -84,10 +93,13 @@ struct ErrorStateView: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     let title: String
     let message: String
+    var horizontalMargin: CGFloat = 0
     var retry: (() -> Void)?
     var body: some View {
-        BiliContentStateSurface(title: title, message: message, systemImage: "exclamationmark.triangle", tint: .orange)
-        {
+        BiliContentStateSurface(
+            title: title, message: message, systemImage: "exclamationmark.triangle", tint: .orange,
+            horizontalMargin: horizontalMargin
+        ) {
             if let retry {
                 Button {
                     Haptics.light()
@@ -105,8 +117,11 @@ struct ErrorStateView: View {
 
 struct EmptyStateView: View {
     let title, systemImage, message: String
+    var horizontalMargin: CGFloat = 0
     var body: some View {
-        BiliContentStateSurface(title: title, message: message, systemImage: systemImage, tint: .secondary)
+        BiliContentStateSurface(
+            title: title, message: message, systemImage: systemImage, tint: .secondary,
+            horizontalMargin: horizontalMargin)
     }
 }
 
@@ -243,8 +258,9 @@ struct SkeletonAspectBlock: View {
 struct VideoFeedSkeletonCard: View {
     enum Style {
         case singleColumn
-        case borderedSingleColumn(coverSize: CGSize)
+        case borderedSingleColumn(coverSize: CGSize, includesVerticalPadding: Bool = true)
         case grid
+        case borderedGrid
     }
     let style: Style
     var coverAspectRatio: CGFloat = VideoCoverAspectRatio.defaultValue.ratio
@@ -277,7 +293,23 @@ struct VideoFeedSkeletonCard: View {
                     }
                 }.padding(.horizontal, 2)
             }.frame(maxWidth: .infinity, alignment: .topLeading).accessibilityLabel("正在加载视频")
-        case .borderedSingleColumn(let coverSize):
+        case .borderedGrid:
+            VStack(alignment: .leading, spacing: 8) {
+                SkeletonAspectBlock(aspectRatio: coverAspectRatio, cornerRadius: 16).videoCardBorderedCover(
+                    cornerRadius: 16)
+                VStack(alignment: .leading, spacing: 5) {
+                    twoLineTitleSkeleton(trailingWidth: 104)
+                    HStack(spacing: 5) {
+                        SkeletonBlock(width: 14, height: 14, shape: .rounded(3))
+                        SkeletonBlock(width: 82, height: 12, shape: .capsule)
+                        Spacer(minLength: 6)
+                        SkeletonBlock(width: 40, height: 12, shape: .capsule)
+                    }
+                }.padding(.horizontal, 10).padding(.bottom, 10)
+            }.frame(maxWidth: .infinity, alignment: .topLeading).videoCardBorderedSurface(
+                cornerRadius: 16, showsShadow: false, usesGroupedSurface: true
+            ).accessibilityLabel("正在加载视频")
+        case .borderedSingleColumn(let coverSize, let includesVerticalPadding):
             HStack(alignment: .top, spacing: 12) {
                 SkeletonBlock(width: coverSize.width, height: coverSize.height, shape: .rounded(10))
                 VStack(alignment: .leading, spacing: 8) {
@@ -297,7 +329,8 @@ struct VideoFeedSkeletonCard: View {
                 }.frame(maxWidth: .infinity, minHeight: coverSize.height, alignment: .topLeading)
             }.padding(10).frame(maxWidth: .infinity, alignment: .topLeading).frame(
                 minHeight: max(coverSize.height + 20, 108), alignment: .topLeading
-            ).compactVideoResultSurface(cornerRadius: 20).padding(.vertical, 6).accessibilityLabel("正在加载视频")
+            ).compactVideoResultSurface(cornerRadius: 20).padding(.vertical, includesVerticalPadding ? 6 : 0)
+                .accessibilityLabel("正在加载视频")
         }
     }
     private func twoLineTitleSkeleton(trailingWidth: CGFloat) -> some View {
@@ -362,18 +395,13 @@ struct DynamicGridSkeletonCard: View {
 struct LiveRoomSkeletonCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SkeletonAspectBlock(aspectRatio: 16 / 10, cornerRadius: 16).videoCardBorderedCover(cornerRadius: 16)
+            SkeletonAspectBlock(aspectRatio: 16 / 9, cornerRadius: 16).videoCardBorderedCover(cornerRadius: 16)
             VStack(alignment: .leading, spacing: 5) {
                 VStack(alignment: .leading, spacing: 5) {
                     SkeletonBlock(height: 14, shape: .rounded(5))
                     SkeletonBlock(width: 104, height: 14, shape: .rounded(5))
                 }.frame(minHeight: 37, alignment: .topLeading)
-                HStack(spacing: 6) {
-                    SkeletonBlock(width: 14, height: 14, shape: .circle)
-                    SkeletonBlock(width: 72, height: 12, shape: .capsule)
-                    Spacer(minLength: 6)
-                    SkeletonBlock(width: 46, height: 12, shape: .capsule)
-                }
+                SkeletonBlock(width: 86, height: 12, shape: .capsule)
             }.padding(.horizontal, 10).padding(.bottom, 10)
         }.frame(maxWidth: .infinity, alignment: .topLeading).videoCardBorderedSurface(
             cornerRadius: 16, showsShadow: false, usesGroupedSurface: true

@@ -196,7 +196,7 @@ struct UploaderSpaceContentView: View {
     let owner: VideoOwner
     @ObservedObject var viewModel: UploaderViewModel
     let allowsPullToRefresh: Bool
-    var horizontalInset: CGFloat = 20
+    var horizontalInset: CGFloat = LibraryStore.regularPageHorizontalInset
     var isPresentedInSheet = false
     @State private var selectedSection: UploaderSpaceSection = .home
     @State private var containerSize: CGSize = .zero
@@ -216,7 +216,8 @@ struct UploaderSpaceContentView: View {
         HomeFeedLayoutMetrics(
             mode: .doubleColumn, containerWidth: contentWidth, viewportHeight: viewportHeight,
             horizontalSizeClass: horizontalSizeClass, coverAspectRatio: videoCoverAspectRatio,
-            padGridColumnDensity: padGridColumnDensity, userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
+            padGridColumnDensity: padGridColumnDensity, userInterfaceIdiom: UIDevice.current.userInterfaceIdiom,
+            usesCompactMediaGridInset: false)
     }
     private var dynamicsContentWidth: CGFloat {
         AdaptiveLayoutPolicy.centeredContentWidth(
@@ -464,6 +465,7 @@ private struct UploaderSpaceOverviewContent: View {
                 if !overview.hasPreviewContent && !viewModel.isOwnSpace {
                     EmptyStateView(title: "暂无内容概览", systemImage: "person.crop.rectangle", message: "可切换到动态或投稿查看公开内容。")
                         .frame(maxWidth: .infinity)
+                        .padding(.horizontal, metrics.feedHorizontalPadding)
                 }
             } else if viewModel.spaceOverviewState.isLoading {
                 HomeFeedSkeletonSection(metrics: metrics)
@@ -600,7 +602,7 @@ struct UploaderSpaceHeaderView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let owner: VideoOwner
     @ObservedObject var viewModel: UploaderViewModel
-    var horizontalInset: CGFloat = 20
+    var horizontalInset: CGFloat = LibraryStore.regularPageHorizontalInset
     @State private var isUIDCopied = false
     @State private var uidCopyResetTask: Task<Void, Never>?
     private var card: UploaderCard? { viewModel.profile?.card }

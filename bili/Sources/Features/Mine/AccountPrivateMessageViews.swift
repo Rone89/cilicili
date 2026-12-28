@@ -664,7 +664,16 @@ private struct AccountPrivateMessageSessionRow: View {
 }
 
 struct AccountPrivateMessageConversationView: View {
-    @State private var conversationWidth: CGFloat = 0
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var conversationSize: CGSize = .zero
+    private var conversationWidth: CGFloat { conversationSize.width }
+    private var effectiveHorizontalInset: CGFloat {
+        conversationSize.width > 0
+            ? AdaptiveLayoutPolicy.horizontalInset(
+                for: conversationSize.width, horizontalSizeClass: horizontalSizeClass,
+                containerHeight: conversationSize.height, adaptiveEnabled: true)
+            : LibraryStore.standardPageHorizontalInset
+    }
     @FocusState private var isComposerFocused: Bool
     let session: AccountPrivateMessageSession
     @ObservedObject var viewModel: AccountMessageCenterViewModel
@@ -716,11 +725,12 @@ struct AccountPrivateMessageConversationView: View {
                                 message: entry.message, inlineEmotes: viewModel.inlineEmotes,
                                 isMutating: mutatingMessageIDs.contains(entry.message.id),
                                 availableWidth: conversationWidth > 0
-                                    ? min(conversationWidth, AdaptiveLayoutPolicy.readableListMaxWidth) - 28 : nil
+                                    ? min(conversationWidth, AdaptiveLayoutPolicy.readableListMaxWidth)
+                                        - effectiveHorizontalInset * 2 : nil
                             ).contextMenu { messageContextMenu(for: entry.message) }
                         }.padding(.top, entry.startsSenderGroup ? 12 : 3).id(entry.id)
                     }
-                }.padding(.horizontal, 14).padding(.vertical, 12)
+                }.padding(.horizontal, effectiveHorizontalInset).padding(.vertical, 12)
                     .adaptiveReadableWidth(maxWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
                     .background(PrivateMessageScrollGesturePriority())
             }.defaultScrollAnchor(.top).accessibilityIdentifier("privateMessage.messages").scrollDismissesKeyboard(
@@ -744,7 +754,7 @@ struct AccountPrivateMessageConversationView: View {
                 await synchronizeLoop(using: proxy)
             }.safeAreaInset(edge: .bottom, spacing: 0) {
                 composer(using: proxy, focus: $isComposerFocused)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, effectiveHorizontalInset)
                     .padding(.top, 8)
                     .padding(.bottom, 10)
                     .adaptiveReadableWidth(maxWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
@@ -779,6 +789,7 @@ struct AccountPrivateMessageConversationView: View {
                         .biliGlassEffect(in: Capsule())
                     }
                     .buttonStyle(.plain)
+                    .padding(.horizontal, 16)
                     .padding(.top, 10)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     .accessibilityLabel(copyToastMessage)
@@ -786,11 +797,14 @@ struct AccountPrivateMessageConversationView: View {
                     .accessibilityAction(named: "关闭提示") { self.copyToastMessage = nil }
                 }
             }
+            .duoCoverFullWidthContainer()
             .background(Color(uiColor: .systemBackground))
-            .onGeometryChange(for: CGFloat.self) {
-                $0.size.width
-            } action: { _, width in
-                conversationWidth = width
+            .onGeometryChange(for: CGSize.self) {
+                $0.size
+            } action: { _, size in
+                if abs(size.width - conversationSize.width) > 0.5 || abs(size.height - conversationSize.height) > 0.5 {
+                    conversationSize = size
+                }
             }.navigationTitle(session.actor.name).toolbarTitleDisplayMode(.inline).toolbarBackground(
                 .hidden, for: .navigationBar
             ).nativeTopScrollEdgeEffect().toolbar {

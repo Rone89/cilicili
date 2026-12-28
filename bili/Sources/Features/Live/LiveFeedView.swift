@@ -70,10 +70,16 @@ struct LiveFeedScreenContent: View {
                 let columnCount = LiveFeedCategoryPresentation.effectiveColumnCount(
                     baseColumnCount: metrics.columnCount, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
                 ScrollView {
-                    LiveFeedSkeletonList(columnCount: columnCount).adaptiveCenteredFeedContainer(
+                    LiveFeedSkeletonList(
+                        columnCount: columnCount,
+                        columnSpacing: metrics.columnSpacing,
+                        rowSpacing: metrics.rowSpacing
+                    ).adaptiveCenteredFeedContainer(
                         maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth, horizontalInset: metrics.inset,
-                        trailingChromeClearance: viewport.trailingChromeClearance)
-                }.rootFloatingTabBarContentPadding().nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
+                        trailingChromeClearance: viewport.trailingChromeClearance
+                    ).padding(.bottom, 22)
+                }.rootFloatingTabBarContentPadding().contentMargins(.top, 0, for: .scrollContent)
+                    .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
                     .background(Color(.systemGroupedBackground))
             }.duoCoverFullWidthContainer().task { holder.configure(api: dependencies.api) }
         }
@@ -85,15 +91,29 @@ private func liveFeedGridMetrics(
     padGridColumnDensity: PadGridColumnDensity = .defaultValue,
     userInterfaceIdiom: UIUserInterfaceIdiom = .unspecified
 ) -> (
-    inset: CGFloat, columnCount: Int) {
-    guard size.width > 0 else { return (LibraryStore.standardPageHorizontalInset, 2) }
-    let inset = AdaptiveLayoutPolicy.horizontalInset(
+    inset: CGFloat, columnCount: Int, columnSpacing: CGFloat, rowSpacing: CGFloat) {
+    guard size.width > 0 else {
+        return (
+            AdaptiveLayoutPolicy.compactMediaGridHorizontalInset,
+            2,
+            AdaptiveLayoutPolicy.compactMediaGridColumnSpacing,
+            AdaptiveLayoutPolicy.compactBorderedMediaGridRowSpacing
+        )
+    }
+    let inset = AdaptiveLayoutPolicy.mediaGridHorizontalInset(
         for: size.width, horizontalSizeClass: horizontalSizeClass, containerHeight: size.height, adaptiveEnabled: true)
+    let columnSpacing = AdaptiveLayoutPolicy.mediaGridColumnSpacing(
+        for: size.width, horizontalSizeClass: horizontalSizeClass, containerHeight: size.height, isBordered: true,
+        adaptiveEnabled: true)
+    let rowSpacing = AdaptiveLayoutPolicy.mediaGridRowSpacing(
+        for: size.width, horizontalSizeClass: horizontalSizeClass, containerHeight: size.height, isBordered: true,
+        adaptiveEnabled: true)
     let columns = AdaptiveLayoutPolicy.feedGridColumnCount(
         containerWidth: size.width, containerHeight: size.height, horizontalSizeClass: horizontalSizeClass,
-        horizontalInset: inset, columnSpacing: 12, adaptiveEnabled: true, padGridColumnDensity: padGridColumnDensity,
+        horizontalInset: inset, columnSpacing: columnSpacing, adaptiveEnabled: true,
+        padGridColumnDensity: padGridColumnDensity,
         userInterfaceIdiom: userInterfaceIdiom)
-    return (inset, columns)
+    return (inset, columns, columnSpacing, rowSpacing)
 }
 
 private struct LiveTitleScrollSample: Equatable {
@@ -114,14 +134,16 @@ struct LiveFeedView: View {
     var refreshAction: (() async -> Void)?
     @State private var containerSize: CGSize = .zero
     @State private var trailingChromeClearance: CGFloat = 0
-    private var gridMetrics: (inset: CGFloat, columnCount: Int) {
+    private var gridMetrics: (inset: CGFloat, columnCount: Int, columnSpacing: CGFloat, rowSpacing: CGFloat) {
         let base = liveFeedGridMetrics(
             size: containerSize, horizontalSizeClass: horizontalSizeClass, padGridColumnDensity: padGridColumnDensity,
             userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
         return (
             base.inset,
             LiveFeedCategoryPresentation.effectiveColumnCount(
-                baseColumnCount: base.columnCount, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+                baseColumnCount: base.columnCount, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize),
+            base.columnSpacing,
+            base.rowSpacing
         )
     }
     private var activeCategoryLabel: String? {
@@ -166,7 +188,9 @@ struct LiveFeedView: View {
                     }.padding(.bottom, 12).accessibilityIdentifier("live.feed.activeCategoryBanner")
                 }
                 if let followedViewModel { LiveFeedFollowedSection(viewModel: followedViewModel) }
-                LiveFeedContent(viewModel: viewModel, columnCount: metrics.columnCount)
+                LiveFeedContent(
+                    viewModel: viewModel, columnCount: metrics.columnCount, columnSpacing: metrics.columnSpacing,
+                    rowSpacing: metrics.rowSpacing)
                 LiveFeedPaginationFooter(viewModel: viewModel)
             }.adaptiveCenteredFeedContainer(
                 maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth, horizontalInset: metrics.inset,
@@ -380,11 +404,17 @@ private struct LiveFeedContent: View {
     @Environment(\.prewarmLiveRoomAction) private var prewarmLiveRoom
     @ObservedObject var viewModel: LiveViewModel
     let columnCount: Int
-    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 12), count: max(columnCount, 1)) }
+    var columnSpacing: CGFloat = AdaptiveLayoutPolicy.compactMediaGridColumnSpacing
+    var rowSpacing: CGFloat = AdaptiveLayoutPolicy.compactBorderedMediaGridRowSpacing
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: columnSpacing), count: max(columnCount, 1))
+    }
     var body: some View {
         VStack(spacing: 0) {
             if viewModel.rooms.isEmpty && (viewModel.state == .idle || viewModel.state.isLoading) {
-                LiveFeedSkeletonList(columnCount: columnCount).allowsHitTesting(false)
+                LiveFeedSkeletonList(
+                    columnCount: columnCount, columnSpacing: columnSpacing, rowSpacing: rowSpacing
+                ).allowsHitTesting(false)
             } else if viewModel.rooms.isEmpty, case .failed(let message) = viewModel.state {
                 ErrorStateView(title: "直播加载失败", message: message) { Task { await viewModel.refresh() } }
                     .padding(.top, 76)
@@ -393,7 +423,7 @@ private struct LiveFeedContent: View {
                     message: viewModel.hasMore ? "继续加载以查看后续直播间。" : "下拉刷新或稍后再来看看。"
                 ).frame(maxWidth: .infinity).padding(.top, 76)
             } else {
-                LazyVGrid(columns: columns, spacing: 18) {
+                LazyVGrid(columns: columns, spacing: rowSpacing) {
                     ForEach(viewModel.rooms) { room in roomLink(for: room) }
                 }.id(columns.count)
             }
@@ -445,13 +475,17 @@ private struct LiveFeedPaginationFooter: View {
 
 struct LiveFeedSkeletonList: View {
     var columnCount: Int = 2
-    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 12), count: max(columnCount, 1)) }
+    var columnSpacing: CGFloat = AdaptiveLayoutPolicy.compactMediaGridColumnSpacing
+    var rowSpacing: CGFloat = AdaptiveLayoutPolicy.compactBorderedMediaGridRowSpacing
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: columnSpacing), count: max(columnCount, 1))
+    }
     var body: some View {
         SkeletonLoadingContainer {
-            LazyVGrid(columns: columns, spacing: 18) {
+            LazyVGrid(columns: columns, spacing: rowSpacing) {
                 ForEach(0..<max(6, columnCount * 3), id: \.self) { _ in LiveRoomSkeletonCard() }
             }
-        }.padding(.bottom, 22).allowsHitTesting(false)
+        }.allowsHitTesting(false)
     }
 }
 

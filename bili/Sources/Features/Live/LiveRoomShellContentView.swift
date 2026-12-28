@@ -205,6 +205,7 @@ private struct LiveRoomPlainDanmakuTimeline: View {
         max(bottomSafeAreaInset, 0) + max(additionalBottomInset, 0) + LiveRoomChatLayoutMetrics.bottomContentClearance
     }
     var body: some View {
+        let trailingClearance = max(0, trailingChromeClearance)
         ZStack(alignment: .bottomTrailing) {
             if !isDanmakuEnabled || !renderState.snapshot.isEnabled {
                 ContentUnavailableView {
@@ -212,12 +213,16 @@ private struct LiveRoomPlainDanmakuTimeline: View {
                 } actions: {
                     Button("开启弹幕", action: onEnableDanmaku).buttonStyle(.bordered).controlSize(.large)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.trailing, trailingClearance)
+                    .padding(.bottom, bottomContentInset)
             } else if visibleItems.isEmpty {
                 LiveRoomDanmakuEmptyState(
                     phase: renderState.snapshot.connectionPhase, error: renderState.snapshot.connectionError,
                     isLoadingHistory: renderState.snapshot.isLoadingHistory,
                     historyError: renderState.snapshot.historyError, onReconnect: onReconnect
                 ).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.trailing, trailingClearance)
+                    .padding(.bottom, bottomContentInset)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     if renderState.snapshot.connectionPhase == .failed, let onReconnect {
@@ -238,10 +243,15 @@ private struct LiveRoomPlainDanmakuTimeline: View {
                                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                                         .strokeBorder(Color.orange.opacity(0.28), lineWidth: 0.75)
                                 }.contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }.buttonStyle(.plain).padding(.horizontal, 12).padding(.top, 8)
+                        }.buttonStyle(.plain)
+                            .padding(.leading, 12)
+                            .padding(.trailing, 12 + trailingClearance)
+                            .padding(.top, 8)
                             .accessibilityIdentifier("ui.live.danmaku.reconnect")
                     } else if let connectionNotice {
-                        Text(connectionNotice).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14)
+                        Text(connectionNotice).font(.caption).foregroundStyle(.secondary)
+                            .padding(.leading, 16)
+                            .padding(.trailing, 16 + trailingClearance)
                             .padding(.top, 8)
                     }
                     timeline
@@ -265,7 +275,10 @@ private struct LiveRoomPlainDanmakuTimeline: View {
                     ForEach(displayedItems) { item in
                         LiveRoomPlainDanmakuRow(item: item, usesDarkForeground: usesDarkForeground).id(item.id)
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.top, 6)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 12)
+                    .padding(.trailing, 12 + max(0, trailingChromeClearance))
+                    .padding(.top, 6)
                     .padding(.bottom, bottomContentInset)
             }.scrollIndicators(.hidden)
                 .nativeBottomScrollEdgeBlur(isEnabled: true)
@@ -577,7 +590,7 @@ private struct LiveRoomSplitLayoutView: View {
                 }
                 .padding(.top, max(state.topSafeAreaInset, 10))
                 .padding(.bottom, 10)
-                .padding(.leading, 14)
+                .padding(.leading, 16)
                 .padding(.trailing, LiveRoomLayoutPolicy.anchorStripTrailingPadding(
                     trailingChromeClearance: state.trailingChromeClearance))
                 .background(Color(.secondarySystemGroupedBackground))
@@ -688,7 +701,7 @@ private struct LiveRoomBelowPlayerAnchorStrip: View {
                     .padding(.vertical, 3).contentShape(Rectangle())
             }.buttonStyle(.plain).frame(minHeight: LiveRoomLayoutPolicy.minimumInteractiveControlHeight)
                 .accessibilityIdentifier("ui.live.roomInfo")
-        }.padding(.leading, 12)
+        }.padding(.leading, 16)
             .padding(
                 .trailing, LiveRoomLayoutPolicy.anchorStripTrailingPadding(trailingChromeClearance: trailingChromeClearance)
             ).padding(.vertical, 6).background(Color(.secondarySystemGroupedBackground))

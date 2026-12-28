@@ -780,6 +780,7 @@ import UIKit
                                 widthDimension: .fractionalWidth(1.0), heightDimension: .absolute(headerHeight)),
                             subitems: [item])
                         let section = NSCollectionLayoutSection(group: group)
+                        section.contentInsetsReference = .none
                         section.contentInsets = NSDirectionalEdgeInsets(
                             top: VideoDetailRelatedStyle.sectionTopPadding, leading: relatedLayout.horizontalPadding,
                             bottom: VideoDetailRelatedStyle.sectionSpacing, trailing: relatedLayout.horizontalPadding)
@@ -800,6 +801,7 @@ import UIKit
                                     repeatingSubitem: item, count: relatedLayout.columnCount)
                                 group.interItemSpacing = .fixed(VideoDetailRelatedStyle.gridColumnSpacing)
                                 let section = NSCollectionLayoutSection(group: group)
+                                section.contentInsetsReference = .none
                                 section.interGroupSpacing = VideoDetailRelatedStyle.gridRowSpacing
                                 section.contentInsets = NSDirectionalEdgeInsets(
                                     top: 0, leading: relatedLayout.horizontalPadding,
@@ -817,6 +819,7 @@ import UIKit
                                         heightDimension: .absolute(rowHeight)),
                                     subitems: [item])
                                 let section = NSCollectionLayoutSection(group: group)
+                                section.contentInsetsReference = .none
                                 section.interGroupSpacing = 0
                                 section.contentInsets = NSDirectionalEdgeInsets(
                                     top: 0, leading: relatedLayout.horizontalPadding,
@@ -833,6 +836,7 @@ import UIKit
                                     widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(140)),
                                 subitems: [item])
                             let section = NSCollectionLayoutSection(group: group)
+                            section.contentInsetsReference = .none
                             section.interGroupSpacing = 0
                             section.contentInsets = NSDirectionalEdgeInsets(
                                 top: 0, leading: relatedLayout.horizontalPadding,

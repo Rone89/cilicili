@@ -94,7 +94,11 @@ struct SearchListView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                if !viewModel.showsDiscovery { scopeBar.padding(.horizontal, -horizontalInset) }
+                if !viewModel.showsDiscovery {
+                    let bleedsScopeBar = containerSize.width <= AdaptiveLayoutPolicy.searchResultsMaxWidth
+                    scopeBar(bleedsToEdges: bleedsScopeBar)
+                        .padding(.horizontal, bleedsScopeBar ? -horizontalInset : 0)
+                }
                 if viewModel.showsDiscovery {
                     discoveryContent
                 } else if viewModel.results.isEmpty && viewModel.state.isLoading {
@@ -154,7 +158,7 @@ struct SearchListView: View {
             actionNotice = SearchActionFeedbackNotice(isSuccess: isSuccess, message: message)
         }
     }
-    private var scopeBar: some View {
+    private func scopeBar(bleedsToEdges: Bool) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(SearchScope.allCases) { scope in
@@ -181,8 +185,8 @@ struct SearchListView: View {
                     ).accessibilityAddTraits(selected ? [.isSelected] : []).accessibilityIdentifier(
                         "search.scope.\(scope.rawValue)")
                 }
-            }.padding(.horizontal, horizontalInset)
-        }.padding(.vertical, 8).background(Color(.systemGroupedBackground))
+            }.padding(.horizontal, bleedsToEdges ? horizontalInset : 0)
+        }.padding(.vertical, 4).background(Color(.systemGroupedBackground))
     }
     private func resetScrollPosition() {
         scrollOffsets.saved = nil
@@ -492,6 +496,7 @@ private struct SearchStructuredResultCard: View {
 }
 
 struct SearchLoadingList: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     var body: some View {
         GeometryReader { proxy in
@@ -503,14 +508,16 @@ struct SearchLoadingList: View {
                 ? AdaptiveLayoutPolicy.horizontalInset(
                     for: safeSize.width, horizontalSizeClass: horizontalSizeClass, containerHeight: safeSize.height,
                     adaptiveEnabled: true) : LibraryStore.standardPageHorizontalInset
-            let columnCount =
+            let baseColumnCount =
                 safeSize.width > 0
                 ? AdaptiveLayoutPolicy.listCardColumnCount(
                     containerWidth: safeSize.width, containerHeight: safeSize.height,
                     horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: true,
                     userInterfaceIdiom: UIDevice.current.userInterfaceIdiom) : 1
+            let columnCount = SearchPresentationPolicy.effectiveColumnCount(
+                baseColumnCount: baseColumnCount, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 12) {
                     SearchLoadingContent(scope: .video, columnCount: columnCount)
                 }.adaptiveCenteredFeedContainer(
                     maxWidth: AdaptiveLayoutPolicy.searchResultsMaxWidth, horizontalInset: horizontalInset,
@@ -531,12 +538,13 @@ struct SearchLoadingContent: View {
     private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 12), count: max(columnCount, 1)) }
     var body: some View {
         SkeletonLoadingContainer {
-            VStack(alignment: .leading, spacing: showsTitle ? 16 : 12) {
+            VStack(alignment: .leading, spacing: 12) {
                 if showsTitle {
                     Label("正在搜索", systemImage: "magnifyingglass").font(.headline).labelStyle(.titleAndIcon)
                 }
                 if columnCount > 1 {
                     LazyVGrid(columns: columns, spacing: 12) { ForEach(0..<count, id: \.self) { _ in skeletonRow } }
+                        .id(columns.count)
                 } else {
                     ForEach(0..<count, id: \.self) { _ in skeletonRow }
                 }
@@ -549,7 +557,7 @@ struct SearchLoadingContent: View {
         case .bangumi, .movie: SearchNonVideoResultSkeletonRow(style: .media)
         case .article: SearchNonVideoResultSkeletonRow(style: .article)
         case .video: SearchVideoResultSkeletonRow()
-        case .live: SearchVideoResultSkeletonRow(fixedCoverSize: CGSize(width: 140, height: 88))
+        case .live: SearchVideoResultSkeletonRow(fixedCoverSize: CGSize(width: 140, height: 88), cardPadding: 14)
         }
     }
 }

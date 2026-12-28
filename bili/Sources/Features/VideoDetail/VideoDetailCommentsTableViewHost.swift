@@ -775,6 +775,7 @@ import UIKit
                         isInputDisabled: props.store.inputDisable,
                         disabledPlaceholder: props.store.inputDisableText,
                         horizontalPadding: props.horizontalPadding,
+                        trailingPadding: props.horizontalPadding + props.likeButtonTrailingPadding,
                         contentSizeCategory: category,
                         onOpenCommentComposer: props.actions.openCommentComposer,
                         selectSort: props.actions.selectCommentSortAction)

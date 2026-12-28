@@ -94,6 +94,7 @@ struct DailyPicksWeeklyReportContentView: View {
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .padding(.bottom, 28)
+            .adaptiveReadableWidth(maxWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("每周观看周报")
@@ -253,6 +254,7 @@ struct DailyPicksWeeklyReportContentView: View {
                 }
             }
         }
+        .scrollClipDisabled()
     }
 
     private func heroSummaryCard(_ report: DailyPicksWeeklyReport) -> some View {

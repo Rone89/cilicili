@@ -127,7 +127,10 @@ struct SearchContentView: View {
             }
         }.overlay {
             if case .failed(let message) = viewModel.state, viewModel.results.isEmpty {
-                ErrorStateView(title: "搜索失败", message: message) { Task { await viewModel.search() } }
+                ErrorStateView(
+                    title: "搜索失败", message: message,
+                    horizontalMargin: AdaptiveLayoutPolicy.compactHorizontalInset
+                ) { Task { await viewModel.search() } }
             }
         }.task(id: viewModel.showsDiscovery) {
             accessoryStore.attach(viewModel)
@@ -349,7 +352,7 @@ struct PgcSeasonPlaybackRouteView: View {
                 }
             } else {
                 ProgressView()
-                Text(route.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                Text(route.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).padding(.horizontal, 24)
             }
             if route.episodeID != nil {
                 Button {

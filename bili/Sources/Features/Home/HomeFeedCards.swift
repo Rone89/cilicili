@@ -334,16 +334,19 @@ struct HomeFeedSkeletonSection: View {
     var viewportHeight: CGFloat? = nil
     var body: some View {
         let coverRatio = metrics.coverAspectRatio.ratio
+        let gridSkeletonStyle: VideoFeedSkeletonCard.Style =
+            metrics.mode == .borderedDoubleColumn ? .borderedGrid : .grid
         let singleStyle: VideoFeedSkeletonCard.Style =
             metrics.mode == .borderedSingleColumn
             ? .borderedSingleColumn(
-                coverSize: metrics.borderedSingleColumnCoverSize ?? metrics.coverAspectRatio.compactRowCoverSize)
+                coverSize: metrics.borderedSingleColumnCoverSize ?? metrics.coverAspectRatio.compactRowCoverSize,
+                includesVerticalPadding: metrics.singleColumnColumns.count <= 1)
             : .singleColumn
         SkeletonLoadingContainer {
             if metrics.mode.isDoubleColumn {
                 LazyVGrid(columns: metrics.feedColumns, spacing: metrics.feedSpacing) {
                     ForEach(0..<itemCount, id: \.self) { _ in
-                        VideoFeedSkeletonCard(style: .grid, coverAspectRatio: coverRatio)
+                        VideoFeedSkeletonCard(style: gridSkeletonStyle, coverAspectRatio: coverRatio)
                     }
                 }.adaptiveCenteredFeedContainer(
                     maxWidth: metrics.maxContentWidth, horizontalInset: metrics.feedHorizontalPadding)
