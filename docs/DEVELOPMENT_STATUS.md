@@ -17,11 +17,11 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
 
-### 动态页「UP」蜂窝排布滚动帧率优化（2026-12-29，2.3.1 Build 1333 · 本地 `main`）
-- **分支与基线**　在 `main`（接续 `33b74b4d`）针对真机反馈的蜂窝页掉帧问题完成系统性能优化与编译验证，6 项构建配置同步递进至 `2.3.1`（Build `1333`），保持本地未推送。
+### 动态页「UP」蜂窝排布滚动帧率优化（2026-12-29，2.3.1 Build 1333 · 本地 `main`，已安装真机）
+- **分支与基线**　在 `main`（功能提交 `04563918`，接续 `33b74b4d`）针对真机反馈的蜂窝页掉帧问题完成系统性能优化、编译验证与真机安装，6 项构建配置为 `2.3.1`（Build `1333`，纯真机安装不递增构建号），保持本地未推送。
 - **已实现**　① **拍平嵌套 `LazyVStack` 恢复真正虚拟化**（`bili/Sources/Features/Dynamic/DynamicUPHubView.swift`）：移除 `updatedSection` / `othersSection` 外层 `VStack` 与内层 `LazyVStack`，将分段标题与每一行蜂窝直接铺平进外层单一 `LazyVStack`，避免 SwiftUI 一次性急切实例化全部关注 UP 节点；② **以原生 `.scrollTransition` 替代逐帧 `.visualEffect` + `opacity` 离屏合成**（`DynamicUPHubView.swift`）：新增 `DynamicUPHubLayoutPolicy.honeycombScrollTransitionScale`，改用 iOS 17+ `.scrollTransition(.interactive(timingCurve: .easeInOut), axis: .vertical)` 仅在视口上下进出区执行纯 GPU `scaleEffect`（中段 `.identity` 零计算、零层失效），移除会触发 `allowsGroupOpacity` 离屏通道的逐行 `opacity` 动画；③ **消除头像离屏阴影与渐变描边**（`DynamicUPHubView.swift`）：移除 `DynamicUPAvatarBadge` 在裁剪圆形 `AvatarRemoteImage` 上的 `.shadow`（避免 20+ 头像同帧走 alpha mask 离屏阴影通道）并将渐变环改为纯色单环；④ **缓存 `sections` 分区与接入快滑延迟加载**（`DynamicUPHubView.swift`）：在 `DynamicUPHubModel` 引入按脏标记惰性缓存的 `cachedSections`（避免滚动触发 `titleState` 进度更新时反复 `O(N)` 去重分区），并在 `DynamicUPHubWorkbenchView` 的 `ScrollView` 补齐 `.defersRemoteImageLoadsDuringFastScroll()`；⑤ 同步更新 `biliTests/DynamicUPHubTests.swift` 单测为 `testHoneycombScrollTransitionScaleRespectsIdentityEdgeAndReduceMotion`。
-- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，改动文件 **0 新增告警 / 0 错误**），`git diff --check` 通过。
-- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），尚未在模拟器运行单测，也尚未安装 Build `1333` 到真机 `RCe2027`（真机当前为 Build `1332`）；待安装真机实测动态「UP」蜂窝页快速滑动与顶底边缘缩放的 120Hz 流畅度。
+- **已验证（编译与真机安装）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing`（`** TEST BUILD SUCCEEDED **`，改动文件 **0 新增告警 / 0 错误**）与真机 arm64 Release 无签构建（`** BUILD SUCCEEDED **`）均通过，`git diff --check` 通过；产物经 `SKIP_BUILD=1 BUNDLE_ID=nsk-1695.v-team.cn DEVICE_UDID=00008160-001C311028434036 ./Scripts/install_device.sh` 重签校验、无线原位安装并成功拉起于 `RCe2027`（`nsk-1695.v-team.cn` `2.3.1 (1333)`，签名二进制 SHA-256 `666d49117d30c27d6ff2b03f2d60b1648b3d5e6247c660676ec181c72c027f71`）。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），尚未在模拟器运行单测；待在真机 `RCe2027` 实测动态「UP」蜂窝页快速滑动与顶底边缘缩放的 120Hz 流畅度。
 
 ### 动态页「UP」Apple Watch 风格纵向错位蜂窝排布与三态视图切换（2026-12-29，2.3.1 Build 1332 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能提交 `2568e09c`，接续 `d4d47b09`）落地动态「UP」工作台蜂窝方案 1、编译验证与真机安装，6 项构建配置为 `2.3.1`（Build `1332`，纯真机安装不递增构建号），保持本地未推送。
