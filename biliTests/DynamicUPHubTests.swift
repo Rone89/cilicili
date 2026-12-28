@@ -157,4 +157,52 @@ import XCTest
         XCTAssertFalse(DynamicUPSelectedHeaderPolicy.showsSpaceAffordance(ownerMID: 0, hasSpaceAction: true))
         XCTAssertFalse(DynamicUPSelectedHeaderPolicy.showsSpaceAffordance(ownerMID: 12345, hasSpaceAction: false))
     }
+
+    func testHoneycombRowPatternPreviewCapAndChunking() {
+        let phone = DynamicUPHubLayoutPolicy.honeycombRowPattern(for: 365, horizontalSizeClass: .compact)
+        XCTAssertEqual(phone.wide, 4)
+        XCTAssertEqual(phone.narrow, 3)
+
+        let phoneA11y = DynamicUPHubLayoutPolicy.honeycombRowPattern(
+            for: 365, horizontalSizeClass: .compact, isAccessibilitySize: true)
+        XCTAssertEqual(phoneA11y.wide, 3)
+        XCTAssertEqual(phoneA11y.narrow, 2)
+
+        let padPortrait = DynamicUPHubLayoutPolicy.honeycombRowPattern(for: 760, horizontalSizeClass: .regular)
+        XCTAssertEqual(padPortrait.wide, 5)
+        XCTAssertEqual(padPortrait.narrow, 4)
+
+        let padWide = DynamicUPHubLayoutPolicy.honeycombRowPattern(for: 1080, horizontalSizeClass: .regular)
+        XCTAssertEqual(padWide.wide, 7)
+        XCTAssertEqual(padWide.narrow, 6)
+
+        XCTAssertEqual(DynamicUPHubLayoutPolicy.defaultHoneycombUpdatedPreviewCount(wideCount: 4, narrowCount: 3), 11)
+        XCTAssertEqual(DynamicUPHubLayoutPolicy.defaultHoneycombUpdatedPreviewCount(wideCount: 3, narrowCount: 2), 8)
+        XCTAssertEqual(DynamicUPHubLayoutPolicy.defaultHoneycombUpdatedPreviewCount(wideCount: 5, narrowCount: 4), 9)
+        XCTAssertEqual(DynamicUPHubLayoutPolicy.defaultHoneycombUpdatedPreviewCount(wideCount: 7, narrowCount: 6), 13)
+
+        XCTAssertTrue(DynamicUPHubLayoutPolicy.honeycombRows(from: [Int](), wideCount: 4, narrowCount: 3).isEmpty)
+        let rows = DynamicUPHubLayoutPolicy.honeycombRows(from: Array(1...12), wideCount: 4, narrowCount: 3)
+        XCTAssertEqual(rows, [[1, 2, 3, 4], [5, 6, 7], [8, 9, 10, 11], [12]])
+    }
+
+    func testHoneycombLensMetricsRespectFocalZoneAndReduceMotion() {
+        let reduced = DynamicUPHubLayoutPolicy.honeycombLensMetrics(
+            rowMidY: 10, viewportHeight: 700, reduceMotion: true)
+        XCTAssertEqual(reduced.scale, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(reduced.opacity, 1.0, accuracy: 0.0001)
+
+        let center = DynamicUPHubLayoutPolicy.honeycombLensMetrics(
+            rowMidY: 700 * 0.45, viewportHeight: 700, reduceMotion: false)
+        XCTAssertEqual(center.scale, 1.03, accuracy: 0.0001)
+        XCTAssertEqual(center.opacity, 1.0, accuracy: 0.0001)
+
+        let edge = DynamicUPHubLayoutPolicy.honeycombLensMetrics(
+            rowMidY: 0, viewportHeight: 700, reduceMotion: false)
+        XCTAssertLessThan(edge.scale, 1.0)
+        XCTAssertGreaterThan(edge.scale, 0.85)
+        XCTAssertLessThan(edge.opacity, 1.0)
+
+        XCTAssertEqual(DynamicUPHubDisplayStyle.allCases, [.honeycomb, .grid, .list])
+    }
 }

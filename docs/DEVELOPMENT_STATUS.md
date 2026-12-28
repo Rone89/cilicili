@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1331`，`origin/main` 同步至 Build `1328` `c040dcd6`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1332`，`origin/main` 同步至 Build `1328` `c040dcd6`）
 - **最新已发布版本**：`2.3.1`（Build `1324`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.1
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
+
+### 动态页「UP」Apple Watch 风格纵向错位蜂窝排布与三态视图切换（2026-12-29，2.3.1 Build 1332 · 本地 `main`）
+- **分支与基线**　在 `main`（接续 `d4d47b09`）落地动态「UP」工作台蜂窝方案 1 并完成编译验证，6 项构建配置同步递进至 `2.3.1`（Build `1332`），保持本地未推送。
+- **已实现**　① **watchOS 10 风格纵向错位蜂窝与 120fps 边缘柔焦缩放**（`bili/Sources/Features/Dynamic/DynamicUPHubView.swift`）：在 `DynamicUPHubLayoutPolicy` 新增 `honeycombRowPattern`（iPhone `4-3`、无障碍大字 `3-2`、iPad 按宽 `5-4`/`6-5`/`7-6`）、`honeycombRows`、`defaultHoneycombUpdatedPreviewCount`（默认 3 行对称预览 `4-3-4` 共 11 位，避免尾行单孤项）与 `honeycombLensMetrics`（基于 `.visualEffect` + `.scrollView` 坐标系在居中焦点区保持 `1.03x` 清晰、临近屏幕上下边缘平滑微缩至 `0.87x` 并自动尊重「减弱动态效果」）；② **三态视图切换与纯头像蜂窝选项**（`DynamicUPHubView.swift`）：`DynamicUPHubDisplayStyle` 升级为 `.honeycomb`（新默认，持久化键 `cc.bili.dynamic.upHubDisplayStyle.v2`）/ `.grid` / `.list`，工具栏切换升级为原生 `Menu`，在蜂窝模式下还提供「隐藏昵称（纯头像蜂窝）/ 显示头像昵称」快捷切换（无障碍大字下自动保底显示昵称）；③ **主题色单环去噪与分组计数修正**（`DynamicUPHubView.swift`）：蜂窝模式下 `DynamicUPAvatarBadge` 移除蓝环+蓝点双层叠加，改为应用主题色柔和渐变单环与柔和阴影，最近更新图标与主题色统一；非搜索且上方存在直播或最近更新时，下方分组明确显示「其余关注 `N · 共 M 位`」消除计数歧义；④ 在 `biliTests/DynamicUPHubTests.swift` 新增 `testHoneycombRowPatternPreviewCapAndChunking` 与 `testHoneycombLensMetricsRespectFocalZoneAndReduceMotion`。
+- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，改动文件 **0 新增告警 / 0 错误**），`git diff --check` 通过。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），尚未在模拟器运行单测，也尚未构建安装真机 `RCe2027`（真机当前为 Build `1330`）；待真机实测动态「UP」页纵向 `4-3` 错位蜂窝观感、上下滑动边缘柔焦缩放手感、三态 `Menu` 与纯头像切换，以及与下拉刷新和底部 TabBar 自动收起的协作表现。
 
 ### 动态页「UP」选中单人头卡重构与直返 UP 列表入口（2026-12-29，2.3.1 Build 1331 · 本地 `main`）
 - **分支与基线**　在 `main`（接续 `a733b86c`）完成动态「UP」页场景一 P0 优化与编译验证，6 项构建配置同步递进至 `2.3.1`（Build `1331`），保持本地未推送。
