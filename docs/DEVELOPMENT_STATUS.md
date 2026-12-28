@@ -17,11 +17,11 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
 
-### 竖屏视频流与竖屏播放模式原生右滑返回开关（2026-12-29，2.3.1 Build 1329 · 本地 `main`）
-- **分支与基线**　在 `main`（接续 `80aa6fde`）完成功能开发与编译验证，6 项构建配置同步递进至 `2.3.1`（Build `1329`），保持本地未推送。
+### 竖屏视频流与竖屏播放模式原生右滑返回开关（2026-12-29，2.3.1 Build 1329 · 本地 `main`，已安装真机）
+- **分支与基线**　在 `main`（功能提交 `9cc0a362`，接续 `80aa6fde`）完成功能开发、编译验证与真机安装，6 项构建配置为 `2.3.1`（Build `1329`，纯真机安装不递增构建号），保持本地未推送。
 - **已实现**　① **设置项、持久化与备份搜索**（`LibraryStore+Keys.swift`、`LibraryStore+Playback.swift`、`LibraryStore.swift`、`LibraryStore+Persistence.swift`、`MinePlaybackSettingsView.swift`、`MineView.swift`）：新增 `portraitNativeSwipeBackEnabled`（持久化键 `cc.bili.playback.portraitNativeSwipeBackEnabled.v1`，**默认开启**，自动纳入设置备份），在「播放设置 → 手势与播放参数」新增「竖屏原生右滑返回」开关并加入设置搜索目录；② **手势策略与画面横滑屏蔽**（`BiliPlayerSurfaceGestureLayer.swift`、`VideoDetailShellPlayerOverlayViews.swift`）：新增纯策略 `PlayerPortraitNativeSwipeBackPolicy`，开启时仅在竖屏视频流与竖屏播放模式下屏蔽画面左右滑调进度并令 `panGesture` 在横向拖动时立即让渡（纵向滑切视频、亮度/音量、三分手势、长按倍速、双击暂停、双指全屏不受影响），**经典视频详情页与横屏全屏保持原有行为不变**；③ **iOS 原生全屏右滑返回与底部控件保护**（`VideoDetailRotationBridgeViewController.swift`、`PlayerNativeControls.swift`、`BiliPlayerSurfaceOverlayLayer.swift`）：竖屏模式下开启开关时同时放行 `interactivePopGestureRecognizer` 与 `interactiveContentPopGestureRecognizer`（后者校验右滑方向），新增零开销透明标记 `PlayerSystemBackExclusionRegionView` 与 `playerControlsAcceptHitTesting` 环境值，自动排除可见底部进度条热区、联合投稿横向 `UIScrollView` 与 `UIControl` 防止误触返回；④ 在 `biliTests/PortraitPlaybackModeTests.swift` 新增 4 项单测覆盖默认值/持久化/搜索、策略矩阵、手势协调器拦截与 `VideoDetailRotationBridgeViewController` 开关切换。
-- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，全部改动文件 **0 新增告警 / 0 错误**），`git diff --check` 通过。
-- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），尚未在模拟器运行单测；尚未构建安装真机 `RCe2027`（真机当前为 Build `1328`），待后续按需安装真机实测竖屏流/竖屏播放全屏右滑返回、底部进度条拖动与联合投稿横滑条手感。
+- **已验证（编译与真机安装）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing`（`** TEST BUILD SUCCEEDED **`，改动文件 **0 新增告警 / 0 错误**）与真机 arm64 Release 无签构建（`** BUILD SUCCEEDED **`）均通过，`git diff --check` 通过；产物经 `SKIP_BUILD=1 BUNDLE_ID=nsk-1695.v-team.cn DEVICE_UDID=00008160-001C311028434036 ./Scripts/install_device.sh` 重签校验、无线原位安装并成功拉起于 `RCe2027`（`nsk-1695.v-team.cn` `2.3.1 (1329)`，签名二进制 SHA-256 `d8f26bf02fae7ccb9e8c5cc6a7dab347abf843cfac70da276dac2653ef0bab84`）。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），尚未在模拟器运行单测；待在真机 `RCe2027` 上实测竖屏流/竖屏播放开启与关闭「竖屏原生右滑返回」时的画面右滑返回、左右滑调进度屏蔽、上下滑切视频、底部进度条拖动及联合投稿横滑条手感。
 
 ### 合入 PR #109 与 PR #110 并同步推送至 GitHub `main`（2026-12-29，2.3.1 Build 1328 · 已合入 `main` 并推送 GitHub，已安装真机）
 - **分支与合并**　在 `main`（基线 `origin/main` `3a9a68ee`）按用户指令依次以 `--no-ff` 合入 PR #109（`feat/optional-home-root-tab` `e75b9497`，合并提交 `962199e6`）与 PR #110（`feat/layout-margins-audit` `a4fc8c3e`，合并提交 `db5bcfd7`），解决 `bili.xcodeproj/project.pbxproj` 与 `docs/DEVELOPMENT_STATUS.md` 两处常规冲突（共用源码 `HomeView.swift` 无冲突自动合并），将 6 项构建配置同步递进至 `2.3.1`（Build `1328`），并推送至 `origin/main`（`c040dcd6`）同步将 PR #109 与 PR #110 标记为 `MERGED`。
