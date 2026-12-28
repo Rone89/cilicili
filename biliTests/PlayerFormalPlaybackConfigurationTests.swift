@@ -1028,7 +1028,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
     @MainActor func testLibraryStoreRootTabVisibilityPersistsForEveryTab() {
         let defaults = makeUserDefaults()
         let store = LibraryStore(userDefaults: defaults)
-        for tab in AppTab.defaultVisibleTabs where tab != .home {
+        for tab in AppTab.defaultVisibleTabs {
             XCTAssertTrue(tab.canHideFromRootTabBar)
             store.setRootTab(tab, isVisible: false)
             let expected = AppTab.defaultVisibleTabs.filter { $0 != tab }
@@ -1041,12 +1041,28 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
     @MainActor func testLibraryStoreCannotHideLastRootTabAndCanRestoreAll() {
         let defaults = makeUserDefaults()
         let store = LibraryStore(userDefaults: defaults)
+        XCTAssertTrue(AppTab.home.canHideFromRootTabBar)
         for tab in AppTab.defaultVisibleTabs where tab != .home { store.setRootTab(tab, isVisible: false) }
         XCTAssertEqual(store.visibleRootTabs, [.home])
         store.setRootTab(.home, isVisible: false)
-        XCTAssertFalse(AppTab.home.canHideFromRootTabBar)
         XCTAssertEqual(store.visibleRootTabs, [.home])
         XCTAssertEqual(LibraryStore(userDefaults: defaults).visibleRootTabs, [.home])
+
+        // Home can be hidden when another tab is visible, and the last remaining non-home tab cannot be hidden.
+        store.setRootTab(.dynamic, isVisible: true)
+        store.setRootTab(.home, isVisible: false)
+        XCTAssertEqual(store.visibleRootTabs, [.dynamic])
+        XCTAssertEqual(LibraryStore(userDefaults: defaults).visibleRootTabs, [.dynamic])
+        store.setRootTab(.dynamic, isVisible: false)
+        XCTAssertEqual(store.visibleRootTabs, [.dynamic])
+
+        // Search alone is also protected as the last remaining tab.
+        store.setRootTab(.search, isVisible: true)
+        store.setRootTab(.dynamic, isVisible: false)
+        XCTAssertEqual(store.visibleRootTabs, [.search])
+        store.setRootTab(.search, isVisible: false)
+        XCTAssertEqual(store.visibleRootTabs, [.search])
+
         store.resetVisibleRootTabs()
         XCTAssertEqual(LibraryStore(userDefaults: defaults).visibleRootTabs, AppTab.defaultVisibleTabs)
     }
@@ -1055,9 +1071,66 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertEqual(AppTab.normalizedVisibleTabs([]), AppTab.defaultVisibleTabs)
         let defaults = makeUserDefaults()
         defaults.set(["search", "unknown", "search", "live"], forKey: "cc.bili.display.visibleRootTabs.v1")
-        XCTAssertEqual(LibraryStore(userDefaults: defaults).visibleRootTabs, [.home, .search])
+        XCTAssertEqual(LibraryStore(userDefaults: defaults).visibleRootTabs, [.search])
+        XCTAssertEqual(LibraryStore.storedVisibleRootTabs(userDefaults: defaults), [.search])
+        defaults.set(["dynamic", "mine", "search"], forKey: "cc.bili.display.visibleRootTabs.v1")
+        XCTAssertEqual(LibraryStore(userDefaults: defaults).visibleRootTabs, [.dynamic, .mine, .search])
         defaults.set(["unknown"], forKey: "cc.bili.display.visibleRootTabs.v1")
         XCTAssertEqual(LibraryStore(userDefaults: defaults).visibleRootTabs, AppTab.defaultVisibleTabs)
+    }
+    @MainActor func testRootTabDefaultLaunchSelectsFirstVisibleBottomTab() {
+        let defaults = makeUserDefaults()
+        XCTAssertEqual(
+            RootTabView.initialSelectedTab(
+                arguments: ["bili"],
+                visibleRootTabs: RootTabView.initialVisibleRootTabs(userDefaults: defaults, isPhoneIdiom: true)),
+            .home)
+
+        let store = LibraryStore(userDefaults: defaults)
+        // Reordering puts dynamic first while keeping home visible: app launches on dynamic.
+        store.moveReorderableRootTabs(fromOffsets: IndexSet(integer: 1), toOffset: 0)
+        XCTAssertEqual(store.visibleRootTabs, [.dynamic, .home, .mine, .search])
+        XCTAssertEqual(
+            RootTabView.initialSelectedTab(
+                arguments: ["bili"],
+                visibleRootTabs: RootTabView.initialVisibleRootTabs(userDefaults: defaults, isPhoneIdiom: true)),
+            .dynamic)
+
+        // Hiding home leaves mine first when dynamic is also hidden: app launches on mine.
+        store.setRootTab(.home, isVisible: false)
+        store.setRootTab(.dynamic, isVisible: false)
+        XCTAssertEqual(store.visibleRootTabs, [.mine, .search])
+        XCTAssertEqual(
+            RootTabView.initialSelectedTab(
+                arguments: ["bili"],
+                visibleRootTabs: RootTabView.initialVisibleRootTabs(userDefaults: defaults, isPhoneIdiom: true)),
+            .mine)
+
+        // Single search tab launches on search.
+        store.setRootTab(.mine, isVisible: false)
+        XCTAssertEqual(store.visibleRootTabs, [.search])
+        XCTAssertEqual(
+            RootTabView.initialSelectedTab(
+                arguments: ["bili"],
+                visibleRootTabs: RootTabView.initialVisibleRootTabs(userDefaults: defaults, isPhoneIdiom: true)),
+            .search)
+
+        // Explicit launch arguments still override the default first tab.
+        XCTAssertEqual(
+            RootTabView.initialSelectedTab(
+                arguments: ["bili", "--start-tab", "favorites"],
+                visibleRootTabs: [.mine, .search]),
+            .favorites)
+        XCTAssertEqual(
+            RootTabView.initialSelectedTab(
+                arguments: ["bili", "--start-live-room", "12345"],
+                visibleRootTabs: [.mine, .search]),
+            .mine)
+        XCTAssertEqual(
+            RootTabView.initialSelectedTab(
+                arguments: ["bili", "--start-live-room", "12345"],
+                visibleRootTabs: [.dynamic, .home, .mine]),
+            .home)
     }
     @MainActor func testRootTabOptionalPagesRespectFiveTabLimitAndCustomOrder() {
         let defaults = makeUserDefaults()
@@ -1105,7 +1178,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             [.home, .watchLater, .favorites, .messages, .search])
         XCTAssertEqual(
             AppTab.normalizedVisibleTabs([.watchLater, .favorites, .messages, .history, .mine, .dynamic]),
-            [.home, .watchLater, .favorites, .messages, .history])
+            [.watchLater, .favorites, .messages, .history, .mine])
         XCTAssertEqual(
             AppTab.normalizedVisibleTabs([.dynamic, .home, .mine, .search]),
             [.dynamic, .home, .mine, .search])
@@ -1114,21 +1187,28 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             [.dynamic, .mine, .home])
         XCTAssertEqual(
             AppTab.normalizedVisibleTabs([.watchLater, .favorites, .messages, .history, .home, .search]),
-            [.watchLater, .favorites, .messages, .home, .search])
+            [.watchLater, .favorites, .messages, .history, .search])
         XCTAssertEqual(AppTab.hiddenDefaultRootPages(visibleTabs: AppTab.defaultVisibleTabs), [])
         XCTAssertEqual(
             AppTab.hiddenDefaultRootPages(visibleTabs: [.home, .favorites, .messages, .watchLater, .history]),
             [.dynamic, .mine, .search])
+        XCTAssertEqual(
+            AppTab.hiddenDefaultRootPages(visibleTabs: [.dynamic, .mine, .search]),
+            [.home])
+        XCTAssertEqual(
+            AppTab.hiddenDefaultRootPages(visibleTabs: [.favorites, .watchLater]),
+            [.home, .dynamic, .mine, .search])
 
         let sourceDefaults = makeUserDefaults()
         let sourceStore = LibraryStore(userDefaults: sourceDefaults)
+        sourceStore.setRootTab(.home, isVisible: false)
         sourceStore.setRootTab(.dynamic, isVisible: false)
         sourceStore.setRootTab(.mine, isVisible: false)
         sourceStore.setRootTab(.favorites, isVisible: true)
         sourceStore.setRootTab(.messages, isVisible: true)
         sourceStore.setRootTab(.watchLater, isVisible: true)
-        sourceStore.moveReorderableRootTabs(fromOffsets: IndexSet(integer: 3), toOffset: 0)
-        let expected: [AppTab] = [.watchLater, .home, .favorites, .messages, .search]
+        sourceStore.moveReorderableRootTabs(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        let expected: [AppTab] = [.watchLater, .favorites, .messages, .search]
         XCTAssertEqual(sourceStore.visibleRootTabs, expected)
 
         let data = try SettingsBackupService.encodeJSON(SettingsBackupService.exportArchive(from: sourceDefaults))

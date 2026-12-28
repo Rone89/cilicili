@@ -365,6 +365,7 @@ struct MineDisplaySettingsSection: View {
             } label: {
                 let tabs = libraryStore.visibleRootTabs
                 let hiddenByPortraitStream = RootDefaultPortraitStreamTabPolicy.hidesRootTabBar(
+                    storedVisibleTabs: tabs,
                     defaultHomePage: libraryStore.defaultHomePageOption,
                     visibleHomeOptions: libraryStore.visibleHomePageOptions,
                     isPhoneIdiom: UIDevice.current.userInterfaceIdiom == .phone)
@@ -447,26 +448,14 @@ struct RootTabSettingsView: View {
             Section {
                 ForEach(reorderableVisibleTabs) { tab in
                     if isEditing {
-                        if tab == .home {
-                            HStack(spacing: 12) {
-                                SwiftUI.Label(tab.settingsTitle, systemImage: tab.systemImage)
-                                Spacer(minLength: 8)
-                                Text("常驻").font(.caption).foregroundStyle(.secondary)
-                            }.accessibilityIdentifier("settings.rootTabs.row.\(tab.rawValue)")
-                        } else {
-                            SwiftUI.Label(tab.settingsTitle, systemImage: tab.systemImage)
-                                .accessibilityIdentifier("settings.rootTabs.row.\(tab.rawValue)")
-                        }
-                    } else if tab == .home {
-                        HStack(spacing: 12) {
-                            SwiftUI.Label(tab.settingsTitle, systemImage: tab.systemImage)
-                            Spacer(minLength: 8)
-                            Text("常驻").font(.caption).foregroundStyle(.secondary)
-                        }.accessibilityIdentifier("settings.rootTabs.home")
+                        SwiftUI.Label(tab.settingsTitle, systemImage: tab.systemImage)
+                            .accessibilityIdentifier("settings.rootTabs.row.\(tab.rawValue)")
                     } else {
                         Toggle(isOn: visibilityBinding(tab)) {
                             SwiftUI.Label(tab.settingsTitle, systemImage: tab.systemImage)
-                        }.accessibilityIdentifier("settings.rootTabs.\(tab.rawValue)")
+                        }
+                        .disabled(visibleTabs.count <= 1)
+                        .accessibilityIdentifier("settings.rootTabs.\(tab.rawValue)")
                     }
                 }.onMove(perform: libraryStore.moveReorderableRootTabs)
                 if visibleTabs.contains(.search) {
@@ -479,13 +468,15 @@ struct RootTabSettingsView: View {
                     } else {
                         Toggle(isOn: visibilityBinding(.search)) {
                             SwiftUI.Label(AppTab.search.settingsTitle, systemImage: AppTab.search.systemImage)
-                        }.accessibilityIdentifier("settings.rootTabs.search")
+                        }
+                        .disabled(visibleTabs.count <= 1)
+                        .accessibilityIdentifier("settings.rootTabs.search")
                     }
                 }
             } header: {
                 MineSettingsSectionHeader(
                     "已显示（\(visibleTabs.count)/\(AppTab.maxVisibleTabCount)）",
-                    info: "底部 TabBar 最多显示 \(AppTab.maxVisibleTabCount) 个页面。首页常驻显示，不再固定在首位；点右上角「编辑」可拖动调整页面顺序；搜索开启时固定在右侧独立搜索位。"
+                    info: "底部 TabBar 至少保留 1 个、最多显示 \(AppTab.maxVisibleTabCount) 个页面，启动应用时默认打开首位页面。点右上角「编辑」可拖动调整顺序；搜索开启时固定在右侧独立搜索位。"
                 )
             }
             if !hiddenTabs.isEmpty {
@@ -500,7 +491,7 @@ struct RootTabSettingsView: View {
                         "可添加的一级页面",
                         info: isAtTabLimit
                             ? "已达到底部 TabBar 最多 \(AppTab.maxVisibleTabCount) 个页面的上限，请先关闭上方任意页面后再开启新页面。"
-                            : "开启后会添加到下方 TabBar；未加入 TabBar 的账号收藏、消息、稍后再看与观看记录仍可从「我的」进入。"
+                            : "开启后会添加到下方 TabBar；未显示的默认页面可从首页或首位页面左上角菜单进入，账号收藏、消息、稍后再看与观看记录也可从「我的」进入。"
                     )
                 }
             }
@@ -1022,7 +1013,7 @@ struct HomeCustomizationSettingsView: View {
             } header: {
                 MineSettingsSectionHeader(
                     "启动默认页",
-                    info: "控制应用启动进入首页时默认打开的页面；若设为「视频流」，竖屏 iPhone 启动后将直接进入视频流，并自动隐藏所有一级页面的底部 TabBar，统一通过左上角菜单切换推荐、每日必看、热门、直播、视频流以及动态、我的、搜索等页面。"
+                    info: "控制进入首页时默认打开的子页面；当首页位于底部 Tab 首位且设为「视频流」时，竖屏 iPhone 启动后将直接进入视频流，并自动隐藏所有一级页面的底部 TabBar，统一通过左上角菜单切换推荐、每日必看、热门、直播、视频流以及动态、我的、搜索等页面。"
                 )
             }
             Section {

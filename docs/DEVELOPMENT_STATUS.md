@@ -17,6 +17,12 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
 
+### 底部 Tab 首页可选不常驻与启动默认选中首项（2026-12-28，2.3.1 Build 1325）
+- **分支与基线**　在 `main`（接续 `c30b6f96`）完成本地提交（未推送远端）。
+- **已实现**　① **首页改为可选不常驻**（`bili/Sources/App/RootTabSupport.swift`、`bili/Sources/Features/Mine/MineSettingsViews.swift`）：`AppTab.canHideFromRootTabBar` 放开 `.home`（与其余可配置页面一致，保留至少 1 个可见页面的底线）；`AppTab.normalizedVisibleTabs` 移除强制补回 `.home` 的约束并按用户顺序与 5 项上限规范化（支持隐藏首页或仅留单页面如 `[.dynamic]`、`[.search]`）；设置页「底部 Tab 显示」移除首页「常驻」只读分支改为与其他页面一致的开关，并在仅剩 1 个显示项时禁用该项开关防止清空底栏，同步更新说明文案；② **默认启动打开底部 Tab 第一个页面**（`bili/Sources/Storage/LibraryStore+Persistence.swift`、`bili/Sources/App/RootTabSupport.swift`、`bili/Sources/App/RootTabView.swift`、`bili/Sources/Features/Home/HomeView.swift`）：新增 `LibraryStore.storedVisibleRootTabs`、`RootTabView.initialVisibleRootTabs` / `resolvedInitialTab` / `initialSelectedTab`，冷启动无 `--start-tab` / `--start-live-room` 覆盖时直接默认选中当前底部 TabBar 的第 1 项（同时将 `fallbackRootTab` 统一回退到 `tabs.first ?? .home`）；当首页未排在首位或已隐藏时，`RootDefaultPortraitStreamTabPolicy.hidesRootTabBar` 不再强行隐藏底栏或劫持启动页，并让单 Tab 渲染与隐藏页面切换器宿主自动适配任意首位 Tab（确保同时隐藏首页与「我的」时仍可通过首位左上角菜单进入首页/我的/设置，单留搜索 Tab 时自动启用页内 `.searchable`）；③ 同步更新并扩充 `PlayerFormalPlaybackConfigurationTests`、`HomeFeedModeSwitchTests`、`RootTabBarVisibilityTests`，6 项构建配置同步递进至 `2.3.1`（Build `1325`）。
+- **已验证**　因另一工作树并发占用共享缓存，按缓存规范使用临时缓存（`python3 Scripts/build-cache.py run --temporary root-tab-1325 -- ...`）完成通用 iOS 模拟器 arm64 Debug `build-for-testing`（`** TEST BUILD SUCCEEDED **`，改动及新增源码文件 **0 新增编译告警**），`git diff --check` 通过。
+- **待验证**　当前本机可用模拟器中未存在 `iPhone 18 Pro Max`（遵循规范未新建或切换至其他模拟器），本次尚未运行模拟器单测或真机 `RCe2027` 安装验收；待在目标模拟器执行 `PlayerFormalPlaybackConfigurationTests`、`HomeFeedModeSwitchTests`、`RootTabBarVisibilityTests` 及在真机实测隐藏首页、调整首位 Tab 后重启应用的默认落地表现。
+
 ### 发布 GitHub Release v2.3.1（2026-12-28，2.3.1 Build 1324）
 - **发布**　在 `main` 提交 `c30b6f96`（将 6 项构建配置同步升至 `MARKETING_VERSION = 2.3.1`、`CURRENT_PROJECT_VERSION = 1324`）上创建并推送带注标签 `v2.3.1`（`Release v2.3.1 (Build 1324)`），发布正式 GitHub Release（`Latest`）：https://github.com/Rone89/cilicili/releases/tag/v2.3.1 。
 - **产物**　通过共享缓存构建 `bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID `com.rayc.cilicili`，SHA-256 `eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）并打包源码归档 `cilicili-v2.3.1-source.zip`（`20.36 MiB`，SHA-256 `7d097d0bb2822af27d58173b952119c04cd4a1a916f13176e338ac9cfbbf02fe`），连同各自 `.sha256` 文件全部上传完毕。

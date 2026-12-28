@@ -15,6 +15,10 @@ extension LibraryStore {
         return userDefaults.bool(forKey: Self.portraitFeedControlsPinnedKey)
     }
 
+    static func storedVisibleRootTabs(userDefaults: UserDefaults = .standard) -> [AppTab] {
+        normalizedVisibleRootTabs(userDefaults.stringArray(forKey: Self.visibleRootTabsKey))
+    }
+
     static func storedVisibleHomePageOptions(userDefaults: UserDefaults = .standard) -> [HomePageOption] {
         HomePageOption.normalizedVisibleOptions(userDefaults.stringArray(forKey: Self.visibleHomePageOptionsKey))
     }
