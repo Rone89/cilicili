@@ -17,11 +17,11 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
 
-### 合入 PR #109 与 PR #110 并同步推送至 GitHub `main`（2026-12-29，2.3.1 Build 1328 · 已合入 `main` 并推送 GitHub）
-- **分支与合并**　在 `main`（基线 `origin/main` `3a9a68ee`）按用户指令依次以 `--no-ff` 合入 PR #109（`feat/optional-home-root-tab` `e75b9497`，合并提交 `962199e6`）与 PR #110（`feat/layout-margins-audit` `a4fc8c3e`，合并提交 `db5bcfd7`），解决 `bili.xcodeproj/project.pbxproj` 与 `docs/DEVELOPMENT_STATUS.md` 两处常规冲突（共用源码 `HomeView.swift` 无冲突自动合并），将 6 项构建配置同步递进至 `2.3.1`（Build `1328`），并推送至 `origin/main` 同步关闭 PR #109 与 PR #110。
+### 合入 PR #109 与 PR #110 并同步推送至 GitHub `main`（2026-12-29，2.3.1 Build 1328 · 已合入 `main` 并推送 GitHub，已安装真机）
+- **分支与合并**　在 `main`（基线 `origin/main` `3a9a68ee`）按用户指令依次以 `--no-ff` 合入 PR #109（`feat/optional-home-root-tab` `e75b9497`，合并提交 `962199e6`）与 PR #110（`feat/layout-margins-audit` `a4fc8c3e`，合并提交 `db5bcfd7`），解决 `bili.xcodeproj/project.pbxproj` 与 `docs/DEVELOPMENT_STATUS.md` 两处常规冲突（共用源码 `HomeView.swift` 无冲突自动合并），将 6 项构建配置同步递进至 `2.3.1`（Build `1328`），并推送至 `origin/main`（`c040dcd6`）同步将 PR #109 与 PR #110 标记为 `MERGED`。
 - **包含改动**　① PR #109：底部 Tab 首页改为可选不常驻，默认启动进入底部 Tab 第 1 项并适配任意首位隐藏页切换；② PR #110：全应用分层水平边距与自适应布局系统性优化、消除 `BiliContentStateSurface` 双/三重水平边距叠加、骨架屏/Duo/iPad 对齐修复及动态详情页保留 `.soft` 顶部滚动边缘。
-- **已验证**　使用共享缓存 `build/DerivedData/Xcode-27` 完成通用 iOS 模拟器 arm64 Debug `build-for-testing` 构建（`** TEST BUILD SUCCEEDED **`），`git diff --check` 通过。
-- **待验证**　按用户本轮选择，未在模拟器运行组合单测、未构建或安装真机 `RCe2027`，且保留原功能分支与临时 worktree；组合后的真机实测与模拟器单测回归待后续按需执行。
+- **已验证（构建与真机安装）**　使用共享缓存 `build/DerivedData/Xcode-27` 完成通用 iOS 模拟器 arm64 Debug `build-for-testing`（`** TEST BUILD SUCCEEDED **`）与真机 arm64 Release 无签构建（`** BUILD SUCCEEDED **`），`git diff --check` 通过；按纯真机安装规范不递增构建号，经 `SKIP_BUILD=1 BUNDLE_ID=nsk-1695.v-team.cn DEVICE_UDID=00008160-001C311028434036 ./Scripts/install_device.sh` 重签校验、无线原位安装并成功拉起于 `RCe2027`（`nsk-1695.v-team.cn` `2.3.1 (1328)`，签名二进制 SHA-256 `e798ce432113690c16f904ae089e005b7bf84e8b9fe182c1fac5c6305ea0006e`）。
+- **待验证**　未在模拟器运行组合单测，保留原功能分支与临时 worktree；待在真机 `RCe2027` 上实测验证合体版 Build `1328`（含首页可隐藏与首位冷启动、双列 `12pt` 边距、无双倍缩进的状态卡与动态详情 `.soft` 滚动边缘）。
 
 ### 动态详情页恢复 `.soft` 顶部滚动边缘并提交 GitHub PR（2026-12-28，2.3.1 Build 1327 · 分支 `feat/layout-margins-audit`）
 - **分支与基线**　在独立 worktree `.worktrees/layout-margins-audit`（分支 `feat/layout-margins-audit`，基于 `main` `3a9a68ee` / Build `1324`，接续 `cd9d7714` / Build `1326`）完成修改，6 项构建配置同步递进至 `2.3.1`（Build `1327`），推送远端并向 `main` 提交 PR（未合并）。
