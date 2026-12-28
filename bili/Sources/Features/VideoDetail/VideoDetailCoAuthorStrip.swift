@@ -220,7 +220,8 @@ struct VideoDetailCoAuthorStripView: View {
             }
             .frame(
                 minWidth: VideoDetailCoAuthorStripPolicy.rowHeight,
-                minHeight: VideoDetailCoAuthorStripPolicy.rowHeight
+                minHeight: VideoDetailCoAuthorStripPolicy.rowHeight,
+                alignment: .leading
             )
             .contentShape(Circle())
         }

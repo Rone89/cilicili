@@ -4,25 +4,40 @@ nonisolated enum DynamicFeedLayoutGeometry {
     nonisolated struct Metrics: Equatable, Sendable {
         let horizontalInset, contentWidth: CGFloat
         let columnCount: Int
+        let columnSpacing, rowSpacing: CGFloat
     }
     static func resolve(
         containerSize: CGSize, horizontalSizeClass: UserInterfaceSizeClass?, layoutMode: DynamicFeedLayoutMode,
         padGridColumnDensity: PadGridColumnDensity = .defaultValue,
         userInterfaceIdiom: UIUserInterfaceIdiom = .unspecified
     ) -> Metrics {
-        let horizontalInset = AdaptiveLayoutPolicy.horizontalInset(
+        let usesMultiColumn = layoutMode.usesMultiColumnFeed
+        let horizontalInset =
+            usesMultiColumn
+            ? AdaptiveLayoutPolicy.mediaGridHorizontalInset(
+                for: containerSize.width, horizontalSizeClass: horizontalSizeClass, containerHeight: containerSize.height,
+                adaptiveEnabled: true)
+            : AdaptiveLayoutPolicy.horizontalInset(
+                for: containerSize.width, horizontalSizeClass: horizontalSizeClass, containerHeight: containerSize.height,
+                adaptiveEnabled: true)
+        let columnSpacing = AdaptiveLayoutPolicy.mediaGridColumnSpacing(
             for: containerSize.width, horizontalSizeClass: horizontalSizeClass, containerHeight: containerSize.height,
-            adaptiveEnabled: true)
+            isBordered: true, adaptiveEnabled: true)
+        let rowSpacing = AdaptiveLayoutPolicy.mediaGridRowSpacing(
+            for: containerSize.width, horizontalSizeClass: horizontalSizeClass, containerHeight: containerSize.height,
+            isBordered: true, adaptiveEnabled: true)
         let maxWidth =
-            layoutMode.usesMultiColumnFeed
+            usesMultiColumn
             ? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth : AdaptiveLayoutPolicy.readingColumnMaxWidth
         let contentWidth = AdaptiveLayoutPolicy.centeredContentWidth(
             containerWidth: containerSize.width, maxContentWidth: maxWidth, horizontalInset: horizontalInset)
         let columnCount = AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(
             containerWidth: containerSize.width, containerHeight: containerSize.height,
-            horizontalSizeClass: horizontalSizeClass, horizontalInset: horizontalInset, columnSpacing: 12,
+            horizontalSizeClass: horizontalSizeClass, horizontalInset: horizontalInset, columnSpacing: columnSpacing,
             padGridColumnDensity: padGridColumnDensity, userInterfaceIdiom: userInterfaceIdiom)
-        return Metrics(horizontalInset: horizontalInset, contentWidth: contentWidth, columnCount: columnCount)
+        return Metrics(
+            horizontalInset: horizontalInset, contentWidth: contentWidth, columnCount: columnCount,
+            columnSpacing: columnSpacing, rowSpacing: rowSpacing)
     }
 }
 
@@ -65,7 +80,8 @@ struct DynamicFeedScreenContent: View {
                 api: api, viewModel: viewModel, topUploaderStripViewModel: topUploaderStripViewModel,
                 isLoggedIn: isLoggedIn, contentWidth: metrics.contentWidth, horizontalInset: metrics.horizontalInset,
                 trailingChromeClearance: trailingChromeClearance, layoutMode: layoutMode,
-                waterfallColumnCount: metrics.columnCount, selectedUP: selectedUP, onChooseUP: onChooseUP,
+                waterfallColumnCount: metrics.columnCount, gridColumnSpacing: metrics.columnSpacing,
+                gridRowSpacing: metrics.rowSpacing, selectedUP: selectedUP, onChooseUP: onChooseUP,
                 onFilterByUP: onFilterByUP, onClearSelectedUP: onClearSelectedUP,
                 titleState: titleState, showsTopUploaderStrip: showsTopUploaderStrip,
                 showsSelectedUPBanner: showsSelectedUPBanner, embeddedHeader: embeddedHeader)
@@ -86,6 +102,8 @@ struct DynamicFeedScrollContent: View {
     var trailingChromeClearance: CGFloat = 0
     var layoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode
     var waterfallColumnCount: Int = 2
+    var gridColumnSpacing: CGFloat = AdaptiveLayoutPolicy.compactMediaGridColumnSpacing
+    var gridRowSpacing: CGFloat = AdaptiveLayoutPolicy.compactBorderedMediaGridRowSpacing
     var selectedUP: VideoOwner?
     var onChooseUP: (() -> Void)?
     var onFilterByUP: ((VideoOwner) -> Void)? = nil
@@ -100,7 +118,8 @@ struct DynamicFeedScrollContent: View {
                 DynamicFeedBodyContent(
                     api: api, viewModel: viewModel, topUploaderStripViewModel: topUploaderStripViewModel ?? viewModel,
                     isLoggedIn: isLoggedIn, contentWidth: contentWidth, layoutMode: layoutMode,
-                    waterfallColumnCount: waterfallColumnCount, selectedUP: selectedUP, onChooseUP: onChooseUP,
+                    waterfallColumnCount: waterfallColumnCount, gridColumnSpacing: gridColumnSpacing,
+                    gridRowSpacing: gridRowSpacing, selectedUP: selectedUP, onChooseUP: onChooseUP,
                     onFilterByUP: onFilterByUP, onClearSelectedUP: onClearSelectedUP,
                     showsTopUploaderStrip: showsTopUploaderStrip,
                     showsSelectedUPBanner: showsSelectedUPBanner,
@@ -155,6 +174,8 @@ private struct DynamicFeedBodyContent: View {
     let contentWidth: CGFloat
     let layoutMode: DynamicFeedLayoutMode
     let waterfallColumnCount: Int
+    var gridColumnSpacing: CGFloat = AdaptiveLayoutPolicy.compactMediaGridColumnSpacing
+    var gridRowSpacing: CGFloat = AdaptiveLayoutPolicy.compactBorderedMediaGridRowSpacing
     var selectedUP: VideoOwner?
     var onChooseUP: (() -> Void)?
     var onFilterByUP: ((VideoOwner) -> Void)? = nil
@@ -199,7 +220,8 @@ private struct DynamicFeedBodyContent: View {
                 DynamicLoginEmptyState().frame(maxWidth: .infinity).padding(.top, 110)
             } else if viewModel.items.isEmpty && viewModel.state != .loaded {
                 DynamicFeedSkeletonContent(
-                    layoutMode: layoutMode, contentWidth: contentWidth, columnCount: waterfallColumnCount)
+                    layoutMode: layoutMode, contentWidth: contentWidth, columnCount: waterfallColumnCount,
+                    columnSpacing: gridColumnSpacing, rowSpacing: gridRowSpacing)
             } else if viewModel.items.isEmpty {
                 DynamicFeedEmptyState(isVideoFeed: viewModel.feedKind == .video, feedKind: viewModel.feedKind).frame(
                     maxWidth: .infinity
@@ -210,11 +232,13 @@ private struct DynamicFeedBodyContent: View {
                 case .waterfall:
                     DynamicWaterfallFeedView(
                         api: api, viewModel: viewModel, cells: viewModel.cells, contentWidth: contentWidth,
-                        columnCount: waterfallColumnCount)
+                        columnCount: waterfallColumnCount, columnSpacing: gridColumnSpacing,
+                        rowSpacing: gridRowSpacing)
                 case .uniformGrid:
                     DynamicUniformGridFeedView(
                         api: api, viewModel: viewModel, cells: viewModel.cells, contentWidth: contentWidth,
-                        columnCount: waterfallColumnCount)
+                        columnCount: waterfallColumnCount, columnSpacing: gridColumnSpacing,
+                        rowSpacing: gridRowSpacing)
                 case .list:
                     DynamicFeedItemsList(
                         api: api, viewModel: viewModel, cells: viewModel.cells, contentWidth: contentWidth)
@@ -454,16 +478,18 @@ struct DynamicFeedSkeletonScrollContent: View {
                 padGridColumnDensity: padGridColumnDensity, userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
             ScrollView {
                 DynamicFeedSkeletonContent(
-                    layoutMode: layoutMode, contentWidth: metrics.contentWidth, columnCount: metrics.columnCount
+                    layoutMode: layoutMode, contentWidth: metrics.contentWidth, columnCount: metrics.columnCount,
+                    columnSpacing: metrics.columnSpacing, rowSpacing: metrics.rowSpacing
                 ).adaptiveCenteredFeedContainer(
                     maxWidth: nil, fixedWidth: metrics.contentWidth, horizontalInset: metrics.horizontalInset,
                     trailingChromeClearance: trailingChromeClearance)
-            }.nativeTopScrollEdgeEffect().duoCoverFullWidthContainer()
+            }.contentMargins(.top, 0, for: .scrollContent).nativeTopScrollEdgeEffect().duoCoverFullWidthContainer()
         }
     }
 }
 
 struct DynamicFeedSkeletonContent: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
     private static let aspectPatterns: [[CGFloat?]] = [
         [0.85, nil, 1.05], [nil, 0.90, 1.20], [1.05, nil, 0.88], [1.20, 0.95, nil],
@@ -471,9 +497,11 @@ struct DynamicFeedSkeletonContent: View {
     let layoutMode: DynamicFeedLayoutMode
     let contentWidth: CGFloat
     let columnCount: Int
-    private var safeColumns: Int { max(1, columnCount) }
+    var columnSpacing: CGFloat = DynamicGridCardMetrics.columnSpacing
+    var rowSpacing: CGFloat = DynamicGridCardMetrics.rowSpacing
+    private var safeColumns: Int { dynamicTypeSize.isAccessibilitySize ? 1 : max(1, columnCount) }
     private var cardWidth: CGFloat {
-        let totalSpacing = DynamicGridCardMetrics.columnSpacing * CGFloat(max(safeColumns - 1, 0))
+        let totalSpacing = columnSpacing * CGFloat(max(safeColumns - 1, 0))
         return max(floor((contentWidth - totalSpacing) / CGFloat(safeColumns)), 120)
     }
     var body: some View {
@@ -481,10 +509,10 @@ struct DynamicFeedSkeletonContent: View {
         case .list: DynamicFeedSkeletonList()
         case .uniformGrid:
             let columns = Array(
-                repeating: GridItem(.fixed(cardWidth), spacing: DynamicGridCardMetrics.columnSpacing, alignment: .top),
+                repeating: GridItem(.fixed(cardWidth), spacing: columnSpacing, alignment: .top),
                 count: safeColumns)
             SkeletonLoadingContainer {
-                LazyVGrid(columns: columns, alignment: .center, spacing: DynamicGridCardMetrics.rowSpacing) {
+                LazyVGrid(columns: columns, alignment: .center, spacing: rowSpacing) {
                     ForEach(0..<(safeColumns * 3), id: \.self) { _ in
                         DynamicGridSkeletonCard(
                             cardWidth: cardWidth,
@@ -495,10 +523,10 @@ struct DynamicFeedSkeletonContent: View {
             }.allowsHitTesting(false).accessibilityIdentifier("dynamic.skeleton.uniformGrid")
         case .waterfall:
             SkeletonLoadingContainer {
-                HStack(alignment: .top, spacing: DynamicGridCardMetrics.columnSpacing) {
+                HStack(alignment: .top, spacing: columnSpacing) {
                     ForEach(0..<safeColumns, id: \.self) { columnIndex in
                         let ratios = Self.aspectPatterns[columnIndex % Self.aspectPatterns.count]
-                        LazyVStack(spacing: DynamicGridCardMetrics.rowSpacing) {
+                        LazyVStack(spacing: rowSpacing) {
                             ForEach(0..<ratios.count, id: \.self) { rowIndex in
                                 let resolvedRatio = ratios[rowIndex] ?? videoCoverAspectRatio.ratio
                                 DynamicGridSkeletonCard(
@@ -518,7 +546,7 @@ struct DynamicFeedSkeletonList: View {
             LazyVStack(spacing: 0) {
                 ForEach(0..<3, id: \.self) { index in
                     DynamicFeedSkeletonCard()
-                    if index != 2 { Divider().padding(.leading, 46) }
+                    if index != 2 { Divider().padding(.leading, 66) }
                 }
             }
         }.allowsHitTesting(false)
@@ -530,8 +558,10 @@ struct DynamicFeedErrorOverlay: View {
     let isLoggedIn: Bool
     var body: some View {
         if isLoggedIn, case .failed(let message) = viewModel.state, viewModel.items.isEmpty {
-            ErrorStateView(title: "动态加载失败", message: message) { Task { await viewModel.refresh() } }.background(
-                .background.opacity(0.96))
+            ErrorStateView(
+                title: "动态加载失败", message: message,
+                horizontalMargin: AdaptiveLayoutPolicy.compactHorizontalInset
+            ) { Task { await viewModel.refresh() } }.background(.background.opacity(0.96))
         }
     }
 }

@@ -345,7 +345,10 @@ private struct DynamicDetailDestination: View {
                 } else {
                     Group {
                         if let errorMessage {
-                            ErrorStateView(title: "动态详情加载失败", message: errorMessage) { retryID &+= 1 }.padding(24)
+                            ErrorStateView(
+                                title: "动态详情加载失败", message: errorMessage,
+                                horizontalMargin: AdaptiveLayoutPolicy.compactHorizontalInset
+                            ) { retryID &+= 1 }.padding(.vertical, 24)
                         } else {
                             DelayedLoadingContent {
                                 ProgressView("正在加载动态详情").frame(maxWidth: .infinity, maxHeight: .infinity)

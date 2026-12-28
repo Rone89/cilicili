@@ -77,6 +77,16 @@ nonisolated enum SplitDetailRotationFullscreenAction: Equatable, Sendable {
 nonisolated enum AdaptiveLayoutPolicy {
     static let compactSmallHorizontalInset: CGFloat = LibraryStore.compactPageHorizontalInset
     static let compactHorizontalInset: CGFloat = LibraryStore.regularPageHorizontalInset
+    /// Compact media cover grids (Home/DailyPicks/Live/Dynamic multi-column) use a tighter 12pt outer frame
+    /// so two-column 16:9 covers gain ~7% area while keeping outer margin strictly wider than the 10pt column gutter.
+    static let compactMediaGridHorizontalInset: CGFloat = 12
+    static let compactMediaGridColumnSpacing: CGFloat = 10
+    static let regularBorderlessMediaGridColumnSpacing: CGFloat = 14
+    static let regularBorderedMediaGridColumnSpacing: CGFloat = 12
+    static let compactBorderlessMediaGridRowSpacing: CGFloat = 18
+    static let regularBorderlessMediaGridRowSpacing: CGFloat = 20
+    static let compactBorderedMediaGridRowSpacing: CGFloat = 14
+    static let regularBorderedMediaGridRowSpacing: CGFloat = 16
     static let mediumHorizontalInset: CGFloat = 24
     static let expandedHorizontalInset: CGFloat = 28
     static let wideHorizontalInset: CGFloat = 32
@@ -120,6 +130,44 @@ nonisolated enum AdaptiveLayoutPolicy {
         case .expanded: return expandedHorizontalInset
         case .wide: return wideHorizontalInset
         }
+    }
+    static func mediaGridHorizontalInset(
+        for containerWidth: CGFloat, horizontalSizeClass: UserInterfaceSizeClass? = nil, containerHeight: CGFloat = 900,
+        adaptiveEnabled: Bool = true
+    ) -> CGFloat {
+        switch widthTier(
+            containerSize: CGSize(width: containerWidth, height: containerHeight),
+            horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: adaptiveEnabled)
+        {
+        case .compact: return compactMediaGridHorizontalInset
+        case .medium: return mediumHorizontalInset
+        case .expanded: return expandedHorizontalInset
+        case .wide: return wideHorizontalInset
+        }
+    }
+    static func mediaGridColumnSpacing(
+        for containerWidth: CGFloat, horizontalSizeClass: UserInterfaceSizeClass? = nil, containerHeight: CGFloat = 900,
+        isBordered: Bool, adaptiveEnabled: Bool = true
+    ) -> CGFloat {
+        let tier = widthTier(
+            containerSize: CGSize(width: containerWidth, height: containerHeight),
+            horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: adaptiveEnabled)
+        if tier == .compact {
+            return compactMediaGridColumnSpacing
+        }
+        return isBordered ? regularBorderedMediaGridColumnSpacing : regularBorderlessMediaGridColumnSpacing
+    }
+    static func mediaGridRowSpacing(
+        for containerWidth: CGFloat, horizontalSizeClass: UserInterfaceSizeClass? = nil, containerHeight: CGFloat = 900,
+        isBordered: Bool, adaptiveEnabled: Bool = true
+    ) -> CGFloat {
+        let tier = widthTier(
+            containerSize: CGSize(width: containerWidth, height: containerHeight),
+            horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: adaptiveEnabled)
+        if tier == .compact {
+            return isBordered ? compactBorderedMediaGridRowSpacing : compactBorderlessMediaGridRowSpacing
+        }
+        return isBordered ? regularBorderedMediaGridRowSpacing : regularBorderlessMediaGridRowSpacing
     }
     static func duoAdjustedGridColumns(
         _ columns: Int, containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom = .phone

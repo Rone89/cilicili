@@ -64,31 +64,54 @@ import XCTest
     }
     func testHomeFeedLayoutMetricsAdaptsColumnsWithoutAffectingCompact() {
         for mode in [HomeFeedLayout.doubleColumn, .borderedDoubleColumn] {
+            let isBordered = mode == .borderedDoubleColumn
             let compact = HomeFeedLayoutMetrics(
                 mode: mode, containerWidth: 390, viewportHeight: 844, horizontalSizeClass: .compact)
             XCTAssertEqual(compact.doubleColumns.count, 2)
-            XCTAssertEqual(compact.feedHorizontalPadding, 16)
+            XCTAssertEqual(compact.feedHorizontalPadding, 12)
+            XCTAssertEqual(compact.singleColumnHorizontalPadding, 16)
+            XCTAssertEqual(compact.doubleColumnSpacing, 10)
+            XCTAssertEqual(compact.feedSpacing, isBordered ? 14 : 18)
+            XCTAssertEqual(compact.effectivePageHorizontalPadding, 12)
             XCTAssertNil(compact.maxContentWidth)
             let largePhone = HomeFeedLayoutMetrics(
                 mode: mode, containerWidth: 440, viewportHeight: 956, horizontalSizeClass: .compact)
             XCTAssertEqual(largePhone.doubleColumns.count, 2)
-            XCTAssertEqual(largePhone.feedHorizontalPadding, 16)
+            XCTAssertEqual(largePhone.feedHorizontalPadding, 12)
+            XCTAssertEqual(largePhone.doubleColumnSpacing, 10)
+            let uploaderAligned = HomeFeedLayoutMetrics(
+                mode: mode, containerWidth: 390, viewportHeight: 844, horizontalSizeClass: .compact,
+                usesCompactMediaGridInset: false)
+            XCTAssertEqual(uploaderAligned.feedHorizontalPadding, 16)
+            XCTAssertEqual(uploaderAligned.doubleColumnSpacing, 10)
         }
+        let compactSingle = HomeFeedLayoutMetrics(
+            mode: .singleColumn, containerWidth: 390, viewportHeight: 844, horizontalSizeClass: .compact)
+        XCTAssertEqual(compactSingle.singleColumnHorizontalPadding, 16)
+        XCTAssertEqual(compactSingle.effectivePageHorizontalPadding, 16)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.horizontalInset(for: 844, horizontalSizeClass: .compact, containerHeight: 390), 16)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.horizontalInset(for: 956, horizontalSizeClass: .compact, containerHeight: 440), 16)
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.mediaGridHorizontalInset(for: 844, horizontalSizeClass: .compact, containerHeight: 390),
+            12)
         let duoFolded = HomeFeedLayoutMetrics(
             mode: .doubleColumn, containerWidth: 466, viewportHeight: 678, horizontalSizeClass: .compact)
         XCTAssertEqual(duoFolded.doubleColumns.count, 2)
-        XCTAssertEqual(duoFolded.feedHorizontalPadding, 16)
+        XCTAssertEqual(duoFolded.feedHorizontalPadding, 12)
+        XCTAssertEqual(duoFolded.doubleColumnSpacing, 10)
         let duoInnerPortrait = HomeFeedLayoutMetrics(
             mode: .doubleColumn, containerWidth: 669, viewportHeight: 951, horizontalSizeClass: .regular)
         XCTAssertEqual(duoInnerPortrait.doubleColumns.count, 3)
         XCTAssertEqual(duoInnerPortrait.feedHorizontalPadding, 24)
+        XCTAssertEqual(duoInnerPortrait.doubleColumnSpacing, 14)
+        XCTAssertEqual(duoInnerPortrait.feedSpacing, 20)
         let duoInnerPortraitBordered = HomeFeedLayoutMetrics(
             mode: .borderedDoubleColumn, containerWidth: 669, viewportHeight: 951, horizontalSizeClass: .regular)
         XCTAssertEqual(duoInnerPortraitBordered.doubleColumns.count, 3)
+        XCTAssertEqual(duoInnerPortraitBordered.doubleColumnSpacing, 12)
+        XCTAssertEqual(duoInnerPortraitBordered.feedSpacing, 16)
         let duoInnerLandscape = HomeFeedLayoutMetrics(
             mode: .doubleColumn, containerWidth: 951, viewportHeight: 669, horizontalSizeClass: .regular)
         XCTAssertEqual(duoInnerLandscape.doubleColumns.count, 4)
@@ -701,17 +724,19 @@ import XCTest
         XCTAssertEqual(store.dynamicFeedLayoutMode, .list)
         let compactGrid = DynamicFeedLayoutGeometry.resolve(
             containerSize: CGSize(width: 440, height: 956), horizontalSizeClass: .compact, layoutMode: .uniformGrid)
-        XCTAssertEqual(compactGrid.horizontalInset, 16)
-        XCTAssertEqual(compactGrid.contentWidth, 408)
+        XCTAssertEqual(compactGrid.horizontalInset, 12)
+        XCTAssertEqual(compactGrid.contentWidth, 416)
         XCTAssertEqual(compactGrid.columnCount, 2)
+        XCTAssertEqual(compactGrid.columnSpacing, 10)
+        XCTAssertEqual(compactGrid.rowSpacing, 14)
         let compactList = DynamicFeedLayoutGeometry.resolve(
             containerSize: CGSize(width: 440, height: 956), horizontalSizeClass: .compact, layoutMode: .list)
         XCTAssertEqual(compactList.horizontalInset, 16)
         XCTAssertEqual(compactList.contentWidth, 408)
         let narrowWaterfall = DynamicFeedLayoutGeometry.resolve(
             containerSize: CGSize(width: 390, height: 844), horizontalSizeClass: .compact, layoutMode: .waterfall)
-        XCTAssertEqual(narrowWaterfall.horizontalInset, 16)
-        XCTAssertEqual(narrowWaterfall.contentWidth, 358)
+        XCTAssertEqual(narrowWaterfall.horizontalInset, 12)
+        XCTAssertEqual(narrowWaterfall.contentWidth, 366)
         let duoFoldedSafeWidth = AdaptiveLayoutPolicy.safeContentWidth(
             containerSize: CGSize(width: 466, height: 678),
             safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 84))
@@ -719,8 +744,8 @@ import XCTest
             containerSize: CGSize(width: duoFoldedSafeWidth, height: 678), horizontalSizeClass: .compact,
             layoutMode: .uniformGrid)
         XCTAssertEqual(duoFoldedSafeWidth, 466)
-        XCTAssertEqual(duoFoldedDynamic.horizontalInset, 16)
-        XCTAssertEqual(duoFoldedDynamic.contentWidth, 434)
+        XCTAssertEqual(duoFoldedDynamic.horizontalInset, 12)
+        XCTAssertEqual(duoFoldedDynamic.contentWidth, 442)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.standardPageLeadingMargin(
                 containerSize: CGSize(width: 390, height: 844), horizontalSizeClass: .compact), 16)

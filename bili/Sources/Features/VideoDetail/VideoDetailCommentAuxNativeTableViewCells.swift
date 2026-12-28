@@ -151,6 +151,7 @@ final class VideoDetailCommentHeaderNativeTableViewCell: UITableViewCell {
     private let sortButton = UIButton(type: .system)
 
     private var horizontalPadding: CGFloat = 16
+    private var trailingPadding: CGFloat = 16
     private var selectedSort: CommentSort = .hot
     private var onOpenCommentComposer: (() -> Void)?
     private var onSelectSort: ((CommentSort) -> Void)?
@@ -198,12 +199,14 @@ final class VideoDetailCommentHeaderNativeTableViewCell: UITableViewCell {
         isInputDisabled: Bool,
         disabledPlaceholder: String?,
         horizontalPadding: CGFloat,
+        trailingPadding: CGFloat? = nil,
         contentSizeCategory: UIContentSizeCategory,
         onOpenCommentComposer: (() -> Void)?,
         selectSort: @escaping (CommentSort) -> Void
     ) {
         self.selectedSort = selectedSort
         self.horizontalPadding = horizontalPadding
+        self.trailingPadding = max(trailingPadding ?? horizontalPadding, horizontalPadding)
         self.onOpenCommentComposer = onOpenCommentComposer
         self.onSelectSort = selectSort
         self.lastContentSizeCategory = contentSizeCategory
@@ -263,11 +266,12 @@ final class VideoDetailCommentHeaderNativeTableViewCell: UITableViewCell {
         let width = contentView.bounds.width
         let controlH = Self.controlHeight(contentSizeCategory: lastContentSizeCategory)
         let originY = Self.listTopPadding
-        let availableWidth = max(width - horizontalPadding * 2, 0)
+        let effectiveTrailing = max(trailingPadding, horizontalPadding)
+        let availableWidth = max(width - horizontalPadding - effectiveTrailing, 0)
 
         let measuredSortSize = sortButton.sizeThatFits(CGSize(width: availableWidth, height: controlH))
         let sortWidth = min(ceil(measuredSortSize.width), availableWidth)
-        let sortX = max(horizontalPadding, width - horizontalPadding - sortWidth)
+        let sortX = max(horizontalPadding, width - effectiveTrailing - sortWidth)
         sortButton.frame = CGRect(x: sortX, y: originY, width: sortWidth, height: controlH)
 
         let composerWidth = max(sortX - CommentHeaderMetrics.spacing - horizontalPadding, 0)

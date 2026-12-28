@@ -398,7 +398,7 @@ private struct CommentsSectionView: View {
                 disabledPlaceholder: store.inputDisableText,
                 onOpenCommentComposer: actions.openCommentComposer,
                 selectSort: actions.selectCommentSortAction
-            ).padding(.horizontal, pad)
+            ).padding(.leading, pad).padding(.trailing, max(commentsTrailingInset ?? pad, pad))
             switch state {
             case .loading:
                 CommentsSkeletonContent(horizontalPadding: pad, likeButtonTrailingPadding: likeButtonTrailingPad)
@@ -489,7 +489,8 @@ struct InitialVideoDetailCommentsContentPage: View {
         let likeButtonTrailingPad = max((commentsTrailingInset ?? standardHorizontalInset) - standardHorizontalInset, 0)
         VStack(alignment: .leading, spacing: 12) {
             CommentHeaderBar(selectedSort: .hot, isInteractive: false, onOpenCommentComposer: nil, selectSort: { _ in })
-                .padding(.horizontal, standardHorizontalInset)
+                .padding(.leading, standardHorizontalInset)
+                .padding(.trailing, max(commentsTrailingInset ?? standardHorizontalInset, standardHorizontalInset))
             CommentsSkeletonContent(
                 horizontalPadding: standardHorizontalInset, likeButtonTrailingPadding: likeButtonTrailingPad)
         }.padding(.vertical, 10).allowsHitTesting(false).padding(.top, VideoDetailContentPageMetrics.commentsTopPadding)

@@ -252,7 +252,9 @@ enum DynamicGridCardMetrics {
     static let metadataItemSpacing: CGFloat = 5
     static let authorBadgeSize: CGFloat = 14
     static let textPreviewLineLimit = 5
-    static func cardWidth(contentWidth: CGFloat, columnCount: Int) -> CGFloat {
+    static func cardWidth(
+        contentWidth: CGFloat, columnCount: Int, columnSpacing: CGFloat = columnSpacing
+    ) -> CGFloat {
         let count = CGFloat(max(1, columnCount))
         return max(floor((contentWidth - columnSpacing * max(0, count - 1)) / count), 120)
     }
@@ -284,19 +286,22 @@ struct DynamicWaterfallFeedView: View {
     let cells: [DynamicFeedCellModel]
     let contentWidth: CGFloat
     let columnCount: Int
+    var columnSpacing: CGFloat = DynamicGridCardMetrics.columnSpacing
+    var rowSpacing: CGFloat = DynamicGridCardMetrics.rowSpacing
     @StateObject private var planner = DynamicWaterfallLayoutPlanner()
     var body: some View {
         let effectiveColumns = dynamicTypeSize.isAccessibilitySize ? 1 : max(1, columnCount)
-        let cardWidth = DynamicGridCardMetrics.cardWidth(contentWidth: contentWidth, columnCount: effectiveColumns)
+        let cardWidth = DynamicGridCardMetrics.cardWidth(
+            contentWidth: contentWidth, columnCount: effectiveColumns, columnSpacing: columnSpacing)
         let lastID = cells.last?.id
         let triggerID = DynamicFeedPaginationSentinel.triggerID(in: cells)
         let columns = planner.columns(
             for: cells, columnCount: effectiveColumns, cardWidth: cardWidth,
-            rowSpacing: DynamicGridCardMetrics.rowSpacing, dynamicTypeSize: dynamicTypeSize,
+            rowSpacing: rowSpacing, dynamicTypeSize: dynamicTypeSize,
             videoCoverAspectRatio: videoCoverAspectRatio)
-        HStack(alignment: .top, spacing: DynamicGridCardMetrics.columnSpacing) {
+        HStack(alignment: .top, spacing: columnSpacing) {
             ForEach(0..<columns.count, id: \.self) { columnIndex in
-                LazyVStack(spacing: DynamicGridCardMetrics.rowSpacing) {
+                LazyVStack(spacing: rowSpacing) {
                     ForEach(columns[columnIndex]) { cell in
                         DynamicWaterfallCard(
                             item: cell.item, display: cell.display, api: api, cardWidth: cardWidth,
@@ -323,15 +328,18 @@ struct DynamicUniformGridFeedView: View {
     let cells: [DynamicFeedCellModel]
     let contentWidth: CGFloat
     let columnCount: Int
+    var columnSpacing: CGFloat = DynamicGridCardMetrics.columnSpacing
+    var rowSpacing: CGFloat = DynamicGridCardMetrics.rowSpacing
     var body: some View {
         let safeCount = dynamicTypeSize.isAccessibilitySize ? 1 : max(1, columnCount)
-        let cardWidth = DynamicGridCardMetrics.cardWidth(contentWidth: contentWidth, columnCount: safeCount)
+        let cardWidth = DynamicGridCardMetrics.cardWidth(
+            contentWidth: contentWidth, columnCount: safeCount, columnSpacing: columnSpacing)
         let gridColumns = Array(
-            repeating: GridItem(.fixed(cardWidth), spacing: DynamicGridCardMetrics.columnSpacing, alignment: .top),
+            repeating: GridItem(.fixed(cardWidth), spacing: columnSpacing, alignment: .top),
             count: safeCount)
         let lastID = cells.last?.id
         let triggerID = DynamicFeedPaginationSentinel.triggerID(in: cells)
-        LazyVGrid(columns: gridColumns, alignment: .center, spacing: DynamicGridCardMetrics.rowSpacing) {
+        LazyVGrid(columns: gridColumns, alignment: .center, spacing: rowSpacing) {
             ForEach(cells) { cell in
                 DynamicWaterfallCard(
                     item: cell.item, display: cell.display, api: api, cardWidth: cardWidth, uniformVideoCardHeight: true,

@@ -395,6 +395,7 @@ struct DailyPicksView: View {
 
     private func scrollContent(scrollProxy: ScrollViewProxy) -> some View {
         let metrics = layoutMetrics
+        let pageHorizontalInset = metrics.effectivePageHorizontalPadding
         let cardBackgroundColor = DailyPicksPresentationPolicy.cardBackgroundColor(for: effectiveLayout)
         return ScrollView {
             LazyVStack(spacing: 0) {
@@ -404,7 +405,7 @@ struct DailyPicksView: View {
                     DailyPicksSummarySkeletonCard(cardBackgroundColor: cardBackgroundColor)
                         .adaptiveCenteredFeedContainer(
                             maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
-                            horizontalInset: metrics.singleColumnHorizontalPadding,
+                            horizontalInset: pageHorizontalInset,
                             trailingChromeClearance: trailingChromeClearance)
                         .padding(.bottom, DailyPicksPresentationPolicy.summaryBottomSpacing)
                     HomeFeedSkeletonSection(metrics: metrics, viewportHeight: viewportState.viewportHeight)
@@ -421,7 +422,7 @@ struct DailyPicksView: View {
                     }
                     .adaptiveCenteredFeedContainer(
                         maxWidth: AdaptiveLayoutPolicy.singleColumnFeedMaxWidth,
-                        horizontalInset: metrics.singleColumnHorizontalPadding,
+                        horizontalInset: pageHorizontalInset,
                         trailingChromeClearance: trailingChromeClearance)
                     .padding(.top, 24)
                 } else if let snapshot = viewModel.displayedSnapshot, !snapshot.isEmpty {
@@ -464,7 +465,7 @@ struct DailyPicksView: View {
                     )
                     .adaptiveCenteredFeedContainer(
                         maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
-                        horizontalInset: metrics.singleColumnHorizontalPadding,
+                        horizontalInset: pageHorizontalInset,
                         trailingChromeClearance: trailingChromeClearance)
                     .padding(.bottom, DailyPicksPresentationPolicy.summaryBottomSpacing)
 
@@ -478,7 +479,7 @@ struct DailyPicksView: View {
                         }
                         .adaptiveCenteredFeedContainer(
                             maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
-                            horizontalInset: metrics.singleColumnHorizontalPadding,
+                            horizontalInset: pageHorizontalInset,
                             trailingChromeClearance: trailingChromeClearance)
                         .padding(.bottom, 12)
                     }
@@ -493,7 +494,7 @@ struct DailyPicksView: View {
                         )
                         .adaptiveCenteredFeedContainer(
                             maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
-                            horizontalInset: metrics.singleColumnHorizontalPadding,
+                            horizontalInset: pageHorizontalInset,
                             trailingChromeClearance: trailingChromeClearance)
                         .padding(.bottom, DailyPicksPresentationPolicy.headerToGridSpacing)
 
@@ -509,7 +510,7 @@ struct DailyPicksView: View {
                             }
                             .adaptiveCenteredFeedContainer(
                                 maxWidth: AdaptiveLayoutPolicy.singleColumnFeedMaxWidth,
-                                horizontalInset: metrics.singleColumnHorizontalPadding,
+                                horizontalInset: pageHorizontalInset,
                                 trailingChromeClearance: trailingChromeClearance)
                             .padding(.top, 8)
                             .padding(.bottom, DailyPicksPresentationPolicy.sectionSpacing)
@@ -537,7 +538,7 @@ struct DailyPicksView: View {
                             )
                             .adaptiveCenteredFeedContainer(
                                 maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
-                                horizontalInset: metrics.singleColumnHorizontalPadding,
+                                horizontalInset: pageHorizontalInset,
                                 trailingChromeClearance: trailingChromeClearance)
                             .padding(.bottom, DailyPicksPresentationPolicy.headerToGridSpacing)
 
@@ -566,7 +567,7 @@ struct DailyPicksView: View {
                             }
                             .adaptiveCenteredFeedContainer(
                                 maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
-                                horizontalInset: metrics.singleColumnHorizontalPadding,
+                                horizontalInset: pageHorizontalInset,
                                 trailingChromeClearance: trailingChromeClearance)
                             .padding(.bottom, DailyPicksPresentationPolicy.headerToGridSpacing)
 
@@ -589,7 +590,7 @@ struct DailyPicksView: View {
                                         ? "常看分区 · \(section.items.count) 条" : "\(section.items.count) 条"))
                                 .adaptiveCenteredFeedContainer(
                                     maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
-                                    horizontalInset: metrics.singleColumnHorizontalPadding,
+                                    horizontalInset: pageHorizontalInset,
                                     trailingChromeClearance: trailingChromeClearance)
                                 .padding(.bottom, DailyPicksPresentationPolicy.headerToGridSpacing)
 
@@ -624,7 +625,7 @@ struct DailyPicksView: View {
                         )
                         .adaptiveCenteredFeedContainer(
                             maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
-                            horizontalInset: metrics.singleColumnHorizontalPadding,
+                            horizontalInset: pageHorizontalInset,
                             trailingChromeClearance: trailingChromeClearance)
                         .padding(.bottom, DailyPicksPresentationPolicy.sectionSpacing)
                     }
@@ -640,7 +641,7 @@ struct DailyPicksView: View {
                     }
                     .adaptiveCenteredFeedContainer(
                         maxWidth: AdaptiveLayoutPolicy.singleColumnFeedMaxWidth,
-                        horizontalInset: metrics.singleColumnHorizontalPadding,
+                        horizontalInset: pageHorizontalInset,
                         trailingChromeClearance: trailingChromeClearance)
                     .padding(.top, 24)
                 }
@@ -1046,13 +1047,13 @@ private struct DailyPicksSummarySkeletonCard: View {
                             .fill(Color.secondary.opacity(0.14))
                             .frame(height: 16)
                             .frame(maxWidth: .infinity)
-                            .frame(minHeight: 36)
+                            .frame(minHeight: DailyPicksPresentationPolicy.minimumTapTargetHeight)
                     }
                 }
             }
             .padding(.horizontal, 16)
             .padding(.top, 14)
-            .padding(.bottom, 8)
+            .padding(.bottom, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(DailyPicksCardSurfaceModifier(backgroundColor: cardBackgroundColor, cornerRadius: 18))
         }
@@ -1425,7 +1426,7 @@ private struct DailyPicksPoolSearchBar: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(DailyPicksTactileButtonStyle())
-                    .padding(.trailing, -10)
+                    .padding(.trailing, -6)
                     .accessibilityLabel("清空搜索词")
                 }
             }

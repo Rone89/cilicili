@@ -137,7 +137,7 @@ struct FavoriteFolderContentPage: View {
         } else if items.isEmpty {
             EmptyStateView(title: "这个收藏夹还没有视频", systemImage: "folder", message: "收藏喜欢的视频后会显示在这里。")
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
+                .listRowInsets(EdgeInsets(top: 24, leading: 0, bottom: 24, trailing: 0))
                 .listRowBackground(Color.clear)
         } else {
             if isSearching && arrangedItems.isEmpty {

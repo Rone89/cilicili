@@ -65,11 +65,13 @@ import XCTest
         XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 768), 16)
         XCTAssertEqual(LibraryStore.standardPageHorizontalInset(forWidth: 0), 16)
         let compactMetrics = HomeFeedLayoutMetrics(mode: .doubleColumn, containerWidth: 393)
-        XCTAssertEqual(compactMetrics.feedHorizontalPadding, 16)
+        XCTAssertEqual(compactMetrics.feedHorizontalPadding, 12)
         XCTAssertEqual(compactMetrics.singleColumnHorizontalPadding, 16)
+        XCTAssertEqual(compactMetrics.doubleColumnSpacing, 10)
         let regularMetrics = HomeFeedLayoutMetrics(mode: .doubleColumn, containerWidth: 440)
-        XCTAssertEqual(regularMetrics.feedHorizontalPadding, 16)
+        XCTAssertEqual(regularMetrics.feedHorizontalPadding, 12)
         XCTAssertEqual(regularMetrics.singleColumnHorizontalPadding, 16)
+        XCTAssertEqual(regularMetrics.doubleColumnSpacing, 10)
     }
     func testVideoDetailActionButtonStyleDefaultsPlainAndPersists() {
         let suiteName = "cc.bili.tests.video-detail-inline-actions-style.\(UUID().uuidString)"

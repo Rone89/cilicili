@@ -96,6 +96,7 @@ struct SearchVideoResultRow: View, Equatable {
 struct SearchVideoResultSkeletonRow: View {
     @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
     var fixedCoverSize: CGSize? = nil
+    var cardPadding: CGFloat = 10
     var body: some View {
         let coverSize = fixedCoverSize ?? videoCoverAspectRatio.compactRowCoverSize
         HStack(alignment: .top, spacing: 12) {
@@ -115,8 +116,8 @@ struct SearchVideoResultSkeletonRow: View {
                     }
                 }
             }.frame(maxWidth: .infinity, minHeight: coverSize.height, alignment: .topLeading)
-        }.padding(10).frame(maxWidth: .infinity, alignment: .topLeading).frame(
-            minHeight: max(coverSize.height + 20, 108), alignment: .topLeading
+        }.padding(cardPadding).frame(maxWidth: .infinity, alignment: .topLeading).frame(
+            minHeight: max(coverSize.height + cardPadding * 2, 108), alignment: .topLeading
         ).compactVideoResultSurface(cornerRadius: 18).allowsHitTesting(false).accessibilityLabel("正在加载搜索结果")
     }
 }

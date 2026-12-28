@@ -486,10 +486,8 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
 
     private func resolvedInteritemSpacing() -> CGFloat {
         switch currentMetrics.mode {
-        case .doubleColumn: return 14
-        case .borderedDoubleColumn: return 12
-        case .singleColumn: return currentMetrics.singleColumnGridSpacing
-        case .borderedSingleColumn: return currentMetrics.singleColumnGridSpacing
+        case .doubleColumn, .borderedDoubleColumn: return currentMetrics.doubleColumnSpacing
+        case .singleColumn, .borderedSingleColumn: return currentMetrics.singleColumnGridSpacing
         }
     }
 
