@@ -721,16 +721,21 @@ struct DynamicUPSelector: View {
         var seen = Set<Int>()
         owners = recentOwners.filter { $0.mid > 0 && seen.insert($0.mid).inserted }
     }
+    var hasCompletedInitialLoad: Bool { identity != nil && nextPage > 1 }
     func loadInitial() async {
         guard identity == nil else { return }
         let context = await api.dynamicFeedRequestContext()
         guard !Task.isCancelled else { return }
         identity = context.cookieHeader
-        if let mid = context.currentUserMID, context.isLoggedIn { append([VideoOwner(mid: mid, name: "我", face: nil)]) }
+        if let mid = context.currentUserMID, context.isLoggedIn { _ = append([VideoOwner(mid: mid, name: "我", face: nil)]) }
         await loadMore()
     }
     func loadMore() async {
         guard !isLoading, hasMore else { return }
+        if identity == nil {
+            await loadInitial()
+            return
+        }
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
@@ -739,8 +744,10 @@ struct DynamicUPSelector: View {
             try Task.checkCancellation()
             let context = await api.dynamicFeedRequestContext()
             guard context.cookieHeader == identity else { throw CancellationError() }
-            append(page.list.map(\.owner))
-            hasMore = !page.list.isEmpty && (page.total > 0 ? nextPage * 50 < page.total : page.list.count == 50)
+            let addedCount = append(page.list.map(\.owner))
+            hasMore =
+                addedCount > 0 && !page.list.isEmpty
+                && (page.total > 0 ? nextPage * 50 < page.total : page.list.count == 50)
             nextPage += 1
         } catch is CancellationError { return } catch { errorMessage = error.localizedDescription }
     }
@@ -779,16 +786,20 @@ struct DynamicUPSelector: View {
                 searchQuery == keyword
             else { return }
             var seen = Set(searchOwners.map(\.mid))
-            searchOwners += page.list.map(\.owner).filter { $0.mid > 0 && seen.insert($0.mid).inserted }
+            let added = page.list.map(\.owner).filter { $0.mid > 0 && seen.insert($0.mid).inserted }
+            searchOwners += added
             searchHasMore =
-                !page.list.isEmpty && (page.total > 0 ? nextSearchPage * 50 < page.total : page.list.count == 50)
+                !added.isEmpty && !page.list.isEmpty
+                && (page.total > 0 ? nextSearchPage * 50 < page.total : page.list.count == 50)
             nextSearchPage += 1
         } catch is CancellationError { return } catch {
             if searchRequestID == requestID { searchErrorMessage = error.localizedDescription }
         }
     }
-    private func append(_ incoming: [VideoOwner]) {
+    @discardableResult private func append(_ incoming: [VideoOwner]) -> Int {
         var seen = Set(owners.map(\.mid))
-        owners += incoming.filter { $0.mid > 0 && seen.insert($0.mid).inserted }
+        let added = incoming.filter { $0.mid > 0 && seen.insert($0.mid).inserted }
+        owners += added
+        return added.count
     }
 }

@@ -207,4 +207,29 @@ import XCTest
 
         XCTAssertEqual(DynamicUPHubDisplayStyle.allCases, [.honeycomb, .grid, .list])
     }
+
+    func testPaginationAutoLoadAndPrefetchPolicies() {
+        XCTAssertTrue(
+            DynamicUPHubLayoutPolicy.shouldAutoLoadMore(
+                isLoading: false, hasMore: true, hasError: false, hasInitialPage: true))
+        XCTAssertFalse(
+            DynamicUPHubLayoutPolicy.shouldAutoLoadMore(
+                isLoading: true, hasMore: true, hasError: false, hasInitialPage: true))
+        XCTAssertFalse(
+            DynamicUPHubLayoutPolicy.shouldAutoLoadMore(
+                isLoading: false, hasMore: false, hasError: false, hasInitialPage: true))
+        XCTAssertFalse(
+            DynamicUPHubLayoutPolicy.shouldAutoLoadMore(
+                isLoading: false, hasMore: true, hasError: true, hasInitialPage: true))
+        XCTAssertFalse(
+            DynamicUPHubLayoutPolicy.shouldAutoLoadMore(
+                isLoading: false, hasMore: true, hasError: false, hasInitialPage: false))
+
+        XCTAssertFalse(DynamicUPHubLayoutPolicy.shouldPrefetchMore(rowIndex: 0, totalRows: 0))
+        XCTAssertFalse(DynamicUPHubLayoutPolicy.shouldPrefetchMore(rowIndex: 5, totalRows: 10))
+        XCTAssertFalse(DynamicUPHubLayoutPolicy.shouldPrefetchMore(rowIndex: 7, totalRows: 10))
+        XCTAssertTrue(DynamicUPHubLayoutPolicy.shouldPrefetchMore(rowIndex: 8, totalRows: 10))
+        XCTAssertTrue(DynamicUPHubLayoutPolicy.shouldPrefetchMore(rowIndex: 9, totalRows: 10))
+        XCTAssertTrue(DynamicUPHubLayoutPolicy.shouldPrefetchMore(rowIndex: 0, totalRows: 1))
+    }
 }

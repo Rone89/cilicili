@@ -105,6 +105,24 @@ nonisolated enum DynamicUPHubLayoutPolicy {
         return CGFloat(1.0 - 0.14 * t * t)
     }
 
+    static func shouldAutoLoadMore(
+        isLoading: Bool,
+        hasMore: Bool,
+        hasError: Bool,
+        hasInitialPage: Bool
+    ) -> Bool {
+        !isLoading && hasMore && !hasError && hasInitialPage
+    }
+
+    static func shouldPrefetchMore(
+        rowIndex: Int,
+        totalRows: Int,
+        thresholdFromEnd: Int = 2
+    ) -> Bool {
+        guard totalRows > 0, rowIndex >= 0 else { return false }
+        return rowIndex >= max(0, totalRows - max(1, thresholdFromEnd))
+    }
+
     static func partitionItems(
         portalItems: [DynamicTopUploaderStripItem],
         followedOwners: [VideoOwner],
@@ -328,6 +346,23 @@ private struct DynamicUPHoneycombRow: Identifiable {
         } else {
             await selectionModel.loadMore()
         }
+    }
+
+    var canAutoLoadMore: Bool {
+        let loading = isSearching ? selectionModel.isSearching : selectionModel.isLoading
+        let hasMore = isSearching ? selectionModel.searchHasMore : selectionModel.hasMore
+        let hasError = (isSearching ? selectionModel.searchErrorMessage : selectionModel.errorMessage) != nil
+        let hasInitialPage = isSearching ? !selectionModel.searchOwners.isEmpty : selectionModel.hasCompletedInitialLoad
+        return DynamicUPHubLayoutPolicy.shouldAutoLoadMore(
+            isLoading: loading,
+            hasMore: hasMore,
+            hasError: hasError,
+            hasInitialPage: hasInitialPage)
+    }
+
+    func autoLoadMoreIfNeeded() async {
+        guard canAutoLoadMore else { return }
+        await loadMore()
     }
 
     func runDebouncedSearchIfNeeded() async {
@@ -1268,16 +1303,26 @@ private struct DynamicUPHubWorkbenchView: View {
         case .list:
             let listCols = horizontalSizeClass == .regular ? 2 : 1
             let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: listCols)
+            let prefetchStartIndex = max(0, items.count - max(4, listCols * 2))
             LazyVGrid(columns: columns, spacing: 10) {
-                ForEach(items) { item in
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     listRow(item: item, showsUpdateDot: isUpdatedSection)
+                        .onAppear {
+                            guard !isUpdatedSection, index >= prefetchStartIndex, hubModel.canAutoLoadMore else { return }
+                            Task { await hubModel.autoLoadMoreIfNeeded() }
+                        }
                 }
             }
         case .grid:
             let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: columnCount)
+            let prefetchStartIndex = max(0, items.count - max(4, columnCount * 2))
             LazyVGrid(columns: columns, spacing: 14) {
-                ForEach(items) { item in
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     gridCell(item: item, showsUpdateDot: isUpdatedSection)
+                        .onAppear {
+                            guard !isUpdatedSection, index >= prefetchStartIndex, hubModel.canAutoLoadMore else { return }
+                            Task { await hubModel.autoLoadMoreIfNeeded() }
+                        }
                 }
             }
         }
@@ -1327,6 +1372,13 @@ private struct DynamicUPHubWorkbenchView: View {
                     phaseValue: phase.value,
                     reduceMotion: reduceMotion)
                 return content.scaleEffect(scale)
+            }
+            .onAppear {
+                guard !isUpdatedSection,
+                    DynamicUPHubLayoutPolicy.shouldPrefetchMore(rowIndex: index, totalRows: rows.count),
+                    hubModel.canAutoLoadMore
+                else { return }
+                Task { await hubModel.autoLoadMoreIfNeeded() }
             }
         }
     }
@@ -1675,6 +1727,13 @@ private struct DynamicUPContextMenuItems: View {
     }
 }
 
+private struct DynamicUPHubAutoLoadKey: Equatable {
+    let isSearching: Bool
+    let searchQuery: String
+    let loadedCount: Int
+    let canAutoLoad: Bool
+}
+
 private struct DynamicUPHubPaginationFooter: View {
     @ObservedObject var hubModel: DynamicUPHubModel
 
@@ -1684,7 +1743,15 @@ private struct DynamicUPHubPaginationFooter: View {
         let loading = searching ? model.isSearching : model.isLoading
         let hasMore = searching ? model.searchHasMore : model.hasMore
         let error = searching ? model.searchErrorMessage : model.errorMessage
-        if loading {
+        let loadedCount = searching ? model.searchOwners.count : model.owners.count
+        let canAutoLoad = hubModel.canAutoLoadMore
+        let triggerKey = DynamicUPHubAutoLoadKey(
+            isSearching: searching,
+            searchQuery: model.searchQuery,
+            loadedCount: loadedCount,
+            canAutoLoad: canAutoLoad)
+
+        if loading || (hasMore && error == nil) {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text(searching ? "正在搜索关注 UP 主" : "正在加载更多关注")
@@ -1692,31 +1759,30 @@ private struct DynamicUPHubPaginationFooter: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, minHeight: 44)
-        } else if hasMore || error != nil {
+            .task(id: triggerKey) {
+                guard canAutoLoad else { return }
+                await hubModel.autoLoadMoreIfNeeded()
+            }
+        } else if let error {
             VStack(spacing: 6) {
-                if let error {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
-                }
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
                 Button {
                     Haptics.light()
                     Task { await hubModel.loadMore() }
                 } label: {
-                    Label(
-                        error != nil ? "重新加载" : (searching ? "加载更多搜索结果" : "加载更多关注的 UP"),
-                        systemImage: error != nil ? "arrow.clockwise" : "chevron.down"
-                    )
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 38)
-                    .background(Color(.secondarySystemGroupedBackground), in: Capsule())
-                    .overlay {
-                        Capsule().strokeBorder(Color(.separator).opacity(0.24), lineWidth: 0.5)
-                    }
+                    Label("重新加载", systemImage: "arrow.clockwise")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 38)
+                        .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                        .overlay {
+                            Capsule().strokeBorder(Color(.separator).opacity(0.24), lineWidth: 0.5)
+                        }
                 }
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity, minHeight: 44)
