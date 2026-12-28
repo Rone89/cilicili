@@ -17,6 +17,12 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
 
+### 动态详情页恢复 `.soft` 顶部滚动边缘并提交 GitHub PR（2026-12-28，2.3.1 Build 1327 · 分支 `feat/layout-margins-audit`）
+- **分支与基线**　在独立 worktree `.worktrees/layout-margins-audit`（分支 `feat/layout-margins-audit`，基于 `main` `3a9a68ee` / Build `1324`，接续 `cd9d7714` / Build `1326`）完成修改，6 项构建配置同步递进至 `2.3.1`（Build `1327`），推送远端并向 `main` 提交 PR（未合并）。
+- **已实现**　按用户指令在 `bili/Sources/Features/Dynamic/DynamicFeedCard.swift` 中恢复 `DynamicDetailDestination` 的 `.softTopScrollEdgeContainer()` 与 `DynamicDetailView` 的 `.scrollEdgeEffectStyle(.soft, for: .top)`，使动态详情页顶部继续采用柔和渐隐 `.soft` 滚动边缘（与 `DetailStickyAuthorPrincipalToolbar` 居中标题/头像及专栏详情页 `ArticleDetailView` 保持一致）。
+- **已验证**　改动文件 **0 新增编译告警 / 0 Swift 6 并发告警**，`git diff --check` 通过。在 `iPhone Duo`（iOS 27.1）串行回归 `AdaptiveLayoutAndPlayerIdentityTests`（41/41）、`DynamicInteractionAndDetailTests`（20/20）与 `DynamicRepostTests`（10/10）共 **71/71 通过（0 失败）**；此前 Build `1325` 已完成 15 套布局/详情/评论/TabBar/HIG 回归 249 项（248 通过、1 项 iPad 专用跳过）及 `iPad Pro 13-inch` 52/52 布局测试与截图核查。
+- **待验证**　本轮未重新编译安装真机（`RCe2027` 当前仍为 Build `1326`），Build `1327` 与 PR 合入验收待后续确认。
+
 ### 动态详情页顶部滚动边缘改为 `.automatic`（2026-12-28，2.3.1 Build 1326 · 分支 `feat/layout-margins-audit`）
 - **分支与基线**　在独立 worktree `.worktrees/layout-margins-audit`（分支 `feat/layout-margins-audit`，接续 `931a660d` / Build `1325`）完成修改与真机部署，6 项构建配置同步递进至 `2.3.1`（Build `1326`），仅做本地提交，未合入 `main` 或推送远端。
 - **已实现**　在 `bili/Sources/Features/Dynamic/DynamicFeedCard.swift` 中移除 `DynamicDetailDestination` 的 `.softTopScrollEdgeContainer()` 与 `DynamicDetailView` 的显式 `.scrollEdgeEffectStyle(.soft, for: .top)`，保留 `.nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)`，使动态详情页顶部统一使用系统 `.scrollEdgeEffectStyle(.automatic, for: .top)` 与 `.toolbarBackground(.hidden, for: .navigationBar)`（与首页/动态列表/直播/搜索主页面保持一致；`ArticleDetailView` 专栏详情页未改动）。
