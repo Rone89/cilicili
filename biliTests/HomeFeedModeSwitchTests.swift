@@ -242,5 +242,44 @@ final class HomeFeedModeSwitchTests: XCTestCase {
                 storedVisibleTabs: storedTabs, defaultHomePage: .recommend, visibleHomeOptions: all,
                 isPhoneIdiom: true),
             storedTabs)
+
+        // When Home is hidden or no longer the first tab, portrait stream does not suppress the bottom TabBar.
+        let reorderedTabs: [AppTab] = [.dynamic, .home, .mine, .search]
+        XCTAssertFalse(
+            RootDefaultPortraitStreamTabPolicy.hidesRootTabBar(
+                storedVisibleTabs: reorderedTabs, defaultHomePage: .portraitStream, visibleHomeOptions: all,
+                isPhoneIdiom: true))
+        XCTAssertEqual(
+            RootDefaultPortraitStreamTabPolicy.effectiveVisibleRootTabs(
+                storedVisibleTabs: reorderedTabs, defaultHomePage: .portraitStream, visibleHomeOptions: all,
+                isPhoneIdiom: true),
+            reorderedTabs)
+
+        let homeHiddenTabs: [AppTab] = [.dynamic, .mine, .search]
+        XCTAssertFalse(
+            RootDefaultPortraitStreamTabPolicy.hidesRootTabBar(
+                storedVisibleTabs: homeHiddenTabs, defaultHomePage: .portraitStream, visibleHomeOptions: all,
+                isPhoneIdiom: true))
+        XCTAssertEqual(
+            RootDefaultPortraitStreamTabPolicy.effectiveVisibleRootTabs(
+                storedVisibleTabs: homeHiddenTabs, defaultHomePage: .portraitStream, visibleHomeOptions: all,
+                isPhoneIdiom: true),
+            homeHiddenTabs)
+
+        // Hidden-page host and menu pages stay navigable when Home is hidden (including when Mine is also hidden).
+        XCTAssertEqual(RootDefaultPortraitStreamTabPolicy.hiddenPageHostTab(in: [.dynamic, .home, .mine]), .home)
+        XCTAssertEqual(RootDefaultPortraitStreamTabPolicy.hiddenPageHostTab(in: [.dynamic, .mine, .search]), .dynamic)
+        XCTAssertEqual(
+            RootDefaultPortraitStreamTabPolicy.switcherPages(hostTab: .dynamic, hiddenPages: [.home]),
+            [.home, .dynamic])
+        XCTAssertEqual(
+            RootDefaultPortraitStreamTabPolicy.switcherPages(hostTab: .dynamic, hiddenPages: [.home, .mine]),
+            [.home, .dynamic, .mine])
+        XCTAssertEqual(
+            RootDefaultPortraitStreamTabPolicy.homeMenuRootPages(hostTab: .dynamic, hiddenPages: [.home, .mine]),
+            [.dynamic, .mine])
+        XCTAssertEqual(
+            RootDefaultPortraitStreamTabPolicy.homeMenuRootPages(hostTab: .home, hiddenPages: [.mine]),
+            [.mine])
     }
 }

@@ -110,11 +110,11 @@ struct RootTabView: View {
     @StateObject var searchBottomAccessoryStore = SearchBottomAccessoryStore()
     @State var hostedRootTabs: [AppTab]?
     @State var openedHiddenRootPage = false
-    @State var selectedTab = Self.initialTab == .live ? .home : Self.initialTab.appTab
+    @State var selectedTab = Self.initialSelectedTab()
     @State var homePageSelection: HomePageSelection =
         Self.initialTab == .live
         ? .live
-        : (Self.initialTab.appTab == .home ? Self.initialBaseHomeSelection() : .feed(.recommend))
+        : Self.initialBaseHomeSelection()
     @State var rootTabScrollRequests: [AppTab: RootTabScrollRequest] = [:]
     @State var homeNavigationPath = NavigationPath()
     @State var searchNavigationPath = NavigationPath()
@@ -302,7 +302,7 @@ struct RootTabView: View {
                 \.bottomScrollEdgeBlurEnabled, rootSettings.bottomScrollEdgeBlurEnabled
             ).environment(
                 \.visibleRootTabs, visibleRootTabs
-            ).environment(\.hiddenRootMenuPages, hiddenRootPages).environment(
+            ).environment(\.hiddenRootMenuPages, homeMenuRootPages).environment(
                 \.visibleHomePageOptions, rootSettings.visibleHomePageOptions
             ).environment(
                 \.defaultHomePageOption, rootSettings.defaultHomePageOption
@@ -436,10 +436,10 @@ struct RootTabView: View {
         let rootSettings = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
         let appTintColor = rootSettings.appTintColor
         let showsTabBarLabels = rootSettings.showsTabBarLabels
-        let usesBottomFloatingTabBar = usesBottomCompactTabBarOnPad && displayedRootTabs != [.home]
+        let usesBottomFloatingTabBar = usesBottomCompactTabBarOnPad && displayedRootTabs.count > 1
         return Group {
-            if displayedRootTabs == [.home] {
-                rootTabSlot(.home).tint(appTintColor)
+            if displayedRootTabs.count == 1, let singleTab = displayedRootTabs.first {
+                rootTabSlot(singleTab).tint(appTintColor)
             } else {
                 TabView(selection: tabSelection) {
                     ForEach(displayedRootTabs.filter { $0 != .search }) { tab in
@@ -499,9 +499,14 @@ struct RootTabView: View {
             .tabBarMinimizeBehavior(runtimeSettings.minimizesTabBarOnScroll ? .onScrollDown : .never)
     }
     private func rootTabSlot(_ tab: AppTab) -> some View {
-        let page = tab == .home && isShowingHiddenRootPage ? selectedTab : tab
+        let hostTab = hiddenRootPageHostTab
+        let page = tab == hostTab && isShowingHiddenRootPage ? selectedTab : tab
+        let isHostingHiddenPage = page != tab
+        let showsPageSwitcher =
+            isHostingHiddenPage || (tab == hostTab && tab != .home && !hiddenRootPages.isEmpty)
         return rootTabNavigationStack(
-            for: page, detailPath: rootNavigationPathBinding(for: page), showsPageSwitcher: page != tab
+            for: page, slotTab: tab, detailPath: rootNavigationPathBinding(for: page),
+            showsPageSwitcher: showsPageSwitcher, isHostingHiddenPage: isHostingHiddenPage
         ).id(page)
     }
     private func attachRootDestinations<Content: View>(
@@ -562,7 +567,8 @@ struct RootTabView: View {
         ).dynamicDetailDestinations(path: detailPath, api: dependencies.api)
     }
     @ViewBuilder private func rootTabNavigationStack(
-        for tab: AppTab, detailPath: Binding<NavigationPath>, showsPageSwitcher: Bool
+        for tab: AppTab, slotTab: AppTab, detailPath: Binding<NavigationPath>, showsPageSwitcher: Bool,
+        isHostingHiddenPage: Bool
     ) -> some View {
         let rootSettings = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
         let disablesDuoVerticalBar =
@@ -593,7 +599,7 @@ struct RootTabView: View {
                     showsPageSwitcher
                         ? RootHiddenPageSwitcher(
                             currentPage: tab,
-                            pages: [.home] + hiddenRootPages,
+                            pages: hiddenPageSwitcherPages,
                             homeOptions: HomePageOption.homeMenuOptions(
                                 from: rootSettings.visibleHomePageOptions, allowsPortraitStream: true),
                             onSelect: { selectRootPageFromMenu($0) },
@@ -609,8 +615,8 @@ struct RootTabView: View {
             isDetailPresented: !detailPath.wrappedValue.isEmpty, hidesRootTabBar: visibleRootTabs.count == 1,
             tabBarColorScheme: navigationBarColorScheme,
             displayedTabs: displayedRootTabs, showsTabBarLabels: rootSettings.showsTabBarLabels,
-            onRootTabTap: selectedTab == tab ? { tabSelection.wrappedValue = showsPageSwitcher ? .home : tab } : nil,
-            capturesSelectedTabTap: showsPageSwitcher, isSearchTab: false
+            onRootTabTap: selectedTab == tab ? { tabSelection.wrappedValue = slotTab } : nil,
+            capturesSelectedTabTap: isHostingHiddenPage, isSearchTab: false
         ).navigationHistoryStack(path: detailPath, rootTitle: tab.title).nativeBottomScrollEdgeBlur()
     }
     private func searchRootTabNavigationStack(detailPath: Binding<NavigationPath>) -> some View {
@@ -720,7 +726,7 @@ struct RootTabView: View {
                 holder: searchViewModelHolder, accessoryStore: searchBottomAccessoryStore,
                 searchText: rootSearchQueryBinding, isSearchFocused: $isRootSearchFocused,
                 activationRequestID: rootSearchActivationRequestID,
-                usesTabBarSearchIntegration: displayedRootTabs.contains(.search), onSubmit: submitRootSearch)
+                usesTabBarSearchIntegration: false, onSubmit: submitRootSearch)
         }
     }
     @ViewBuilder private func rootAccountLibraryTabContent(kind: AccountLibraryKind) -> some View {
@@ -889,7 +895,7 @@ struct RootTabView: View {
             }
         }
         if selectedTab != .home {
-            selectAvailableRootTab(.home)
+            selectRootPageFromMenu(.home)
         }
     }
     func selectRootPageFromPortraitFeed(_ tab: AppTab) {
@@ -911,7 +917,7 @@ struct RootTabView: View {
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
-                openedHiddenRootPage = false
+                openedHiddenRootPage = !visibleRootTabs.contains(.home)
                 selectedTab = .home
             }
             DispatchQueue.main.async {

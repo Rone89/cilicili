@@ -3089,6 +3089,57 @@ import XCTest
             }
         }
     }
+    func testHidingHomeTabStartsOnFirstVisibleBottomTab() async throws {
+        let defaultsKey = "cc.bili.display.visibleRootTabs.v1"
+        let savedVisibleTabs = UserDefaults.standard.object(forKey: defaultsKey)
+        UserDefaults.standard.set(["dynamic", "mine", "search"], forKey: defaultsKey)
+        defer {
+            if let savedVisibleTabs {
+                UserDefaults.standard.set(savedVisibleTabs, forKey: defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: defaultsKey)
+            }
+        }
+        let deps = AppDependencies()
+        XCTAssertEqual(deps.libraryStore.visibleRootTabs, [.dynamic, .mine, .search])
+        let rootView = RootTabView().nativeBottomScrollEdgeBlur().environmentObject(deps).environmentObject(
+            deps.sessionStore
+        ).environmentObject(deps.libraryStore).environment(deps.libraryStore).environmentObject(deps.homeRecommendDiagnosticsStore)
+        let window = try makeHostedWindow(rootView: rootView)
+        defer { tearDownWindow(window) }
+        await waitUntil(timeout: 3.0) { self.findTabBarController(in: window.rootViewController) != nil }
+        try await Task.sleep(for: .milliseconds(400))
+        let tbc = try XCTUnwrap(findTabBarController(in: window.rootViewController))
+        XCTAssertEqual(tbc.tabs.count, 3)
+        XCTAssertEqual(tbc.selectedIndex, 0)
+        XCTAssertFalse(tbc.isTabBarHidden)
+        XCTAssertFalse(tbc.tabs.contains { $0.title == AppTab.home.title || $0.accessibilityLabel == AppTab.home.title })
+    }
+    func testReorderedTabsWithHomeSecondStartsOnFirstVisibleTab() async throws {
+        let defaultsKey = "cc.bili.display.visibleRootTabs.v1"
+        let savedVisibleTabs = UserDefaults.standard.object(forKey: defaultsKey)
+        UserDefaults.standard.set(["dynamic", "home", "mine", "search"], forKey: defaultsKey)
+        defer {
+            if let savedVisibleTabs {
+                UserDefaults.standard.set(savedVisibleTabs, forKey: defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: defaultsKey)
+            }
+        }
+        let deps = AppDependencies()
+        XCTAssertEqual(deps.libraryStore.visibleRootTabs, [.dynamic, .home, .mine, .search])
+        let rootView = RootTabView().nativeBottomScrollEdgeBlur().environmentObject(deps).environmentObject(
+            deps.sessionStore
+        ).environmentObject(deps.libraryStore).environment(deps.libraryStore).environmentObject(deps.homeRecommendDiagnosticsStore)
+        let window = try makeHostedWindow(rootView: rootView)
+        defer { tearDownWindow(window) }
+        await waitUntil(timeout: 3.0) { self.findTabBarController(in: window.rootViewController) != nil }
+        try await Task.sleep(for: .milliseconds(400))
+        let tbc = try XCTUnwrap(findTabBarController(in: window.rootViewController))
+        XCTAssertEqual(tbc.tabs.count, 4)
+        XCTAssertEqual(tbc.selectedIndex, 0)
+        XCTAssertFalse(tbc.isTabBarHidden)
+    }
     private final class ImmediateDetailDriver: ObservableObject { @Published var path: [String] = [] }
     private struct ImmediateDetailTestHost: View {
         @ObservedObject var driver: ImmediateDetailDriver

@@ -125,14 +125,18 @@ nonisolated enum DefaultPortraitStreamLaunchPolicy {
 }
 
 nonisolated enum RootDefaultPortraitStreamTabPolicy {
-    /// When the Home default page is set to 「视频流」 on iPhone, hide the bottom TabBar across all root pages
-    /// and surface all root pages in the unified top-left switcher menu.
+    /// When Home is the first root tab and its default page is set to 「视频流」 on iPhone, hide the bottom TabBar
+    /// across all root pages and surface all root pages in the unified top-left switcher menu.
     static func hidesRootTabBar(
+        storedVisibleTabs: [AppTab] = AppTab.defaultVisibleTabs,
         defaultHomePage: HomePageOption,
         visibleHomeOptions: [HomePageOption],
         isPhoneIdiom: Bool
     ) -> Bool {
-        isPhoneIdiom && defaultHomePage == .portraitStream && visibleHomeOptions.contains(.portraitStream)
+        isPhoneIdiom
+            && AppTab.normalizedVisibleTabs(storedVisibleTabs).first == .home
+            && defaultHomePage == .portraitStream
+            && visibleHomeOptions.contains(.portraitStream)
     }
 
     static func effectiveVisibleRootTabs(
@@ -142,6 +146,7 @@ nonisolated enum RootDefaultPortraitStreamTabPolicy {
         isPhoneIdiom: Bool
     ) -> [AppTab] {
         if hidesRootTabBar(
+            storedVisibleTabs: storedVisibleTabs,
             defaultHomePage: defaultHomePage, visibleHomeOptions: visibleHomeOptions, isPhoneIdiom: isPhoneIdiom)
         {
             return [.home]
@@ -149,7 +154,13 @@ nonisolated enum RootDefaultPortraitStreamTabPolicy {
         return storedVisibleTabs
     }
 
-    /// Non-home root pages displayed in the top-left switcher menu (all default hidden root pages plus any extra
+    /// The visible root tab slot that hosts hidden root pages opened from the top-left switcher menu.
+    static func hiddenPageHostTab(in displayedTabs: [AppTab]) -> AppTab {
+        if displayedTabs.contains(.home) { return .home }
+        return displayedTabs.first ?? .home
+    }
+
+    /// Root pages displayed in the top-left switcher menu (all default hidden root pages plus any extra
     /// tabs the user previously enabled on the bottom TabBar when suppressed).
     static func menuRootPages(storedVisibleTabs: [AppTab], effectiveVisibleTabs: [AppTab]) -> [AppTab] {
         var result = AppTab.hiddenDefaultRootPages(visibleTabs: effectiveVisibleTabs)
@@ -162,6 +173,33 @@ nonisolated enum RootDefaultPortraitStreamTabPolicy {
                     result.append(tab)
                 }
             }
+        }
+        return result
+    }
+
+    /// Pages listed inside `RootHiddenPageTitleSwitcherMenu` (non-home pages plus `.home` when represented via Home options).
+    static func switcherPages(hostTab: AppTab, hiddenPages: [AppTab]) -> [AppTab] {
+        var result: [AppTab] = []
+        if hostTab == .home || hiddenPages.contains(.home) {
+            result.append(.home)
+        }
+        if hostTab != .home {
+            result.append(hostTab)
+        }
+        for page in hiddenPages where !result.contains(page) {
+            result.append(page)
+        }
+        return result
+    }
+
+    /// Non-home root pages listed below Home options inside `HomeTitleSwitcherMenu` and `PortraitFeedHomeSwitcherMenu`.
+    static func homeMenuRootPages(hostTab: AppTab, hiddenPages: [AppTab]) -> [AppTab] {
+        var result: [AppTab] = []
+        if hostTab != .home {
+            result.append(hostTab)
+        }
+        for page in hiddenPages where page != .home && !result.contains(page) {
+            result.append(page)
         }
         return result
     }

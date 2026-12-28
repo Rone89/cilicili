@@ -60,7 +60,7 @@ nonisolated enum AppTab: String, CaseIterable, Codable, Identifiable, Hashable, 
         AppTabBarIconRenderer.image(for: self, isSelected: isSelected, showsLabel: showsLabel)
     }
     static let maxVisibleTabCount = 5
-    var canHideFromRootTabBar: Bool { self != .home && participatesInRootTabVisibilitySettings }
+    var canHideFromRootTabBar: Bool { participatesInRootTabVisibilitySettings }
     var canReorderInRootTabBar: Bool { self != .search && participatesInRootTabVisibilitySettings }
     var participatesInRootTabVisibilitySettings: Bool { self != .live }
     static let defaultVisibleTabs: [AppTab] = [.home, .dynamic, .mine, .search]
@@ -83,16 +83,10 @@ nonisolated enum AppTab: String, CaseIterable, Codable, Identifiable, Hashable, 
             }
             if seen.insert(tab).inserted { ordered.append(tab) }
         }
-        if !seen.contains(.home) {
-            ordered.insert(.home, at: 0)
-        }
-        let maxNonSearchCount = max(1, maxVisibleTabCount - (includesSearch ? 1 : 0))
+        let maxNonSearchCount = max(0, maxVisibleTabCount - (includesSearch ? 1 : 0))
         var result = Array(ordered.prefix(maxNonSearchCount))
-        if !result.contains(.home) {
-            result[result.count - 1] = .home
-        }
         if includesSearch { result.append(.search) }
-        return result
+        return result.isEmpty ? defaultVisibleTabs : result
     }
 }
 
@@ -417,6 +411,19 @@ private struct DuoInnerFullscreenDestinationWrapper<Content: View>: View {
 
 enum RootTab: String, Hashable {
     case home, search, dynamic, favorites, messages, watchLater, history, live, mine
+    init(appTab: AppTab) {
+        switch appTab {
+        case .home: self = .home
+        case .search: self = .search
+        case .dynamic: self = .dynamic
+        case .favorites: self = .favorites
+        case .messages: self = .messages
+        case .watchLater: self = .watchLater
+        case .history: self = .history
+        case .live: self = .live
+        case .mine: self = .mine
+        }
+    }
     init?(argumentValue: String) {
         let normalized = argumentValue.lowercased()
         if normalized == "watchlater" {
@@ -444,13 +451,43 @@ enum RootTab: String, Hashable {
 }
 
 extension RootTabView {
-    static var initialTab: RootTab {
-        if argumentValue(after: "--start-live-room") != nil { return .live }
-        if let value = argumentValue(after: "--start-tab"), let tab = RootTab(argumentValue: value) { return tab }
-        return .home
+    static func initialVisibleRootTabs(
+        userDefaults: UserDefaults = .standard,
+        isPhoneIdiom: Bool = UIDevice.current.userInterfaceIdiom == .phone
+    ) -> [AppTab] {
+        let storedTabs = LibraryStore.storedVisibleRootTabs(userDefaults: userDefaults)
+        let visibleHomeOptions = LibraryStore.storedVisibleHomePageOptions(userDefaults: userDefaults)
+        let defaultHomePage = LibraryStore.storedDefaultHomePageOption(userDefaults: userDefaults)
+        return RootDefaultPortraitStreamTabPolicy.effectiveVisibleRootTabs(
+            storedVisibleTabs: storedTabs,
+            defaultHomePage: defaultHomePage,
+            visibleHomeOptions: visibleHomeOptions,
+            isPhoneIdiom: isPhoneIdiom)
     }
-    nonisolated static func argumentValue(after flag: String) -> String? {
-        let arguments = ProcessInfo.processInfo.arguments
+    static func resolvedInitialTab(
+        arguments: [String] = ProcessInfo.processInfo.arguments,
+        visibleRootTabs: [AppTab] = initialVisibleRootTabs()
+    ) -> RootTab {
+        if argumentValue(after: "--start-live-room", in: arguments) != nil { return .live }
+        if let value = argumentValue(after: "--start-tab", in: arguments), let tab = RootTab(argumentValue: value) {
+            return tab
+        }
+        return RootTab(appTab: visibleRootTabs.first ?? .home)
+    }
+    static func initialSelectedTab(
+        arguments: [String] = ProcessInfo.processInfo.arguments,
+        visibleRootTabs: [AppTab] = initialVisibleRootTabs()
+    ) -> AppTab {
+        let tab = resolvedInitialTab(arguments: arguments, visibleRootTabs: visibleRootTabs)
+        if tab == .live {
+            return visibleRootTabs.contains(.home) ? .home : (visibleRootTabs.first ?? .home)
+        }
+        return tab.appTab
+    }
+    static var initialTab: RootTab { resolvedInitialTab() }
+    nonisolated static func argumentValue(
+        after flag: String, in arguments: [String] = ProcessInfo.processInfo.arguments
+    ) -> String? {
         guard let index = arguments.firstIndex(of: flag) else { return nil }
         let valueIndex = arguments.index(after: index)
         guard arguments.indices.contains(valueIndex) else { return nil }
@@ -470,9 +507,20 @@ extension RootTabView {
             areaName: nil, parentAreaName: nil, liveStatus: 1)
     }
     nonisolated static func seedUploader(mid: Int) -> VideoOwner { VideoOwner(mid: mid, name: "用户主页", face: nil) }
+    var hiddenRootPageHostTab: AppTab {
+        RootDefaultPortraitStreamTabPolicy.hiddenPageHostTab(in: displayedRootTabs)
+    }
+    var homeMenuRootPages: [AppTab] {
+        RootDefaultPortraitStreamTabPolicy.homeMenuRootPages(
+            hostTab: hiddenRootPageHostTab, hiddenPages: hiddenRootPages)
+    }
+    var hiddenPageSwitcherPages: [AppTab] {
+        RootDefaultPortraitStreamTabPolicy.switcherPages(
+            hostTab: hiddenRootPageHostTab, hiddenPages: hiddenRootPages)
+    }
     var tabSelection: Binding<AppTab> {
         Binding(
-            get: { isShowingHiddenRootPage ? .home : selectedTab },
+            get: { isShowingHiddenRootPage ? hiddenRootPageHostTab : selectedTab },
             set: { tab in
                 guard tab != selectedTab else {
                     guard activeRootNavigationPathIsEmpty else { return }
@@ -488,7 +536,7 @@ extension RootTabView {
         selectedTab = isAvailableRootTab(tab) ? tab : fallbackRootTab(for: tab)
     }
     func selectRootPageFromMenu(_ tab: AppTab) {
-        guard tab == .home || tab.canHideFromRootTabBar else { return }
+        guard tab.canHideFromRootTabBar else { return }
         openedHiddenRootPage = !visibleRootTabs.contains(tab)
         selectedTab = tab
     }
@@ -496,6 +544,7 @@ extension RootTabView {
     var hidesRootTabBarForDefaultPortraitStream: Bool {
         let snapshot = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
         return RootDefaultPortraitStreamTabPolicy.hidesRootTabBar(
+            storedVisibleTabs: snapshot.visibleRootTabs,
             defaultHomePage: snapshot.defaultHomePageOption,
             visibleHomeOptions: snapshot.visibleHomePageOptions,
             isPhoneIdiom: UIDevice.current.userInterfaceIdiom == .phone)
@@ -536,8 +585,6 @@ extension RootTabView {
     func isAvailableRootTab(_ tab: AppTab) -> Bool { visibleRootTabs.contains(tab) }
     func fallbackRootTab(for _: AppTab, visibleTabs: [AppTab]? = nil) -> AppTab {
         let tabs = visibleTabs ?? visibleRootTabs
-        if tabs.contains(.home) { return .home }
-        if tabs.contains(.mine) { return .mine }
         return tabs.first ?? .home
     }
 }
