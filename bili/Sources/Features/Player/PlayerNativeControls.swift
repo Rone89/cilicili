@@ -146,6 +146,7 @@ private struct PlayerBottomEdgeButtonRowInsetsKey: EnvironmentKey {
 }
 private struct PlayerScrubProgressOnlyActiveKey: EnvironmentKey { static let defaultValue = false }
 private struct PlayerShowsControlButtonRowKey: EnvironmentKey { static let defaultValue = true }
+private struct PlayerControlsAcceptHitTestingKey: EnvironmentKey { static let defaultValue = true }
 
 extension EnvironmentValues {
     var playerNativeControlMetrics: PlayerNativeControlMetrics {
@@ -163,6 +164,10 @@ extension EnvironmentValues {
     var playerShowsControlButtonRow: Bool {
         get { self[PlayerShowsControlButtonRowKey.self] }
         set { self[PlayerShowsControlButtonRowKey.self] = newValue }
+    }
+    var playerControlsAcceptHitTesting: Bool {
+        get { self[PlayerControlsAcceptHitTestingKey.self] }
+        set { self[PlayerControlsAcceptHitTestingKey.self] = newValue }
     }
 }
 
@@ -627,7 +632,34 @@ private struct PlayerNativeProgressScrubbingState {
     }
 }
 
+/// Zero-cost transparent marker view placed behind interactive horizontal controls (such as the progress slider)
+/// so full-width `interactiveContentPopGestureRecognizer` excludes their exact frame without interfering with SwiftUI hit-testing.
+final class PlayerSystemBackExclusionRegionView: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
+private struct PlayerSystemBackExclusionRegionHost: UIViewRepresentable {
+    let isActive: Bool
+    func makeUIView(context _: Context) -> PlayerSystemBackExclusionRegionView {
+        let view = PlayerSystemBackExclusionRegionView()
+        view.isHidden = !isActive
+        return view
+    }
+    func updateUIView(_ uiView: PlayerSystemBackExclusionRegionView, context _: Context) {
+        uiView.isHidden = !isActive
+    }
+}
+
 private struct PlayerNativeProgressGestureCaptureLayer: View {
+    @Environment(\.playerControlsAcceptHitTesting) private var controlsAcceptHitTesting
     private struct FineScrubSession {
         var anchorProgress: Double
         var anchorX, startY: CGFloat
@@ -642,7 +674,10 @@ private struct PlayerNativeProgressGestureCaptureLayer: View {
     @State private var activeFineScrubSession: FineScrubSession?
     var body: some View {
         GeometryReader { proxy in
-            Color.clear.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0).onChanged { value in
+            Color.clear
+                .background(PlayerSystemBackExclusionRegionHost(isActive: isEnabled && controlsAcceptHitTesting))
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                     if isEnabled { onScrubChanged(resolvedScrubChangedProgress(for: value, width: proxy.size.width)) }
                 }.onEnded { value in
                     if isEnabled {

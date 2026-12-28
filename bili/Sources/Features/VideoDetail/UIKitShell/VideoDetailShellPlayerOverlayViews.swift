@@ -459,7 +459,9 @@ struct SurfaceOnlyPlayerOverlayRoot: View {
                             onLockedSingleTap: { screenLockModel.toggleUnlockButtonVisibility() },
                             onRequestFullscreen: renderContext.configuration.onRequestFullscreen,
                             onExitFullscreen: renderContext.configuration.onExitFullscreen,
-                            portraitFeedGestures: portraitFeedGestures
+                            portraitFeedGestures: portraitFeedGestures,
+                            isPortraitFeedActive: isPortraitFeedChromeActive,
+                            isLandscapeFullscreen: isLandscape || fullscreenMode?.isLandscape == true
                         ).zIndex(1)
                         BiliPlayerSurfaceOverlayLayer(
                             state: surfaceOverlayChromeState(

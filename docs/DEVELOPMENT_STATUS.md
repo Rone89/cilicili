@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前版本 `2.3.1`（Build `1328`，已合入 PR #109、#110 并同步 `origin/main`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1329`，`origin/main` 同步至 Build `1328` `c040dcd6`）
 - **最新已发布版本**：`2.3.1`（Build `1324`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.1
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
+
+### 竖屏视频流与竖屏播放模式原生右滑返回开关（2026-12-29，2.3.1 Build 1329 · 本地 `main`）
+- **分支与基线**　在 `main`（接续 `80aa6fde`）完成功能开发与编译验证，6 项构建配置同步递进至 `2.3.1`（Build `1329`），保持本地未推送。
+- **已实现**　① **设置项、持久化与备份搜索**（`LibraryStore+Keys.swift`、`LibraryStore+Playback.swift`、`LibraryStore.swift`、`LibraryStore+Persistence.swift`、`MinePlaybackSettingsView.swift`、`MineView.swift`）：新增 `portraitNativeSwipeBackEnabled`（持久化键 `cc.bili.playback.portraitNativeSwipeBackEnabled.v1`，**默认开启**，自动纳入设置备份），在「播放设置 → 手势与播放参数」新增「竖屏原生右滑返回」开关并加入设置搜索目录；② **手势策略与画面横滑屏蔽**（`BiliPlayerSurfaceGestureLayer.swift`、`VideoDetailShellPlayerOverlayViews.swift`）：新增纯策略 `PlayerPortraitNativeSwipeBackPolicy`，开启时仅在竖屏视频流与竖屏播放模式下屏蔽画面左右滑调进度并令 `panGesture` 在横向拖动时立即让渡（纵向滑切视频、亮度/音量、三分手势、长按倍速、双击暂停、双指全屏不受影响），**经典视频详情页与横屏全屏保持原有行为不变**；③ **iOS 原生全屏右滑返回与底部控件保护**（`VideoDetailRotationBridgeViewController.swift`、`PlayerNativeControls.swift`、`BiliPlayerSurfaceOverlayLayer.swift`）：竖屏模式下开启开关时同时放行 `interactivePopGestureRecognizer` 与 `interactiveContentPopGestureRecognizer`（后者校验右滑方向），新增零开销透明标记 `PlayerSystemBackExclusionRegionView` 与 `playerControlsAcceptHitTesting` 环境值，自动排除可见底部进度条热区、联合投稿横向 `UIScrollView` 与 `UIControl` 防止误触返回；④ 在 `biliTests/PortraitPlaybackModeTests.swift` 新增 4 项单测覆盖默认值/持久化/搜索、策略矩阵、手势协调器拦截与 `VideoDetailRotationBridgeViewController` 开关切换。
+- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，全部改动文件 **0 新增告警 / 0 错误**），`git diff --check` 通过。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），尚未在模拟器运行单测；尚未构建安装真机 `RCe2027`（真机当前为 Build `1328`），待后续按需安装真机实测竖屏流/竖屏播放全屏右滑返回、底部进度条拖动与联合投稿横滑条手感。
 
 ### 合入 PR #109 与 PR #110 并同步推送至 GitHub `main`（2026-12-29，2.3.1 Build 1328 · 已合入 `main` 并推送 GitHub，已安装真机）
 - **分支与合并**　在 `main`（基线 `origin/main` `3a9a68ee`）按用户指令依次以 `--no-ff` 合入 PR #109（`feat/optional-home-root-tab` `e75b9497`，合并提交 `962199e6`）与 PR #110（`feat/layout-margins-audit` `a4fc8c3e`，合并提交 `db5bcfd7`），解决 `bili.xcodeproj/project.pbxproj` 与 `docs/DEVELOPMENT_STATUS.md` 两处常规冲突（共用源码 `HomeView.swift` 无冲突自动合并），将 6 项构建配置同步递进至 `2.3.1`（Build `1328`），并推送至 `origin/main`（`c040dcd6`）同步将 PR #109 与 PR #110 标记为 `MERGED`。

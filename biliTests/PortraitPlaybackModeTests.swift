@@ -2067,6 +2067,219 @@ final class PortraitPlaybackModeTests: XCTestCase {
         XCTAssertEqual(tabBar.overrideUserInterfaceStyle, .dark)
         XCTAssertEqual(tabBar.traitCollection.userInterfaceStyle, .dark)
     }
+
+    @MainActor
+    func testPortraitNativeSwipeBackSettingDefaultsEnabledPersistsAndIsSearchable() {
+        let suiteName = "PortraitNativeSwipeBackTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = LibraryStore(userDefaults: defaults)
+        XCTAssertTrue(store.portraitNativeSwipeBackEnabled, "竖屏原生右滑返回默认应处于开启状态")
+
+        store.setPortraitNativeSwipeBackEnabled(false)
+        XCTAssertFalse(store.portraitNativeSwipeBackEnabled)
+        XCTAssertEqual(defaults.object(forKey: LibraryStore.portraitNativeSwipeBackEnabledKey) as? Bool, false)
+
+        let reloadedOff = LibraryStore(userDefaults: defaults)
+        XCTAssertFalse(reloadedOff.portraitNativeSwipeBackEnabled)
+
+        reloadedOff.setPortraitNativeSwipeBackEnabled(true)
+        let reloadedOn = LibraryStore(userDefaults: defaults)
+        XCTAssertTrue(reloadedOn.portraitNativeSwipeBackEnabled)
+
+        let matchesByTitle = MineSearchCatalog.search("竖屏原生右滑返回")
+        XCTAssertTrue(matchesByTitle.contains { $0.route == .playbackSettings })
+        let matchesByKeyword = MineSearchCatalog.search("屏蔽左右滑调进度")
+        XCTAssertTrue(matchesByKeyword.contains { $0.route == .playbackSettings })
+    }
+
+    func testPortraitNativeSwipeBackPolicyMatrix() {
+        // Horizontal surface seek matrix:
+        // Only upright portrait stream / portrait playback disables horizontal surface seek when enabled.
+        XCTAssertFalse(
+            PlayerPortraitNativeSwipeBackPolicy.allowsHorizontalSurfaceSeek(
+                isPortraitFeedActive: true, isLandscapeFullscreen: false, nativeSwipeBackEnabled: true))
+        XCTAssertTrue(
+            PlayerPortraitNativeSwipeBackPolicy.allowsHorizontalSurfaceSeek(
+                isPortraitFeedActive: true, isLandscapeFullscreen: false, nativeSwipeBackEnabled: false))
+        XCTAssertTrue(
+            PlayerPortraitNativeSwipeBackPolicy.allowsHorizontalSurfaceSeek(
+                isPortraitFeedActive: true, isLandscapeFullscreen: true, nativeSwipeBackEnabled: true))
+        XCTAssertTrue(
+            PlayerPortraitNativeSwipeBackPolicy.allowsHorizontalSurfaceSeek(
+                isPortraitFeedActive: false, isLandscapeFullscreen: false, nativeSwipeBackEnabled: true))
+
+        // Portrait system back gesture matrix:
+        XCTAssertTrue(
+            PlayerPortraitNativeSwipeBackPolicy.allowsPortraitSystemBackGesture(
+                isEdgeBackGesture: true, isContentBackGesture: false, nativeSwipeBackEnabled: false))
+        XCTAssertFalse(
+            PlayerPortraitNativeSwipeBackPolicy.allowsPortraitSystemBackGesture(
+                isEdgeBackGesture: false, isContentBackGesture: true, nativeSwipeBackEnabled: false))
+        XCTAssertTrue(
+            PlayerPortraitNativeSwipeBackPolicy.allowsPortraitSystemBackGesture(
+                isEdgeBackGesture: false, isContentBackGesture: true, nativeSwipeBackEnabled: true))
+
+        // Full-width content pop direction validation: right-swipe allowed, left/vertical rejected.
+        XCTAssertTrue(
+            PlayerPortraitNativeSwipeBackPolicy.shouldBeginPortraitSystemBackGesture(
+                isEdgeBackGesture: false, isContentBackGesture: true, nativeSwipeBackEnabled: true,
+                velocity: CGPoint(x: 340, y: 20), translation: CGPoint(x: 24, y: 2)))
+        XCTAssertFalse(
+            PlayerPortraitNativeSwipeBackPolicy.shouldBeginPortraitSystemBackGesture(
+                isEdgeBackGesture: false, isContentBackGesture: true, nativeSwipeBackEnabled: true,
+                velocity: CGPoint(x: -340, y: 20), translation: CGPoint(x: -24, y: 2)))
+        XCTAssertFalse(
+            PlayerPortraitNativeSwipeBackPolicy.shouldBeginPortraitSystemBackGesture(
+                isEdgeBackGesture: false, isContentBackGesture: true, nativeSwipeBackEnabled: true,
+                velocity: CGPoint(x: 20, y: -360), translation: CGPoint(x: 2, y: -28)))
+
+        // Surface pan recognizer yields horizontal drags when horizontal seek is disabled, keeping vertical drags active.
+        XCTAssertFalse(
+            PlayerPortraitNativeSwipeBackPolicy.shouldBeginSurfacePan(
+                velocity: CGPoint(x: 260, y: 15), translation: CGPoint(x: 20, y: 1), allowsHorizontalSeek: false))
+        XCTAssertFalse(
+            PlayerPortraitNativeSwipeBackPolicy.shouldBeginSurfacePan(
+                velocity: CGPoint(x: -260, y: 15), translation: CGPoint(x: -20, y: 1), allowsHorizontalSeek: false))
+        XCTAssertTrue(
+            PlayerPortraitNativeSwipeBackPolicy.shouldBeginSurfacePan(
+                velocity: CGPoint(x: 15, y: -260), translation: CGPoint(x: 1, y: -20), allowsHorizontalSeek: false))
+        XCTAssertTrue(
+            PlayerPortraitNativeSwipeBackPolicy.shouldBeginSurfacePan(
+                velocity: CGPoint(x: 260, y: 15), translation: CGPoint(x: 20, y: 1), allowsHorizontalSeek: true))
+    }
+
+    @MainActor
+    func testSurfaceGestureCoordinatorBlocksHorizontalSeekWhenPortraitNativeSwipeBackEnabled() {
+        let clock = PlayerPlaybackClock()
+        var seekStartCount = 0
+
+        let disabledSeekOverlay = BiliPlayerUIKitSurfaceGestureOverlay(
+            clock: clock, durationHint: 120, canSeek: true, allowsDoubleTapPlaybackToggle: true,
+            onSingleTap: {}, onDoubleTap: {}, onBeginSpeedBoost: { false }, onUpdateSpeedBoost: { _, _ in },
+            onEndSpeedBoost: { _ in },
+            onHorizontalSeekStart: { _ in seekStartCount += 1 },
+            onHorizontalSeekChanged: { _, _ in },
+            onHorizontalSeekEnded: { _ in },
+            onHorizontalSeekCancelled: {},
+            onHorizontalSeekCancelPendingChanged: { _ in },
+            threeZoneVerticalGestureEnabled: false, pinchFullscreenGestureEnabled: false, isFullscreenActive: true,
+            onRequestFullscreen: nil, onExitFullscreen: nil,
+            systemValueProvider: { _ in 0.5 },
+            onVerticalAdjustmentBegan: { _, _ in }, onVerticalAdjustmentChanged: { _, _ in },
+            onVerticalAdjustmentEnded: {},
+            portraitFeedPaging: nil,
+            allowsHorizontalSurfaceSeek: false,
+            isPortraitFeedActive: true)
+
+        let view = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let coordinator = disabledSeekOverlay.makeCoordinator()
+        coordinator.install(on: view)
+        coordinator.debugRecordPanTouchBegan(at: CGPoint(x: 195, y: 420))
+
+        XCTAssertFalse(
+            coordinator.debugShouldBeginPan(
+                fallbackLocation: CGPoint(x: 195, y: 420),
+                velocity: CGPoint(x: 320, y: 12),
+                translation: CGPoint(x: 24, y: 1),
+                in: view),
+            "开启竖屏原生右滑返回后，画面 panGesture 应拒绝横向滑动以让渡给系统右滑返回")
+        XCTAssertTrue(
+            coordinator.debugShouldBeginPan(
+                fallbackLocation: CGPoint(x: 195, y: 420),
+                velocity: CGPoint(x: 12, y: -320),
+                translation: CGPoint(x: 1, y: -24),
+                in: view),
+            "开启竖屏原生右滑返回后，画面纵向滑动仍应正常生效")
+
+        coordinator.debugSimulatePan(
+            state: .began, location: CGPoint(x: 195, y: 420), translation: .zero, in: view)
+        coordinator.debugSimulatePan(
+            state: .changed, location: CGPoint(x: 275, y: 420), translation: CGPoint(x: 80, y: 0),
+            velocity: CGPoint(x: 240, y: 0), in: view)
+        coordinator.debugSimulatePan(
+            state: .ended, location: CGPoint(x: 275, y: 420), translation: CGPoint(x: 80, y: 0), in: view)
+        XCTAssertEqual(seekStartCount, 0, "屏蔽画面左右滑调进度后不应触发任何横向 seek")
+
+        let enabledSeekOverlay = BiliPlayerUIKitSurfaceGestureOverlay(
+            clock: clock, durationHint: 120, canSeek: true, allowsDoubleTapPlaybackToggle: true,
+            onSingleTap: {}, onDoubleTap: {}, onBeginSpeedBoost: { false }, onUpdateSpeedBoost: { _, _ in },
+            onEndSpeedBoost: { _ in },
+            onHorizontalSeekStart: { _ in seekStartCount += 1 },
+            onHorizontalSeekChanged: { _, _ in },
+            onHorizontalSeekEnded: { _ in },
+            onHorizontalSeekCancelled: {},
+            onHorizontalSeekCancelPendingChanged: { _ in },
+            threeZoneVerticalGestureEnabled: false, pinchFullscreenGestureEnabled: false, isFullscreenActive: true,
+            onRequestFullscreen: nil, onExitFullscreen: nil,
+            systemValueProvider: { _ in 0.5 },
+            onVerticalAdjustmentBegan: { _, _ in }, onVerticalAdjustmentChanged: { _, _ in },
+            onVerticalAdjustmentEnded: {},
+            portraitFeedPaging: nil,
+            allowsHorizontalSurfaceSeek: true,
+            isPortraitFeedActive: true)
+        coordinator.update(parent: enabledSeekOverlay, on: view)
+        coordinator.debugSimulatePan(
+            state: .began, location: CGPoint(x: 195, y: 420), translation: .zero, in: view)
+        coordinator.debugSimulatePan(
+            state: .changed, location: CGPoint(x: 275, y: 420), translation: CGPoint(x: 80, y: 0),
+            velocity: CGPoint(x: 240, y: 0), in: view)
+        coordinator.debugSimulatePan(
+            state: .ended, location: CGPoint(x: 275, y: 420), translation: CGPoint(x: 80, y: 0), in: view)
+        XCTAssertEqual(seekStartCount, 1, "关闭竖屏原生右滑返回后，画面左右滑调进度应恢复生效")
+    }
+
+    @MainActor
+    func testPortraitRotationBridgeTogglesContentPopGestureWithSetting() throws {
+        let dependencies = AppDependencies()
+        let previousSetting = dependencies.libraryStore.portraitNativeSwipeBackEnabled
+        dependencies.libraryStore.setPortraitNativeSwipeBackEnabled(true)
+        defer { dependencies.libraryStore.setPortraitNativeSwipeBackEnabled(previousSetting) }
+
+        let video = try JSONDecoder.bili.decode(
+            VideoItem.self,
+            from: Data(#"{"bvid":"BV1portraitPop","title":"竖屏原生右滑返回测试","dimension":{"width":1080,"height":1920}}"#.utf8))
+        let session = PortraitFeedSession(startVideo: video, candidates: [video], source: nil, allowsVerticalPaging: true)
+        let viewModel = VideoDetailViewModel(
+            seedVideo: video, api: dependencies.api, libraryStore: dependencies.libraryStore,
+            sessionStore: dependencies.sessionStore, sponsorBlockService: dependencies.sponsorBlockService)
+        VideoDetailViewModelHolder.applyPortraitFeedIfNeeded(
+            viewModel, portraitFeed: session, seedVideo: video, libraryStore: dependencies.libraryStore)
+        XCTAssertTrue(viewModel.isPortraitFeedPresentationActive)
+
+        let runtimeSettings = VideoDetailRuntimeSettingsStore()
+        runtimeSettings.bind(dependencies.libraryStore)
+        var selectedTab: VideoDetailContentTab = .detail
+        let tabBinding = Binding<VideoDetailContentTab>(get: { selectedTab }, set: { selectedTab = $0 })
+        let bridge = VideoDetailRotationBridgeViewController(
+            initialVideo: video, viewModel: viewModel, runtimeSettings: runtimeSettings, dependencies: dependencies,
+            openVideoOwnerRoute: nil, selectedContentTab: tabBinding, onShowNetworkDiagnostics: {},
+            onShowFavoriteFolders: {}, onShowCoinPicker: {}, onOpenCommentComposer: { _ in }, onShowDanmakuSettings: {},
+            onPresentPlayerMoreControls: { _, _ in }, onDismissPlayerMoreControls: {}, onReply: { _ in },
+            onSystemChromeVisibilityChange: { _ in }, onNavigateBack: {})
+        defer {
+            bridge.prepareForDismantle()
+            viewModel.stopPlaybackForNavigation()
+        }
+        let root = UIViewController()
+        let navigationController = UINavigationController(rootViewController: root)
+        navigationController.pushViewController(bridge, animated: false)
+        bridge.loadViewIfNeeded()
+
+        let edgePop = try XCTUnwrap(navigationController.interactivePopGestureRecognizer)
+        let contentPop = try XCTUnwrap(navigationController.interactiveContentPopGestureRecognizer)
+
+        // Default ON: both edge pop and full-width content pop are allowed in portrait feed.
+        XCTAssertTrue(dependencies.libraryStore.portraitNativeSwipeBackEnabled)
+        XCTAssertTrue(bridge.gestureRecognizerShouldBegin(edgePop))
+        XCTAssertTrue(bridge.gestureRecognizerShouldBegin(contentPop))
+
+        // Disabled: edge pop remains allowed while full-width content pop is rejected so horizontal seek can own it.
+        dependencies.libraryStore.setPortraitNativeSwipeBackEnabled(false)
+        XCTAssertTrue(bridge.gestureRecognizerShouldBegin(edgePop))
+        XCTAssertFalse(bridge.gestureRecognizerShouldBegin(contentPop))
+    }
 }
 
 @MainActor private final class FakePortraitFeedSource: PortraitFeedSource {

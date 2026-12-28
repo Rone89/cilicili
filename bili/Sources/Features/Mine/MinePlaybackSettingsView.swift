@@ -166,6 +166,12 @@ struct MinePlaybackSettingsView: View {
         }
         Section("手势与播放参数") {
             MineSettingsToggle(
+                "竖屏原生右滑返回",
+                info: "开启后，在视频流与竖屏播放模式下支持从画面任意位置右滑返回，并屏蔽画面左右滑调节进度（仍可拖动底部进度条；经典视频页与横屏全屏不受影响）。",
+                get: { libraryStore.portraitNativeSwipeBackEnabled },
+                set: { libraryStore.setPortraitNativeSwipeBackEnabled($0) }
+            ).accessibilityIdentifier("mine.settings.playback.portraitNativeSwipeBack")
+            MineSettingsToggle(
                 "视频三分手势", get: { libraryStore.playerThreeZoneVerticalGestureEnabled },
                 set: { libraryStore.setPlayerThreeZoneVerticalGestureEnabled($0) }
             ).accessibilityIdentifier("mine.settings.playback.threeZoneVerticalGesture")

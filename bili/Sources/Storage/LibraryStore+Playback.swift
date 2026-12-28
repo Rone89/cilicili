@@ -15,6 +15,7 @@ import Observation
     var forceHardwareDecodeEnabled = PlaybackHardwareDecodePolicy.defaultValue
     var playerThreeZoneVerticalGestureEnabled = false
     var playerPinchFullscreenGestureEnabled = false
+    var portraitNativeSwipeBackEnabled = true
     var hidesLockedSpeedBoostIndicator = false
     var playbackCDNPreference: PlaybackCDNPreference = .automatic
     var playbackCustomCDNHost: String?
@@ -30,6 +31,7 @@ import Observation
         CurrentValueSubject<PlaybackStreamSourcePreference, Never>(LibraryStore.defaultPlaybackStreamSourcePreference)
     @ObservationIgnored let playerThreeZoneVerticalGestureEnabledSubject = CurrentValueSubject<Bool, Never>(false)
     @ObservationIgnored let playerPinchFullscreenGestureEnabledSubject = CurrentValueSubject<Bool, Never>(false)
+    @ObservationIgnored let portraitNativeSwipeBackEnabledSubject = CurrentValueSubject<Bool, Never>(true)
 }
 
 extension LibraryStore {
@@ -153,6 +155,12 @@ extension LibraryStore {
             playbackState, \.playerPinchFullscreenGestureEnabled, isEnabled,
             key: Self.playerPinchFullscreenGestureKey,
             subject: playbackState.playerPinchFullscreenGestureEnabledSubject)
+    }
+    func setPortraitNativeSwipeBackEnabled(_ isEnabled: Bool) {
+        store(
+            playbackState, \.portraitNativeSwipeBackEnabled, isEnabled,
+            key: Self.portraitNativeSwipeBackEnabledKey,
+            subject: playbackState.portraitNativeSwipeBackEnabledSubject)
     }
     func setHidesLockedSpeedBoostIndicator(_ isEnabled: Bool) {
         store(

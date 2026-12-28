@@ -207,6 +207,7 @@ struct BiliPlayerControlsOverlayLayer: View {
                     }
                 }.environment(\.playerScrubProgressOnlyActive, presentation.isProgressOnlyScrubbing)
                     .environment(\.playerShowsControlButtonRow, presentation.showsControlButtonRow)
+                    .environment(\.playerControlsAcceptHitTesting, presentation.playbackControlsContainerAllowsHitTesting)
                     .opacity(presentation.playbackControlsContainerOpacity)
                     .offset(y: bottomGlideOffset)
                     .allowsHitTesting(presentation.playbackControlsContainerAllowsHitTesting)

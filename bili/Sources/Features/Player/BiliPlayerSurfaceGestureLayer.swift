@@ -188,6 +188,76 @@ nonisolated enum PlayerSurfacePortraitFeedZonePolicy {
     static func reservesSystemBackEdge(touchX: CGFloat) -> Bool { touchX <= systemBackEdgeWidth }
 }
 
+/// Coordinates iOS native full-width swipe-back vs horizontal surface scrubbing in portrait stream / portrait playback.
+nonisolated enum PlayerPortraitNativeSwipeBackPolicy {
+    /// Disables horizontal surface seek only during upright portrait stream / portrait playback when the setting is on.
+    /// Classic video detail and landscape fullscreen always keep horizontal surface seek.
+    static func allowsHorizontalSurfaceSeek(
+        isPortraitFeedActive: Bool,
+        isLandscapeFullscreen: Bool,
+        nativeSwipeBackEnabled: Bool
+    ) -> Bool {
+        guard isPortraitFeedActive, !isLandscapeFullscreen else { return true }
+        return !nativeSwipeBackEnabled
+    }
+
+    /// When `nativeSwipeBackEnabled` is true in portrait playback, both edge pop and full-width content pop are allowed;
+    /// when false, only the left-edge pop is allowed so horizontal swipes remain available for seeking.
+    static func allowsPortraitSystemBackGesture(
+        isEdgeBackGesture: Bool,
+        isContentBackGesture: Bool,
+        nativeSwipeBackEnabled: Bool
+    ) -> Bool {
+        if isEdgeBackGesture { return true }
+        return isContentBackGesture && nativeSwipeBackEnabled
+    }
+
+    /// Validates swipe direction when beginning a portrait system back gesture.
+    static func shouldBeginPortraitSystemBackGesture(
+        isEdgeBackGesture: Bool,
+        isContentBackGesture: Bool,
+        nativeSwipeBackEnabled: Bool,
+        velocity: CGPoint?,
+        translation: CGPoint?
+    ) -> Bool {
+        guard allowsPortraitSystemBackGesture(
+            isEdgeBackGesture: isEdgeBackGesture,
+            isContentBackGesture: isContentBackGesture,
+            nativeSwipeBackEnabled: nativeSwipeBackEnabled
+        ) else { return false }
+        if isEdgeBackGesture { return true }
+        return VideoDetailTabSwipeNavigationPolicy.shouldBeginSystemBackGesture(
+            swipeTabSwitchEnabled: false,
+            selectedTab: .detail,
+            defaultContentTab: .detail,
+            velocity: velocity,
+            translation: translation,
+            isEdgeBackGesture: false
+        )
+    }
+
+    /// When horizontal surface seek is disabled, the player pan recognizer only begins on clearly vertical drags
+    /// so horizontal drags yield cleanly to iOS's `interactiveContentPopGestureRecognizer`.
+    static func shouldBeginSurfacePan(
+        velocity: CGPoint,
+        translation: CGPoint,
+        allowsHorizontalSeek: Bool
+    ) -> Bool {
+        if allowsHorizontalSeek { return true }
+        let absVX = abs(velocity.x)
+        let absVY = abs(velocity.y)
+        if absVX > 1 || absVY > 1 {
+            return absVY > absVX
+        }
+        let absTX = abs(translation.x)
+        let absTY = abs(translation.y)
+        if absTX > 0.5 || absTY > 0.5 {
+            return absTY > absTX
+        }
+        return false
+    }
+}
+
 nonisolated enum PlayerSurfacePinchFullscreenPolicy {
     static let enterFullscreenScaleThreshold: CGFloat = 1.22
     static let exitFullscreenScaleThreshold: CGFloat = 0.80
@@ -488,6 +558,8 @@ struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
     var onRequestFullscreen: (() -> Void)? = nil
     var onExitFullscreen: (() -> Void)? = nil
     var portraitFeedGestures: PlayerSurfacePortraitFeedGestures? = nil
+    var isPortraitFeedActive = false
+    var isLandscapeFullscreen = false
     @StateObject private var systemControlsController = PlayerSystemControlsController()
     @State private var verticalAdjustmentTarget: PlayerSurfaceVerticalAdjustmentTarget?
     @State private var verticalAdjustmentValue: Float?
@@ -497,7 +569,15 @@ struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
     @State private var lastGestureRequestedVolume: Float?
     @State private var threeZoneVerticalGestureOverride: Bool?
     @State private var pinchFullscreenGestureOverride: Bool?
+    @State private var portraitNativeSwipeBackOverride: Bool?
     private var resolvedDuration: TimeInterval { viewModel.playbackClock.duration ?? viewModel.displayDuration ?? 0 }
+    private var allowsHorizontalSurfaceSeek: Bool {
+        PlayerPortraitNativeSwipeBackPolicy.allowsHorizontalSurfaceSeek(
+            isPortraitFeedActive: isPortraitFeedActive,
+            isLandscapeFullscreen: isLandscapeFullscreen,
+            nativeSwipeBackEnabled: portraitNativeSwipeBackOverride
+                ?? dependencies.libraryStore.portraitNativeSwipeBackEnabled)
+    }
     var body: some View {
         ZStack {
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -571,7 +651,9 @@ struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
                     isVerticalAdjusting = false
                     verticalAdjustmentTarget = nil
                     verticalAdjustmentValue = nil
-                }, portraitFeedPaging: portraitFeedGestures
+                }, portraitFeedPaging: portraitFeedGestures,
+                allowsHorizontalSurfaceSeek: allowsHorizontalSurfaceSeek,
+                isPortraitFeedActive: isPortraitFeedActive
             ).frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
             if isVerticalAdjusting, let verticalAdjustmentTarget, let verticalAdjustmentValue {
                 PlayerSurfaceVerticalAdjustmentIndicator(
@@ -587,6 +669,9 @@ struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
             }
             .onReceive(dependencies.libraryStore.$playerPinchFullscreenGestureEnabled.removeDuplicates()) { enabled in
                 if pinchFullscreenGestureOverride != enabled { pinchFullscreenGestureOverride = enabled }
+            }
+            .onReceive(dependencies.libraryStore.$portraitNativeSwipeBackEnabled.removeDuplicates()) { enabled in
+                if portraitNativeSwipeBackOverride != enabled { portraitNativeSwipeBackOverride = enabled }
             }
             .onChange(of: systemControlsController.outputVolume) { prev, curr in
                 handleOutputVolumeChange(previousValue: prev, currentValue: curr)
@@ -662,6 +747,8 @@ struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
     let onVerticalAdjustmentEnded: () -> Void
     /// Portrait player only: vertical swipes page between videos.
     var portraitFeedPaging: PlayerSurfacePortraitFeedGestures? = nil
+    var allowsHorizontalSurfaceSeek = true
+    var isPortraitFeedActive = false
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
     func makeUIView(context: Context) -> UIView {
         let view = UIView(frame: .zero)
@@ -902,7 +989,8 @@ struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
                     dominanceRatio: 2.0) else { return }
             switch axis {
             case .horizontal:
-                guard parent.canSeek, let duration = parent.clock.duration ?? parent.durationHint, duration > 0,
+                guard parent.allowsHorizontalSurfaceSeek,
+                    parent.canSeek, let duration = parent.clock.duration ?? parent.durationHint, duration > 0,
                     size.width > 0 else {
                     panMode = .ignored
                     return }
@@ -1048,7 +1136,7 @@ struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             if gestureRecognizer === panGesture, let view = gestureRecognizer.view {
                 let location = touch.location(in: view)
-                if parent.portraitFeedPaging != nil,
+                if (parent.portraitFeedPaging != nil || parent.isPortraitFeedActive),
                     PlayerSurfacePortraitFeedZonePolicy.reservesSystemBackEdge(touchX: location.x)
                 {
                     return false
@@ -1064,8 +1152,17 @@ struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
             func debugShouldBeginPan(
                 fallbackLocation: CGPoint,
                 velocity: CGPoint,
+                translation: CGPoint = .zero,
                 in view: UIView
             ) -> Bool {
+                if !PlayerPortraitNativeSwipeBackPolicy.shouldBeginSurfacePan(
+                    velocity: velocity,
+                    translation: translation,
+                    allowsHorizontalSeek: parent.allowsHorizontalSurfaceSeek
+                ) {
+                    panTouchBeganLocation = nil
+                    return false
+                }
                 let startLocation = panTouchBeganLocation ?? fallbackLocation
                 if abs(velocity.y) > abs(velocity.x),
                    !PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(
@@ -1125,6 +1222,15 @@ struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
             if parent.isScreenLocked, gestureRecognizer !== singleTapGesture { return false }
             if gestureRecognizer === panGesture, let view = gestureRecognizer.view {
                 let velocity = panGesture.velocity(in: view)
+                let translation = panGesture.translation(in: view)
+                if !PlayerPortraitNativeSwipeBackPolicy.shouldBeginSurfacePan(
+                    velocity: velocity,
+                    translation: translation,
+                    allowsHorizontalSeek: parent.allowsHorizontalSurfaceSeek
+                ) {
+                    panTouchBeganLocation = nil
+                    return false
+                }
                 let startLocation = panTouchBeganLocation ?? panGesture.location(in: view)
                 if abs(velocity.y) > abs(velocity.x),
                    !PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(

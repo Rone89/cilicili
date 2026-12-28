@@ -164,6 +164,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @TrackedPublished private(set) var playbackStreamSourcePreference: PlaybackStreamSourcePreference
     @TrackedPublished private(set) var playerThreeZoneVerticalGestureEnabled: Bool
     @TrackedPublished private(set) var playerPinchFullscreenGestureEnabled: Bool
+    @TrackedPublished private(set) var portraitNativeSwipeBackEnabled: Bool
     @TrackedPublished private(set) var danmakuEnabled: Bool
     @TrackedPublished private(set) var danmakuSettings: DanmakuSettings
     @TrackedPublished private(set) var sponsorBlockEnabled: Bool
@@ -239,6 +240,9 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         self._playerPinchFullscreenGestureEnabled = TrackedPublished(
             playback, \.playerPinchFullscreenGestureEnabled,
             subject: playback.playerPinchFullscreenGestureEnabledSubject)
+        self._portraitNativeSwipeBackEnabled = TrackedPublished(
+            playback, \.portraitNativeSwipeBackEnabled,
+            subject: playback.portraitNativeSwipeBackEnabledSubject)
         self._danmakuEnabled = TrackedPublished(overlay, \.danmakuEnabled, subject: overlay.danmakuEnabledSubject)
         self._danmakuSettings = TrackedPublished(overlay, \.danmakuSettings, subject: overlay.danmakuSettingsSubject)
         self._sponsorBlockEnabled = TrackedPublished(

@@ -203,6 +203,9 @@ extension LibraryStore {
         updateValue(s, \.playerPinchFullscreenGestureEnabled,
             userDefaults.bool(forKey: Self.playerPinchFullscreenGestureKey),
             subject: s.playerPinchFullscreenGestureEnabledSubject, notifyObjectWillChange: n)
+        updateValue(s, \.portraitNativeSwipeBackEnabled,
+            readBool(Self.portraitNativeSwipeBackEnabledKey, default: true),
+            subject: s.portraitNativeSwipeBackEnabledSubject, notifyObjectWillChange: n)
         updateValue(s, \.hidesLockedSpeedBoostIndicator,
             userDefaults.bool(forKey: Self.hidesLockedSpeedBoostIndicatorKey),
             notifyObjectWillChange: n)
