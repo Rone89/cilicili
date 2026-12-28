@@ -17,11 +17,11 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
 
-### UP 主主页 P0 头部精炼、吸顶关注栏与更多菜单优化（2026-12-29，2.3.1 Build 1330 · 本地 `main`）
-- **分支与基线**　在 `main`（接续 `429662cf`）完成 UP 主主页 P0 优化与编译验证，6 项构建配置同步递进至 `2.3.1`（Build `1330`），保持本地未推送。
+### UP 主主页 P0 头部精炼、吸顶关注栏与更多菜单优化（2026-12-29，2.3.1 Build 1330 · 本地 `main`，已安装真机）
+- **分支与基线**　在 `main`（功能提交 `9604a60b`，接续 `429662cf`）完成 UP 主主页 P0 优化、编译验证与真机安装，6 项构建配置为 `2.3.1`（Build `1330`，纯真机安装不递增构建号），保持本地未推送。
 - **已实现**　① **头图柔焦渐隐、下拉弹性拉伸与头像半叠压**（`bili/Sources/Features/Uploader/UploaderView.swift`）：新增 `UploaderSpaceLayoutPolicy.bannerAvatarOverlapOffset` 与 `bannerStretchHeight`，为 124pt 空间头图补齐底部 `.systemBackground` 渐隐过渡与下拉微拉伸，76pt 圆形头像以 30pt 半叠压 + `3pt` 背景镂空描边自然衔接，关注主按钮右对齐于头像底缘；② **头部瘦身与渐进式披露**（`UploaderView.swift`）：移除独立占满 44pt 高度的 UID 胶囊行，昵称与 `LV / 大会员` 胶囊通过 `ViewThatFits(in: .horizontal)` 优先同行居中排布并在长昵称/大字号下自动折行，认证与归属地收拢为单行次级元信息；简介默认 2 行折叠（`shouldOfferBioExpansion` 超 2 行或 48 字才展示「展开简介 / 收起简介」）；4 列统计区收纳进圆角次级表面，轻点「投稿」可直接切换至投稿分栏；③ **下滚吸顶作者关注栏与右上角 `···` 菜单**（`UploaderView.swift`）：非 Sheet 模式下滚超过阈值时，顶部导航栏 `.principal` 渐现 `UploaderStickyAuthorPrincipalView`（26pt 头像 + 昵称 + 迷你「关注 / 已关注」按钮）；右上角整合为原生 `Menu`（复制 UID、分享个人空间、浏览器打开，以及非本人空间时的「不看该 UP 主推荐 / 恢复该 UP 主首页推荐」并直连 `LibraryStore.blockedHomeRecommendationUPMIDs` 与头部可一键恢复提示条）；④ 在 `biliTests/UploaderSpaceOverviewTests.swift` 新增 `testUploaderHeaderP0LayoutAndCopyPolicies` 覆盖头图叠压拉伸、简介折叠门槛与屏蔽文案。
-- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，改动文件 **0 新增告警 / 0 错误**），`git diff --check` 通过。
-- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），尚未在模拟器运行单测，也尚未构建安装真机 `RCe2027`（真机当前为 Build `1329`）；待真机实测头图叠压下拉拉伸、简介展开收起、下滚吸顶关注栏与右上角 `···` 菜单手感。
+- **已验证（编译与真机安装）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing`（`** TEST BUILD SUCCEEDED **`，改动文件 **0 新增告警 / 0 错误**）与真机 arm64 Release 无签构建（`** BUILD SUCCEEDED **`）均通过，`git diff --check` 通过；产物经 `SKIP_BUILD=1 BUNDLE_ID=nsk-1695.v-team.cn DEVICE_UDID=00008160-001C311028434036 ./Scripts/install_device.sh` 重签校验、无线原位安装并成功拉起于 `RCe2027`（`nsk-1695.v-team.cn` `2.3.1 (1330)`，签名二进制 SHA-256 `878dc298624d0df5bd0f1684a7144148038ff7c96ccbb2706d485cbabb090e11`）。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），尚未在模拟器运行单测；待在真机 `RCe2027` 实测 UP 主页头图叠压下拉拉伸、简介展开收起、点击「投稿」统计跳转、下滚吸顶头像关注栏及右上角 `···` 菜单手感。
 
 ### 竖屏视频流与竖屏播放模式原生右滑返回开关（2026-12-29，2.3.1 Build 1329 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能提交 `9cc0a362`，接续 `80aa6fde`）完成功能开发、编译验证与真机安装，6 项构建配置为 `2.3.1`（Build `1329`，纯真机安装不递增构建号），保持本地未推送。
