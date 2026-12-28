@@ -548,13 +548,17 @@ private struct DynamicUPHubSplitView: View {
                     showsTopUploaderStrip: false,
                     showsSelectedUPBanner: false,
                     embeddedHeader: AnyView(
-                        DynamicUPSelectedHeaderCard(item: headerItem)
+                        DynamicUPSelectedHeaderCard(
+                            item: headerItem,
+                            usesGroupedSurface: layoutMode.usesMultiColumnFeed)
                             .padding(.top, 2)
                             .padding(.bottom, 6)
                     ))
             } else {
                 VStack(spacing: 0) {
-                    DynamicUPSelectedHeaderCard(item: headerItem)
+                    DynamicUPSelectedHeaderCard(
+                        item: headerItem,
+                        usesGroupedSurface: layoutMode.usesMultiColumnFeed)
                         .padding(.horizontal, 20)
                         .padding(.top, 2)
                         .padding(.bottom, 6)
@@ -572,18 +576,42 @@ private struct DynamicUPHubSplitView: View {
     }
 }
 
+nonisolated enum DynamicUPSelectedHeaderPolicy {
+    /// On single-column white `systemBackground` feeds, use `secondarySystemBackground` (light gray) so the card
+    /// visibly separates from the page; on multi-column `systemGroupedBackground` feeds, use `secondarySystemGroupedBackground`.
+    static func usesGroupedCardSurface(usesMultiColumnFeed: Bool) -> Bool {
+        usesMultiColumnFeed
+    }
+
+    /// Keeps the header card as a compact single row on standard widths; only stacks vertically at Accessibility
+    /// Dynamic Type sizes or when a live button plus multiple trailing actions would crowd a compact width.
+    static func stacksActionsVertically(
+        isAccessibilitySize: Bool,
+        isCompactWidth: Bool,
+        hasLiveAction: Bool,
+        trailingActionCount: Int
+    ) -> Bool {
+        if isAccessibilitySize { return true }
+        return isCompactWidth && hasLiveAction && trailingActionCount >= 2
+    }
+
+    static func showsSpaceAffordance(ownerMID: Int, hasSpaceAction: Bool) -> Bool {
+        ownerMID > 0 && hasSpaceAction
+    }
+}
+
 struct DynamicUPSelectedHeaderCard: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
-    @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
     @Environment(\.openLiveRoomAction) private var openLiveRoom
     @Environment(\.prewarmLiveRoomAction) private var prewarmLiveRoom
     @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     let item: DynamicTopUploaderStripItem
+    var usesGroupedSurface: Bool = false
+    var onReturnToUPList: (() -> Void)? = nil
     var onChangeUP: (() -> Void)? = nil
     var onClearFilter: (() -> Void)? = nil
 
@@ -594,69 +622,107 @@ struct DynamicUPSelectedHeaderCard: View {
         return "TA 的动态"
     }
 
-    private var stacksActions: Bool {
-        dynamicTypeSize.isAccessibilitySize
-            || (horizontalSizeClass == .compact && (onChangeUP != nil || onClearFilter != nil))
+    private var trailingActionCount: Int {
+        var count = 0
+        if onReturnToUPList != nil { count += 1 }
+        if onChangeUP != nil { count += 1 }
+        if onClearFilter != nil { count += 1 }
+        return count
     }
 
-    private var avoidsDuoCoverTrailingButton: Bool {
-        usesDuoVerticalBar && !isDuoUnfoldedInnerDisplay
+    private var stacksActions: Bool {
+        DynamicUPSelectedHeaderPolicy.stacksActionsVertically(
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize,
+            isCompactWidth: horizontalSizeClass == .compact,
+            hasLiveAction: item.liveRoom != nil,
+            trailingActionCount: trailingActionCount)
+    }
+
+    private var showsSpaceAffordance: Bool {
+        DynamicUPSelectedHeaderPolicy.showsSpaceAffordance(
+            ownerMID: item.owner.mid,
+            hasSpaceAction: openVideoOwnerRoute != nil)
+    }
+
+    private var cardSurfaceColor: Color {
+        DynamicUPSelectedHeaderPolicy.usesGroupedCardSurface(usesMultiColumnFeed: usesGroupedSurface)
+            ? Color(.secondarySystemGroupedBackground)
+            : Color(.secondarySystemBackground)
     }
 
     var body: some View {
         Group {
             if stacksActions {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     identityBlock
-                        .padding(.trailing, avoidsDuoCoverTrailingButton ? 58 : 0)
                     actionPills
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                HStack(spacing: 12) {
+                HStack(alignment: .center, spacing: 10) {
                     identityBlock
-                    Spacer(minLength: 8)
+                    Spacer(minLength: 6)
                     actionPills
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, stacksActions ? 10 : 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(cardSurfaceColor)
         )
         .overlay {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color(.separator).opacity(0.24), lineWidth: 0.5)
+                .strokeBorder(Color(.separator).opacity(usesGroupedSurface ? 0.22 : 0.14), lineWidth: 0.5)
         }
     }
 
     @ViewBuilder private var identityBlock: some View {
-        let content = HStack(spacing: 12) {
-            DynamicUPAvatarBadge(item: item, diameter: 42, showsUpdateDot: true, showsClassicLivePill: false)
+        let content = HStack(spacing: 10) {
+            DynamicUPAvatarBadge(
+                item: item, diameter: stacksActions ? 40 : 36,
+                showsUpdateDot: true, showsClassicLivePill: false)
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.owner.name)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                HStack(spacing: 5) {
+                    Text(item.owner.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    if showsSpaceAffordance {
+                        HStack(spacing: 1.5) {
+                            Text("空间")
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .semibold))
+                                .accessibilityHidden(true)
+                        }
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                    }
+                }
                 Text(statusText)
                     .font(.caption)
                     .foregroundStyle(item.isLive ? DynamicUPHubPalette.liveAccent(for: colorScheme) : .secondary)
                     .lineLimit(1)
             }
+            .layoutPriority(1)
         }
         if item.owner.mid > 0, let openVideoOwnerRoute {
             Button {
                 Haptics.light()
                 openVideoOwnerRoute(item.owner)
             } label: {
-                content.contentShape(Rectangle())
+                content
+                    .frame(minHeight: 42, alignment: .leading)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("\(item.owner.name)，\(statusText)")
             .accessibilityHint("轻点进入个人空间")
+            .accessibilityIdentifier("dynamic.up.openSpace")
         } else {
             content
         }
@@ -667,31 +733,38 @@ struct DynamicUPSelectedHeaderCard: View {
             if let liveRoom = item.liveRoom {
                 DynamicUPLiveRoomPill(
                     liveRoom: liveRoom,
-                    label: stacksActions ? "直播间" : "进入直播间",
-                    compact: false,
+                    label: stacksActions ? "直播间" : "看直播",
+                    compact: !stacksActions,
                     onOpen: openLiveRoom?.closure,
                     onPrewarm: prewarmLiveRoom?.closure)
             }
             if stacksActions {
                 Spacer(minLength: 8)
             }
-            if onChangeUP == nil && onClearFilter == nil, item.owner.mid > 0, let openVideoOwnerRoute {
+            if let onReturnToUPList {
                 Button {
                     Haptics.light()
-                    openVideoOwnerRoute(item.owner)
+                    onReturnToUPList()
                 } label: {
-                    Text("空间")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 32)
-                        .background(Color(.secondarySystemFill), in: Capsule())
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 3) {
+                        Image(systemName: "chevron.left")
+                            .font(.caption2.weight(.bold))
+                            .accessibilityHidden(true)
+                        Text("UP 列表")
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 11)
+                    .frame(minHeight: 32)
+                    .background(Color(.tertiarySystemFill), in: Capsule())
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .frame(minHeight: 44)
-                .accessibilityLabel("进入 \(item.owner.name) 的个人空间")
+                .fixedSize()
+                .accessibilityLabel("返回 UP 主列表")
+                .accessibilityIdentifier("dynamic.up.returnToList")
             }
             if let onChangeUP {
                 Button {
@@ -704,14 +777,15 @@ struct DynamicUPSelectedHeaderCard: View {
                     }
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 11)
                     .frame(minHeight: 32)
-                    .background(Color(.secondarySystemFill), in: Capsule())
+                    .background(Color(.tertiarySystemFill), in: Capsule())
                     .padding(.vertical, 6)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .frame(minHeight: 44)
+                .fixedSize()
                 .accessibilityLabel("更换 UP 主")
                 .accessibilityIdentifier("dynamic.up.change")
             }
@@ -726,7 +800,7 @@ struct DynamicUPSelectedHeaderCard: View {
                     }
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(softBadgeTextColor)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 11)
                     .frame(minHeight: 32)
                     .background(appTintColor.opacity(0.12), in: Capsule())
                     .padding(.vertical, 6)
@@ -734,6 +808,7 @@ struct DynamicUPSelectedHeaderCard: View {
                 }
                 .buttonStyle(.plain)
                 .frame(minHeight: 44)
+                .fixedSize()
                 .accessibilityLabel("返回全部动态")
                 .accessibilityIdentifier("dynamic.up.clearFilter")
             }

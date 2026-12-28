@@ -128,4 +128,33 @@ import XCTest
             userInterfaceIdiom: .pad)
         XCTAssertEqual(width, 1071.5, accuracy: 0.1)
     }
+
+    func testSelectedHeaderCardPolicyCoversSurfaceStackingAndSpaceAffordance() {
+        // Single-column white feed uses non-grouped secondarySystemBackground; multi-column grouped feed uses grouped surface.
+        XCTAssertFalse(DynamicUPSelectedHeaderPolicy.usesGroupedCardSurface(usesMultiColumnFeed: false))
+        XCTAssertTrue(DynamicUPSelectedHeaderPolicy.usesGroupedCardSurface(usesMultiColumnFeed: true))
+
+        // Compact phone with single return-to-UP-list pill stays single-row (even with a live pill).
+        XCTAssertFalse(
+            DynamicUPSelectedHeaderPolicy.stacksActionsVertically(
+                isAccessibilitySize: false, isCompactWidth: true, hasLiveAction: false, trailingActionCount: 1))
+        XCTAssertFalse(
+            DynamicUPSelectedHeaderPolicy.stacksActionsVertically(
+                isAccessibilitySize: false, isCompactWidth: true, hasLiveAction: true, trailingActionCount: 1))
+        // Accessibility text sizes or live + 2 trailing pills stack vertically to prevent cramping.
+        XCTAssertTrue(
+            DynamicUPSelectedHeaderPolicy.stacksActionsVertically(
+                isAccessibilitySize: true, isCompactWidth: true, hasLiveAction: false, trailingActionCount: 1))
+        XCTAssertTrue(
+            DynamicUPSelectedHeaderPolicy.stacksActionsVertically(
+                isAccessibilitySize: false, isCompactWidth: true, hasLiveAction: true, trailingActionCount: 2))
+        XCTAssertFalse(
+            DynamicUPSelectedHeaderPolicy.stacksActionsVertically(
+                isAccessibilitySize: false, isCompactWidth: false, hasLiveAction: true, trailingActionCount: 2))
+
+        // Space affordance requires a valid owner MID and navigation action.
+        XCTAssertTrue(DynamicUPSelectedHeaderPolicy.showsSpaceAffordance(ownerMID: 12345, hasSpaceAction: true))
+        XCTAssertFalse(DynamicUPSelectedHeaderPolicy.showsSpaceAffordance(ownerMID: 0, hasSpaceAction: true))
+        XCTAssertFalse(DynamicUPSelectedHeaderPolicy.showsSpaceAffordance(ownerMID: 12345, hasSpaceAction: false))
+    }
 }

@@ -101,8 +101,8 @@ struct DynamicContentRoot: View {
                             embeddedHeader: AnyView(
                                 DynamicUPSelectedHeaderCard(
                                     item: headerItem,
-                                    onChangeUP: { selectedUP = nil },
-                                    onClearFilter: clearSelectedUPFilter)
+                                    usesGroupedSurface: runtimeSettings.dynamicFeedLayoutMode.usesMultiColumnFeed,
+                                    onReturnToUPList: returnToUPList)
                                 .padding(.top, 2)
                                 .padding(.bottom, 10)
                             ))
@@ -232,6 +232,10 @@ struct DynamicContentRoot: View {
         selectedUP = owner
         selectedFeed = .up
         AccessibilityNotification.Announcement("已切换为查看 \(owner.name) 的动态").post()
+    }
+    private func returnToUPList() {
+        selectedUP = nil
+        AccessibilityNotification.Announcement("已返回 UP 主列表").post()
     }
     private func clearSelectedUPFilter() {
         selectedUP = nil
