@@ -1,10 +1,10 @@
 # 开发接续状态
 
-更新于 2026-12-28（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
+更新于 2026-12-29（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前版本 `2.3.1`（Build `1324`，已发布正式 Release `v2.3.1` 并同步 `origin/main`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前版本 `2.3.1`（Build `1328`，已合入 PR #109、#110 并同步 `origin/main`）
 - **最新已发布版本**：`2.3.1`（Build `1324`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.1
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
+
+### 合入 PR #109 与 PR #110 并同步推送至 GitHub `main`（2026-12-29，2.3.1 Build 1328 · 已合入 `main` 并推送 GitHub）
+- **分支与合并**　在 `main`（基线 `origin/main` `3a9a68ee`）按用户指令依次以 `--no-ff` 合入 PR #109（`feat/optional-home-root-tab` `e75b9497`，合并提交 `962199e6`）与 PR #110（`feat/layout-margins-audit` `a4fc8c3e`，合并提交 `db5bcfd7`），解决 `bili.xcodeproj/project.pbxproj` 与 `docs/DEVELOPMENT_STATUS.md` 两处常规冲突（共用源码 `HomeView.swift` 无冲突自动合并），将 6 项构建配置同步递进至 `2.3.1`（Build `1328`），并推送至 `origin/main` 同步关闭 PR #109 与 PR #110。
+- **包含改动**　① PR #109：底部 Tab 首页改为可选不常驻，默认启动进入底部 Tab 第 1 项并适配任意首位隐藏页切换；② PR #110：全应用分层水平边距与自适应布局系统性优化、消除 `BiliContentStateSurface` 双/三重水平边距叠加、骨架屏/Duo/iPad 对齐修复及动态详情页保留 `.soft` 顶部滚动边缘。
+- **已验证**　使用共享缓存 `build/DerivedData/Xcode-27` 完成通用 iOS 模拟器 arm64 Debug `build-for-testing` 构建（`** TEST BUILD SUCCEEDED **`），`git diff --check` 通过。
+- **待验证**　按用户本轮选择，未在模拟器运行组合单测、未构建或安装真机 `RCe2027`，且保留原功能分支与临时 worktree；组合后的真机实测与模拟器单测回归待后续按需执行。
 
 ### 动态详情页恢复 `.soft` 顶部滚动边缘并提交 GitHub PR（2026-12-28，2.3.1 Build 1327 · 分支 `feat/layout-margins-audit`）
 - **分支与基线**　在独立 worktree `.worktrees/layout-margins-audit`（分支 `feat/layout-margins-audit`，基于 `main` `3a9a68ee` / Build `1324`，接续 `cd9d7714` / Build `1326`）完成修改，6 项构建配置同步递进至 `2.3.1`（Build `1327`），推送远端并向 `main` 提交 PR（未合并）。
