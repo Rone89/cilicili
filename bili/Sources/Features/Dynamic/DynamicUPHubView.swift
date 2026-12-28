@@ -96,18 +96,13 @@ nonisolated enum DynamicUPHubLayoutPolicy {
         return rows
     }
 
-    static func honeycombLensMetrics(
-        rowMidY: CGFloat,
-        viewportHeight: CGFloat,
+    static func honeycombScrollTransitionScale(
+        phaseValue: Double,
         reduceMotion: Bool
-    ) -> (scale: CGFloat, opacity: CGFloat) {
-        guard !reduceMotion, viewportHeight > 1 else { return (1, 1) }
-        let focalY = viewportHeight * 0.45
-        let maxDistance = max(1, viewportHeight * 0.55)
-        let normalized = min(1, abs(rowMidY - focalY) / maxDistance)
-        let scale = 1.03 - 0.16 * normalized * normalized
-        let opacity = 1.0 - 0.24 * normalized * normalized * normalized
-        return (scale, opacity)
+    ) -> CGFloat {
+        guard !reduceMotion else { return 1 }
+        let t = min(1, abs(phaseValue))
+        return CGFloat(1.0 - 0.14 * t * t)
     }
 
     static func partitionItems(
@@ -253,17 +248,26 @@ private struct DynamicUPHoneycombRow: Identifiable {
 // MARK: - View Model
 
 @MainActor final class DynamicUPHubModel: ObservableObject {
-    @Published private(set) var portalItems: [DynamicTopUploaderStripItem] = []
+    @Published private(set) var portalItems: [DynamicTopUploaderStripItem] = [] {
+        didSet { sectionsDirty = true }
+    }
     @Published private(set) var isLoadingPortal = false
     @Published private(set) var portalErrorMessage: String?
-    @Published private(set) var currentUserOwner: VideoOwner?
+    @Published private(set) var currentUserOwner: VideoOwner? {
+        didSet { sectionsDirty = true }
+    }
     @Published var searchText = "" {
-        didSet { selectionModel.updateSearchQuery(searchText) }
+        didSet {
+            sectionsDirty = true
+            selectionModel.updateSearchQuery(searchText)
+        }
     }
     @Published private(set) var selectionModel: DynamicUPSelectionModel
     private let api: BiliAPIClient
     private var hasLoadedPortal = false
     private var cancellable: AnyCancellable?
+    private var cachedSections = DynamicUPHubSections(live: [], updated: [], others: [])
+    private var sectionsDirty = true
 
     init(api: BiliAPIClient) {
         self.api = api
@@ -273,6 +277,7 @@ private struct DynamicUPHoneycombRow: Identifiable {
 
     private func bindSelectionModel() {
         cancellable = selectionModel.objectWillChange.sink { [weak self] _ in
+            self?.sectionsDirty = true
             self?.objectWillChange.send()
         }
     }
@@ -281,16 +286,21 @@ private struct DynamicUPHoneycombRow: Identifiable {
         searchText = ""
         resetForLoggedOut()
         selectionModel = DynamicUPSelectionModel(api: api, recentOwners: [])
+        sectionsDirty = true
         bindSelectionModel()
     }
 
     var isSearching: Bool { !selectionModel.searchQuery.isEmpty }
     var sections: DynamicUPHubSections {
-        DynamicUPHubLayoutPolicy.partitionItems(
-            portalItems: portalItems,
-            followedOwners: selectionModel.owners.filter { $0.mid != currentUserOwner?.mid },
-            searchQuery: selectionModel.searchQuery,
-            searchResults: selectionModel.searchOwners)
+        if sectionsDirty {
+            cachedSections = DynamicUPHubLayoutPolicy.partitionItems(
+                portalItems: portalItems,
+                followedOwners: selectionModel.owners.filter { $0.mid != currentUserOwner?.mid },
+                searchQuery: selectionModel.searchQuery,
+                searchResults: selectionModel.searchOwners)
+            sectionsDirty = false
+        }
+        return cachedSections
     }
 
     func loadIfNeeded(isLoggedIn: Bool) async {
@@ -974,8 +984,9 @@ private struct DynamicUPHubWorkbenchView: View {
                 : "\(sections.others.count)"
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     toolbarRow
+                        .padding(.bottom, 18)
                     if hubModel.isLoadingPortal && sections.isEmpty {
                         DynamicUPHubListSkeleton(rowCount: 6)
                     } else if sections.isEmpty {
@@ -987,9 +998,10 @@ private struct DynamicUPHubWorkbenchView: View {
                     } else {
                         if !sections.live.isEmpty {
                             liveSection(sections.live)
+                                .padding(.bottom, 20)
                         }
                         if !sections.updated.isEmpty {
-                            updatedSection(
+                            updatedSectionContent(
                                 items: visibleUpdated,
                                 totalCount: sections.updated.count,
                                 canToggleExpand: !hubModel.isSearching && sections.updated.count > defaultUpdatedCap,
@@ -998,15 +1010,17 @@ private struct DynamicUPHubWorkbenchView: View {
                                 honeycombPattern: honeycombPattern)
                         }
                         if !sections.others.isEmpty {
-                            othersSection(
+                            othersSectionContent(
                                 items: sections.others,
                                 title: othersTitle,
                                 countText: othersCountText,
                                 columnCount: columnCount,
                                 contentWidth: contentWidth,
-                                honeycombPattern: honeycombPattern)
+                                honeycombPattern: honeycombPattern,
+                                topSpacing: sections.updated.isEmpty ? 0 : 20)
                         }
                         DynamicUPHubPaginationFooter(hubModel: hubModel)
+                            .padding(.top, 18)
                     }
                 }
                 .adaptiveCenteredFeedContainer(
@@ -1023,6 +1037,7 @@ private struct DynamicUPHubWorkbenchView: View {
                 titleState?.update(scrollSum: sample.sum, insetsTop: sample.insetsTop, isRefreshing: hubModel.isLoadingPortal)
             }
             .duoCoverFullWidthContainer()
+            .defersRemoteImageLoadsDuringFastScroll()
             .background(Color(.systemGroupedBackground))
             .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
             .refreshable { await hubModel.refresh(isLoggedIn: isLoggedIn) }
@@ -1175,7 +1190,7 @@ private struct DynamicUPHubWorkbenchView: View {
         }
     }
 
-    private func updatedSection(
+    @ViewBuilder private func updatedSectionContent(
         items: [DynamicTopUploaderStripItem],
         totalCount: Int,
         canToggleExpand: Bool,
@@ -1187,55 +1202,55 @@ private struct DynamicUPHubWorkbenchView: View {
             displayStyle == .honeycomb
             ? appTintColor
             : DynamicUPHubPalette.updateAccent(for: colorScheme)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                sectionHeader(title: "最近更新", countText: "\(totalCount)", dotColor: dotColor)
-                Spacer()
-                if canToggleExpand {
-                    Button {
-                        Haptics.light()
-                        withAnimation(.snappy(duration: 0.22)) { expandsUpdated.toggle() }
-                    } label: {
-                        Text(expandsUpdated ? "收起" : "展开全部")
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(expandsUpdated ? "收起最近更新" : "展开全部最近更新")
+        HStack {
+            sectionHeader(title: "最近更新", countText: "\(totalCount)", dotColor: dotColor)
+            Spacer()
+            if canToggleExpand {
+                Button {
+                    Haptics.light()
+                    withAnimation(.snappy(duration: 0.22)) { expandsUpdated.toggle() }
+                } label: {
+                    Text(expandsUpdated ? "收起" : "展开全部")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(expandsUpdated ? "收起最近更新" : "展开全部最近更新")
             }
-            collectionView(
-                items: items,
-                columnCount: columnCount,
-                contentWidth: contentWidth,
-                honeycombPattern: honeycombPattern,
-                isUpdatedSection: true)
         }
+        .padding(.bottom, displayStyle == .honeycomb ? 6 : 10)
+        collectionContent(
+            items: items,
+            columnCount: columnCount,
+            contentWidth: contentWidth,
+            honeycombPattern: honeycombPattern,
+            isUpdatedSection: true)
     }
 
-    private func othersSection(
+    @ViewBuilder private func othersSectionContent(
         items: [DynamicTopUploaderStripItem],
         title: String,
         countText: String,
         columnCount: Int,
         contentWidth: CGFloat,
-        honeycombPattern: (wide: Int, narrow: Int)
+        honeycombPattern: (wide: Int, narrow: Int),
+        topSpacing: CGFloat
     ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionHeader(title: title, countText: countText, dotColor: nil)
-            collectionView(
-                items: items,
-                columnCount: columnCount,
-                contentWidth: contentWidth,
-                honeycombPattern: honeycombPattern,
-                isUpdatedSection: false)
-        }
+        sectionHeader(title: title, countText: countText, dotColor: nil)
+            .padding(.top, topSpacing)
+            .padding(.bottom, displayStyle == .honeycomb ? 8 : 10)
+        collectionContent(
+            items: items,
+            columnCount: columnCount,
+            contentWidth: contentWidth,
+            honeycombPattern: honeycombPattern,
+            isUpdatedSection: false)
     }
 
-    @ViewBuilder private func collectionView(
+    @ViewBuilder private func collectionContent(
         items: [DynamicTopUploaderStripItem],
         columnCount: Int,
         contentWidth: CGFloat,
@@ -1244,7 +1259,7 @@ private struct DynamicUPHubWorkbenchView: View {
     ) -> some View {
         switch displayStyle {
         case .honeycomb:
-            honeycombCollectionView(
+            honeycombRowsContent(
                 items: items,
                 contentWidth: contentWidth,
                 wideCount: honeycombPattern.wide,
@@ -1268,7 +1283,7 @@ private struct DynamicUPHubWorkbenchView: View {
         }
     }
 
-    private func honeycombCollectionView(
+    @ViewBuilder private func honeycombRowsContent(
         items: [DynamicTopUploaderStripItem],
         contentWidth: CGFloat,
         wideCount: Int,
@@ -1292,35 +1307,28 @@ private struct DynamicUPHubWorkbenchView: View {
             return showsLabels ? 56 : 60
         }()
         let avatarDiameter = min(preferredDiameter, maxAvatarBudget)
-        let rowSpacing: CGFloat = showsLabels ? 0 : -10
+        let compactRowOverlap: CGFloat = showsLabels ? 0 : -10
         let reduceMotion = accessibilityReduceMotion
 
-        return LazyVStack(spacing: rowSpacing) {
-            ForEach(rows) { row in
-                HStack(alignment: .top, spacing: itemSpacing) {
-                    ForEach(row.items) { item in
-                        honeycombNode(
-                            item: item,
-                            cellWidth: cellWidth,
-                            avatarDiameter: avatarDiameter,
-                            showsLabel: showsLabels)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .center)
-                .visualEffect { content, proxy in
-                    let viewportHeight = proxy.bounds(of: .scrollView)?.height ?? 0
-                    let rowMidY = proxy.frame(in: .scrollView).midY
-                    let metrics = DynamicUPHubLayoutPolicy.honeycombLensMetrics(
-                        rowMidY: rowMidY,
-                        viewportHeight: viewportHeight,
-                        reduceMotion: reduceMotion)
-                    return content
-                        .scaleEffect(metrics.scale)
-                        .opacity(metrics.opacity)
+        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+            HStack(alignment: .top, spacing: itemSpacing) {
+                ForEach(row.items) { item in
+                    honeycombNode(
+                        item: item,
+                        cellWidth: cellWidth,
+                        avatarDiameter: avatarDiameter,
+                        showsLabel: showsLabels)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.top, index == 0 ? 0 : compactRowOverlap)
+            .scrollTransition(.interactive(timingCurve: .easeInOut), axis: .vertical) { content, phase in
+                let scale = DynamicUPHubLayoutPolicy.honeycombScrollTransitionScale(
+                    phaseValue: phase.value,
+                    reduceMotion: reduceMotion)
+                return content.scaleEffect(scale)
+            }
         }
-        .padding(.vertical, showsLabels ? 2 : 6)
     }
 
     private func honeycombNode(
@@ -1548,20 +1556,9 @@ private struct DynamicUPAvatarBadge: View {
         ZStack(alignment: .topTrailing) {
             ZStack {
                 if item.isLive || item.hasUpdate {
-                    if usesHoneycombRing && !item.isLive {
-                        Circle()
-                            .stroke(
-                                LinearGradient(
-                                    colors: [ringColor.opacity(0.68), ringColor],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing),
-                                lineWidth: lineWidth)
-                            .frame(width: ringDiameter, height: ringDiameter)
-                    } else {
-                        Circle()
-                            .stroke(ringColor, lineWidth: lineWidth)
-                            .frame(width: ringDiameter, height: ringDiameter)
-                    }
+                    Circle()
+                        .stroke(ringColor, lineWidth: lineWidth)
+                        .frame(width: ringDiameter, height: ringDiameter)
                 }
                 AvatarRemoteImage(urlString: item.owner.face, pixelSize: Int(diameter * 2.5)) {
                     Image(systemName: "person.crop.circle.fill")
@@ -1576,12 +1573,6 @@ private struct DynamicUPAvatarBadge: View {
                         Circle().strokeBorder(ringColor, lineWidth: lineWidth)
                     }
                 }
-                .shadow(
-                    color: usesHoneycombRing
-                        ? Color.black.opacity(colorScheme == .dark ? 0.28 : 0.08)
-                        : .clear,
-                    radius: usesHoneycombRing ? 4 : 0,
-                    y: usesHoneycombRing ? 2 : 0)
             }
             .frame(width: diameter + 6, height: diameter + 6)
             if showsUpdateDot && !usesHoneycombRing && !item.isLive && item.hasUpdate {

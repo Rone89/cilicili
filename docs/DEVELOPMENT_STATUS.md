@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1332`，`origin/main` 同步至 Build `1328` `c040dcd6`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1333`，`origin/main` 同步至 Build `1328` `c040dcd6`）
 - **最新已发布版本**：`2.3.1`（Build `1324`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.1
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
+
+### 动态页「UP」蜂窝排布滚动帧率优化（2026-12-29，2.3.1 Build 1333 · 本地 `main`）
+- **分支与基线**　在 `main`（接续 `33b74b4d`）针对真机反馈的蜂窝页掉帧问题完成系统性能优化与编译验证，6 项构建配置同步递进至 `2.3.1`（Build `1333`），保持本地未推送。
+- **已实现**　① **拍平嵌套 `LazyVStack` 恢复真正虚拟化**（`bili/Sources/Features/Dynamic/DynamicUPHubView.swift`）：移除 `updatedSection` / `othersSection` 外层 `VStack` 与内层 `LazyVStack`，将分段标题与每一行蜂窝直接铺平进外层单一 `LazyVStack`，避免 SwiftUI 一次性急切实例化全部关注 UP 节点；② **以原生 `.scrollTransition` 替代逐帧 `.visualEffect` + `opacity` 离屏合成**（`DynamicUPHubView.swift`）：新增 `DynamicUPHubLayoutPolicy.honeycombScrollTransitionScale`，改用 iOS 17+ `.scrollTransition(.interactive(timingCurve: .easeInOut), axis: .vertical)` 仅在视口上下进出区执行纯 GPU `scaleEffect`（中段 `.identity` 零计算、零层失效），移除会触发 `allowsGroupOpacity` 离屏通道的逐行 `opacity` 动画；③ **消除头像离屏阴影与渐变描边**（`DynamicUPHubView.swift`）：移除 `DynamicUPAvatarBadge` 在裁剪圆形 `AvatarRemoteImage` 上的 `.shadow`（避免 20+ 头像同帧走 alpha mask 离屏阴影通道）并将渐变环改为纯色单环；④ **缓存 `sections` 分区与接入快滑延迟加载**（`DynamicUPHubView.swift`）：在 `DynamicUPHubModel` 引入按脏标记惰性缓存的 `cachedSections`（避免滚动触发 `titleState` 进度更新时反复 `O(N)` 去重分区），并在 `DynamicUPHubWorkbenchView` 的 `ScrollView` 补齐 `.defersRemoteImageLoadsDuringFastScroll()`；⑤ 同步更新 `biliTests/DynamicUPHubTests.swift` 单测为 `testHoneycombScrollTransitionScaleRespectsIdentityEdgeAndReduceMotion`。
+- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，改动文件 **0 新增告警 / 0 错误**），`git diff --check` 通过。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），尚未在模拟器运行单测，也尚未安装 Build `1333` 到真机 `RCe2027`（真机当前为 Build `1332`）；待安装真机实测动态「UP」蜂窝页快速滑动与顶底边缘缩放的 120Hz 流畅度。
 
 ### 动态页「UP」Apple Watch 风格纵向错位蜂窝排布与三态视图切换（2026-12-29，2.3.1 Build 1332 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能提交 `2568e09c`，接续 `d4d47b09`）落地动态「UP」工作台蜂窝方案 1、编译验证与真机安装，6 项构建配置为 `2.3.1`（Build `1332`，纯真机安装不递增构建号），保持本地未推送。

@@ -186,22 +186,24 @@ import XCTest
         XCTAssertEqual(rows, [[1, 2, 3, 4], [5, 6, 7], [8, 9, 10, 11], [12]])
     }
 
-    func testHoneycombLensMetricsRespectFocalZoneAndReduceMotion() {
-        let reduced = DynamicUPHubLayoutPolicy.honeycombLensMetrics(
-            rowMidY: 10, viewportHeight: 700, reduceMotion: true)
-        XCTAssertEqual(reduced.scale, 1.0, accuracy: 0.0001)
-        XCTAssertEqual(reduced.opacity, 1.0, accuracy: 0.0001)
+    func testHoneycombScrollTransitionScaleRespectsIdentityEdgeAndReduceMotion() {
+        XCTAssertEqual(
+            DynamicUPHubLayoutPolicy.honeycombScrollTransitionScale(phaseValue: 1.0, reduceMotion: true),
+            1.0,
+            accuracy: 0.0001)
+        XCTAssertEqual(
+            DynamicUPHubLayoutPolicy.honeycombScrollTransitionScale(phaseValue: 0.0, reduceMotion: false),
+            1.0,
+            accuracy: 0.0001)
 
-        let center = DynamicUPHubLayoutPolicy.honeycombLensMetrics(
-            rowMidY: 700 * 0.45, viewportHeight: 700, reduceMotion: false)
-        XCTAssertEqual(center.scale, 1.03, accuracy: 0.0001)
-        XCTAssertEqual(center.opacity, 1.0, accuracy: 0.0001)
+        let topEdge = DynamicUPHubLayoutPolicy.honeycombScrollTransitionScale(phaseValue: -1.0, reduceMotion: false)
+        let bottomEdge = DynamicUPHubLayoutPolicy.honeycombScrollTransitionScale(phaseValue: 1.0, reduceMotion: false)
+        XCTAssertEqual(topEdge, bottomEdge, accuracy: 0.0001)
+        XCTAssertEqual(topEdge, 0.86, accuracy: 0.0001)
 
-        let edge = DynamicUPHubLayoutPolicy.honeycombLensMetrics(
-            rowMidY: 0, viewportHeight: 700, reduceMotion: false)
-        XCTAssertLessThan(edge.scale, 1.0)
-        XCTAssertGreaterThan(edge.scale, 0.85)
-        XCTAssertLessThan(edge.opacity, 1.0)
+        let midTransition = DynamicUPHubLayoutPolicy.honeycombScrollTransitionScale(phaseValue: 0.5, reduceMotion: false)
+        XCTAssertGreaterThan(midTransition, topEdge)
+        XCTAssertLessThan(midTransition, 1.0)
 
         XCTAssertEqual(DynamicUPHubDisplayStyle.allCases, [.honeycomb, .grid, .list])
     }
