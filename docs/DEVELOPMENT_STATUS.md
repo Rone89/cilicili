@@ -17,11 +17,11 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
 
-### 动态页「UP」滑到底部自动加载更多关注 UP（2026-12-29，2.3.1 Build 1334 · 本地 `main`）
-- **分支与基线**　在 `main`（接续 `ac986753`）实现动态「UP」工作台与分栏侧边栏下滑近底自动加载更多关注并完成编译验证，6 项构建配置同步递进至 `2.3.1`（Build `1334`），保持本地未推送。
+### 动态页「UP」滑到底部自动加载更多关注 UP（2026-12-29，2.3.1 Build 1334 · 本地 `main`，已安装真机）
+- **分支与基线**　在 `main`（功能提交 `cf5295a0`，接续 `ac986753`）实现动态「UP」工作台与分栏侧边栏下滑近底自动加载更多关注、编译验证与真机安装，6 项构建配置为 `2.3.1`（Build `1334`，纯真机安装不递增构建号），保持本地未推送。
 - **已实现**　① **底部自动续载与防错误死循环**（`bili/Sources/Features/Dynamic/DynamicUPHubView.swift`）：新增 `DynamicUPHubLayoutPolicy.shouldAutoLoadMore` 与 `shouldPrefetchMore`，在 `DynamicUPHubModel` 增加 `canAutoLoadMore` / `autoLoadMoreIfNeeded()`；改造 `DynamicUPHubPaginationFooter`（同时覆盖 iPhone 工作台与 iPad 左侧边栏），不再要求手动点击「加载更多关注的 UP」，滑到底部自动以 `.task(id: DynamicUPHubAutoLoadKey)` 触发下一页拉取，仅在请求失败时停下并展示「重新加载」手动按钮；② **距底部 2 行提前预取**（`DynamicUPHubView.swift`）：在蜂窝、网格、列表 3 种视图的「其余关注」尾部最后 2 行触发 `.onAppear` 静默预取下一页，减少滑到底的等待停顿；③ **分页初始化竞态与重复页保护**（`bili/Sources/Features/Dynamic/DynamicView.swift`）：为 `DynamicUPSelectionModel` 补齐 `hasCompletedInitialLoad`、未初始化 `identity` 时在 `loadMore()` 自动转调 `loadInitial()`，并在 `append(_:)` / `loadSearch()` 中以实际新增去重数 > 0 作为 `hasMore` / `searchHasMore` 必要条件，避免服务端重复末页触发无限循环；④ 在 `biliTests/DynamicUPHubTests.swift` 新增 `testPaginationAutoLoadAndPrefetchPolicies`。
-- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，改动文件 **0 新增告警 / 0 错误**），`git diff --check` 通过。
-- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），尚未在模拟器运行单测，也尚未安装 Build `1334` 到真机 `RCe2027`（真机当前为 Build `1333`）；待安装真机实测连续下滑自动加载超过 50 位关注 UP 及搜索分页的无缝衔接与弱网出错重试表现。
+- **已验证（编译与真机安装）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing`（`** TEST BUILD SUCCEEDED **`，改动文件 **0 新增告警 / 0 错误**）与真机 arm64 Release 无签构建（`** BUILD SUCCEEDED **`）均通过，`git diff --check` 通过；产物经 `SKIP_BUILD=1 BUNDLE_ID=nsk-1695.v-team.cn DEVICE_UDID=00008160-001C311028434036 ./Scripts/install_device.sh` 重签校验、无线原位安装并成功拉起于 `RCe2027`（`nsk-1695.v-team.cn` `2.3.1 (1334)`，签名二进制 SHA-256 `131a23cac22363c06836043129a5994ab2201dc5c13014086ca932556ee7cfee`）。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），尚未在模拟器运行单测；待在真机 `RCe2027` 实测连续下滑自动加载超过 50 位关注 UP 及搜索分页的无缝衔接与弱网出错重试表现。
 
 ### 动态页「UP」蜂窝排布滚动帧率优化（2026-12-29，2.3.1 Build 1333 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能提交 `04563918`，接续 `33b74b4d`）针对真机反馈的蜂窝页掉帧问题完成系统性能优化、编译验证与真机安装，6 项构建配置为 `2.3.1`（Build `1333`，纯真机安装不递增构建号），保持本地未推送。
