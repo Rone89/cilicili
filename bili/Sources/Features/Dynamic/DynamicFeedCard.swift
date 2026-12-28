@@ -367,7 +367,7 @@ private struct DynamicDetailDestination: View {
                 title: "动态详情", isNavigationTitleHidden: isNavigationTitleHidden, owner: activeDisplay?.authorOwner,
                 avatarURLString: activeDisplay?.authorAvatarURLString,
                 avatarAccessibilityLabel: activeDisplay?.authorName ?? "")
-        }.softTopScrollEdgeContainer().bottomBarBackButton(showsToolbar: activeItem == nil)
+        }.bottomBarBackButton(showsToolbar: activeItem == nil)
             .adaptiveDuoFullscreenChrome(
                 isHidden: disablesDuoVerticalBar,
                 statusBarHidden: isDuoInnerDisplay || isDuoFoldedCoverDisplay || UIDevice.current.userInterfaceIdiom == .pad,
@@ -470,7 +470,7 @@ private struct DynamicDetailView: View {
             }.adaptiveReadableWidth().padding(.trailing, viewportGeometry?.trailingChromeClearance ?? 0)
         }.duoCoverFullWidthContainer().defersRemoteImageLoadsDuringFastScroll().accessibilityIdentifier("dynamic.detail.scroll").scrollIndicators(
             .hidden
-        ).scrollEdgeEffectStyle(.soft, for: .top).nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
+        ).nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
             .nativeBottomScrollEdgeBlurVisibility(isHidden: hasModalComposerPresented).onAdaptiveViewportChange(.content) { nextGeometry in
                 if viewportGeometry != nextGeometry { viewportGeometry = nextGeometry }
             }.onScrollGeometryChange(for: Bool.self) {
