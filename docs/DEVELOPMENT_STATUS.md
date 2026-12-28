@@ -17,11 +17,11 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
 
-### 动态页「UP」Apple Watch 风格纵向错位蜂窝排布与三态视图切换（2026-12-29，2.3.1 Build 1332 · 本地 `main`）
-- **分支与基线**　在 `main`（接续 `d4d47b09`）落地动态「UP」工作台蜂窝方案 1 并完成编译验证，6 项构建配置同步递进至 `2.3.1`（Build `1332`），保持本地未推送。
+### 动态页「UP」Apple Watch 风格纵向错位蜂窝排布与三态视图切换（2026-12-29，2.3.1 Build 1332 · 本地 `main`，已安装真机）
+- **分支与基线**　在 `main`（功能提交 `2568e09c`，接续 `d4d47b09`）落地动态「UP」工作台蜂窝方案 1、编译验证与真机安装，6 项构建配置为 `2.3.1`（Build `1332`，纯真机安装不递增构建号），保持本地未推送。
 - **已实现**　① **watchOS 10 风格纵向错位蜂窝与 120fps 边缘柔焦缩放**（`bili/Sources/Features/Dynamic/DynamicUPHubView.swift`）：在 `DynamicUPHubLayoutPolicy` 新增 `honeycombRowPattern`（iPhone `4-3`、无障碍大字 `3-2`、iPad 按宽 `5-4`/`6-5`/`7-6`）、`honeycombRows`、`defaultHoneycombUpdatedPreviewCount`（默认 3 行对称预览 `4-3-4` 共 11 位，避免尾行单孤项）与 `honeycombLensMetrics`（基于 `.visualEffect` + `.scrollView` 坐标系在居中焦点区保持 `1.03x` 清晰、临近屏幕上下边缘平滑微缩至 `0.87x` 并自动尊重「减弱动态效果」）；② **三态视图切换与纯头像蜂窝选项**（`DynamicUPHubView.swift`）：`DynamicUPHubDisplayStyle` 升级为 `.honeycomb`（新默认，持久化键 `cc.bili.dynamic.upHubDisplayStyle.v2`）/ `.grid` / `.list`，工具栏切换升级为原生 `Menu`，在蜂窝模式下还提供「隐藏昵称（纯头像蜂窝）/ 显示头像昵称」快捷切换（无障碍大字下自动保底显示昵称）；③ **主题色单环去噪与分组计数修正**（`DynamicUPHubView.swift`）：蜂窝模式下 `DynamicUPAvatarBadge` 移除蓝环+蓝点双层叠加，改为应用主题色柔和渐变单环与柔和阴影，最近更新图标与主题色统一；非搜索且上方存在直播或最近更新时，下方分组明确显示「其余关注 `N · 共 M 位`」消除计数歧义；④ 在 `biliTests/DynamicUPHubTests.swift` 新增 `testHoneycombRowPatternPreviewCapAndChunking` 与 `testHoneycombLensMetricsRespectFocalZoneAndReduceMotion`。
-- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，改动文件 **0 新增告警 / 0 错误**），`git diff --check` 通过。
-- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），尚未在模拟器运行单测，也尚未构建安装真机 `RCe2027`（真机当前为 Build `1330`）；待真机实测动态「UP」页纵向 `4-3` 错位蜂窝观感、上下滑动边缘柔焦缩放手感、三态 `Menu` 与纯头像切换，以及与下拉刷新和底部 TabBar 自动收起的协作表现。
+- **已验证（编译与真机安装）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing`（`** TEST BUILD SUCCEEDED **`，改动文件 **0 新增告警 / 0 错误**）与真机 arm64 Release 无签构建（`** BUILD SUCCEEDED **`）均通过，`git diff --check` 通过；产物经 `SKIP_BUILD=1 BUNDLE_ID=nsk-1695.v-team.cn DEVICE_UDID=00008160-001C311028434036 ./Scripts/install_device.sh` 重签校验、无线原位安装并成功拉起于 `RCe2027`（`nsk-1695.v-team.cn` `2.3.1 (1332)`，签名二进制 SHA-256 `b1ca6a253aa8f75205df1ff27564c58ff4c5257294dd682621cb8ee051958e41`，同包包含 Build `1331` 单人头卡与 Build `1332` 蜂窝排布）。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），尚未在模拟器运行单测；待在真机 `RCe2027` 实测动态「UP」页纵向 `4-3` 错位蜂窝观感、上下滑动边缘柔焦缩放手感、三态 `Menu` 与纯头像切换、单人浅灰紧凑头卡与 `‹ UP 列表` 返回手感，以及与下拉刷新和底部 TabBar 自动收起的协作表现。
 
 ### 动态页「UP」选中单人头卡重构与直返 UP 列表入口（2026-12-29，2.3.1 Build 1331 · 本地 `main`）
 - **分支与基线**　在 `main`（接续 `a733b86c`）完成动态「UP」页场景一 P0 优化与编译验证，6 项构建配置同步递进至 `2.3.1`（Build `1331`），保持本地未推送。
