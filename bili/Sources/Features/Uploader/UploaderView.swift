@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -46,6 +47,25 @@ struct UploaderView: View {
 
 nonisolated enum UploaderSpaceLayoutPolicy {
     static let minimumInteractiveHeight: CGFloat = 44
+    static let collapsedBioLineLimit = 2
+    static let bioExpansionCharacterThreshold = 48
+    static let bannerAvatarOverlap: CGFloat = 30
+
+    static func bannerAvatarOverlapOffset(hasBanner: Bool) -> CGFloat {
+        hasBanner ? bannerAvatarOverlap : 0
+    }
+
+    static func bannerStretchHeight(baseHeight: CGFloat, safeTopInset: CGFloat, scrollOffset: CGFloat) -> CGFloat {
+        let pullStretch = scrollOffset < 0 ? min(-scrollOffset, 180) : 0
+        return max(baseHeight + safeTopInset + pullStretch, 0)
+    }
+
+    static func shouldOfferBioExpansion(for text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let lineCount = trimmed.components(separatedBy: .newlines).count
+        return lineCount > collapsedBioLineLimit || trimmed.count > bioExpansionCharacterThreshold
+    }
 
     static func favoritePreviewSlotCount(
         containerWidth: CGFloat, isDuoUnfolded: Bool, isAccessibilitySize: Bool
@@ -180,6 +200,14 @@ nonisolated enum UploaderHeaderCopyPolicy {
     static func uidAccessibilityLabel(mid: Int, isCopied: Bool) -> String {
         isCopied ? "已复制 UID \(mid)" : "UID \(mid)，轻点复制"
     }
+
+    static func recommendBlockActionTitle(isBlocked: Bool) -> String {
+        isBlocked ? "恢复该 UP 主首页推荐" : "不看该 UP 主推荐"
+    }
+
+    static func recommendBlockFeedbackMessage(isBlocked: Bool) -> String {
+        isBlocked ? "已屏蔽该 UP 主的首页推荐" : "已恢复该 UP 主的首页推荐"
+    }
 }
 
 struct UploaderSpaceContentView: View {
@@ -192,6 +220,7 @@ struct UploaderSpaceContentView: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
     @Environment(\.padGridColumnDensity) private var padGridColumnDensity
+    @Environment(\.openURL) private var openURL
     @EnvironmentObject private var dependencies: AppDependencies
     let owner: VideoOwner
     @ObservedObject var viewModel: UploaderViewModel
@@ -202,10 +231,18 @@ struct UploaderSpaceContentView: View {
     @State private var containerSize: CGSize = .zero
     @State private var trailingChromeClearance: CGFloat = 0
     @State private var showsScrolledTitle = false
+    @State private var bannerPullOffset: CGFloat = 0
     @State private var actionNotice: SearchActionFeedbackNotice?
-    private let visibleBannerHeight: CGFloat = 120
+    @State private var isBlockedFromRecommendationsOverride: Bool?
+    private let visibleBannerHeight: CGFloat = 124
     private var contentWidth: CGFloat { containerSize.width }
     private var viewportHeight: CGFloat { containerSize.height > 0 ? containerSize.height : 900 }
+    private var displayName: String { viewModel.profile?.card?.name ?? owner.name }
+    private var isBlockedFromRecommendations: Bool {
+        guard owner.mid > 0 else { return false }
+        return isBlockedFromRecommendationsOverride
+            ?? dependencies.libraryStore.blockedHomeRecommendationUPMIDs.contains(Int64(owner.mid))
+    }
     private var effectiveHorizontalInset: CGFloat {
         contentWidth > 0
             ? AdaptiveLayoutPolicy.horizontalInset(
@@ -240,22 +277,31 @@ struct UploaderSpaceContentView: View {
                 }
             }.background(alignment: .top) {
                 if let backgroundURL {
+                    let bannerHeight = UploaderSpaceLayoutPolicy.bannerStretchHeight(
+                        baseHeight: visibleBannerHeight,
+                        safeTopInset: geometry.safeAreaInsets.top,
+                        scrollOffset: bannerPullOffset)
                     CachedRemoteImage(url: backgroundURL, targetPixelSize: 960) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
                         Rectangle().fill(.quaternary)
                     }.overlay(alignment: .top) {
                         LinearGradient(
-                            colors: [Color.black.opacity(0.38), Color.black.opacity(0.14), .clear],
+                            colors: [Color.black.opacity(0.42), Color.black.opacity(0.14), .clear],
                             startPoint: .top, endPoint: .bottom
                         ).frame(height: geometry.safeAreaInsets.top + 56)
-                    }.frame(width: geometry.size.width, height: visibleBannerHeight + geometry.safeAreaInsets.top)
+                    }.overlay(alignment: .bottom) {
+                        LinearGradient(
+                            colors: [.clear, Color(.systemBackground).opacity(0.72), Color(.systemBackground)],
+                            startPoint: .top, endPoint: .bottom
+                        ).frame(height: 46)
+                    }.frame(width: geometry.size.width, height: bannerHeight)
                         .clipped().offset(y: -geometry.safeAreaInsets.top).allowsHitTesting(false).accessibilityHidden(
                             true)
                 }
             }
         }.background(.background).navigationTitle(
-            showsScrolledTitle ? (viewModel.profile?.card?.name ?? owner.name) : ""
+            showsScrolledTitle ? displayName : ""
         ).nativeTopNavigationChrome().bottomBarBackButton(
             isEnabled: !isPresentedInSheet, showsToolbar: false
         ).task {
@@ -268,6 +314,11 @@ struct UploaderSpaceContentView: View {
             case .favorites: await viewModel.loadOwnSpaceFavorites(requiresCompleteList: true)
             case .bangumi: await viewModel.loadOwnBangumiList()
             }
+        }.onReceive(dependencies.libraryStore.$blockedHomeRecommendationUPMIDs.removeDuplicates()) { blockedMIDs in
+            let blocked = owner.mid > 0 && blockedMIDs.contains(Int64(owner.mid))
+            if isBlockedFromRecommendationsOverride != blocked {
+                isBlockedFromRecommendationsOverride = blocked
+            }
         }.toolbar {
             if isPresentedInSheet {
                 ToolbarItem(placement: .principal) {
@@ -279,6 +330,12 @@ struct UploaderSpaceContentView: View {
                     ).accessibilityIdentifier("uploader.space.sections")
                 }
             } else {
+                ToolbarItem(placement: .principal) {
+                    UploaderStickyAuthorPrincipalView(
+                        owner: owner,
+                        viewModel: viewModel,
+                        isVisible: showsScrolledTitle)
+                }
                 UploaderSpaceBottomToolbarContent(
                     sections: viewModel.spaceSections,
                     selectedSection: $selectedSection,
@@ -286,9 +343,7 @@ struct UploaderSpaceContentView: View {
                     usesDuoVerticalBar: usesDuoVerticalBar)
             }
             ToolbarItem(placement: .topBarTrailing) {
-                ShareLink(item: URL(string: "https://space.bilibili.com/\(owner.mid)")!) {
-                    Label("分享个人空间", systemImage: "square.and.arrow.up")
-                }.labelStyle(.iconOnly).tint(.primary).foregroundStyle(.primary).accessibilityLabel("分享个人空间")
+                moreActionsMenu
             }
         }.toolbarBackground(.automatic, for: .bottomBar).toolbarVisibility(
             isPresentedInSheet ? .hidden : .visible, for: .bottomBar
@@ -297,19 +352,95 @@ struct UploaderSpaceContentView: View {
             minimumHeight: UploaderSpaceLayoutPolicy.minimumInteractiveHeight
         )
     }
+    @ViewBuilder private var moreActionsMenu: some View {
+        Menu {
+            if owner.mid > 0 {
+                Button {
+                    copyUID()
+                } label: {
+                    Label(UploaderHeaderCopyPolicy.uidDisplayText(mid: owner.mid, isCopied: false), systemImage: "doc.on.doc")
+                }
+                if let spaceURL = URL(string: "https://space.bilibili.com/\(owner.mid)") {
+                    ShareLink(item: spaceURL) {
+                        Label("分享个人空间", systemImage: "square.and.arrow.up")
+                    }
+                    Button {
+                        Haptics.light()
+                        openURL(spaceURL)
+                    } label: {
+                        Label("在浏览器中打开", systemImage: "safari")
+                    }
+                }
+                if !viewModel.isOwnSpace {
+                    Divider()
+                    Button(role: isBlockedFromRecommendations ? nil : .destructive) {
+                        toggleRecommendBlock()
+                    } label: {
+                        Label(
+                            UploaderHeaderCopyPolicy.recommendBlockActionTitle(isBlocked: isBlockedFromRecommendations),
+                            systemImage: isBlockedFromRecommendations ? "arrow.uturn.backward" : "hand.raised.slash")
+                    }
+                }
+            }
+        } label: {
+            Label("更多操作", systemImage: "ellipsis")
+                .labelStyle(.iconOnly)
+                .tint(.primary)
+                .foregroundStyle(.primary)
+        }
+        .accessibilityLabel("更多操作")
+        .accessibilityIdentifier("uploader.space.moreMenu")
+    }
+    private func copyUID() {
+        UIPasteboard.general.string = String(owner.mid)
+        Haptics.success()
+        let copiedText = UploaderHeaderCopyPolicy.uidDisplayText(mid: owner.mid, isCopied: true)
+        AccessibilityNotification.Announcement(UploaderHeaderCopyPolicy.uidAccessibilityLabel(mid: owner.mid, isCopied: true)).post()
+        presentActionFeedback(isSuccess: true, message: copiedText)
+    }
+    private func toggleRecommendBlock() {
+        guard owner.mid > 0 else { return }
+        let targetMID = Int64(owner.mid)
+        let willBlock = !isBlockedFromRecommendations
+        if willBlock {
+            dependencies.libraryStore.blockHomeRecommendationUP(mid: targetMID, name: displayName)
+        } else {
+            dependencies.libraryStore.unblockHomeRecommendationUP(mid: targetMID)
+        }
+        Haptics.light()
+        let feedback = UploaderHeaderCopyPolicy.recommendBlockFeedbackMessage(isBlocked: willBlock)
+        AccessibilityNotification.Announcement(feedback).post()
+        presentActionFeedback(isSuccess: true, message: feedback)
+    }
     private func presentActionFeedback(isSuccess: Bool, message: String) {
         withAnimation(reduceMotion ? nil : .spring(duration: 0.26)) {
             actionNotice = SearchActionFeedbackNotice(isSuccess: isSuccess, message: message)
         }
     }
     private var baseScrollContent: some View {
-        ScrollView {
+        let hasBanner = backgroundURL != nil
+        let overlap = UploaderSpaceLayoutPolicy.bannerAvatarOverlapOffset(hasBanner: hasBanner)
+        return ScrollView {
             VStack(spacing: 0) {
-                if backgroundURL != nil { Color.clear.frame(height: visibleBannerHeight).accessibilityHidden(true) }
+                if hasBanner {
+                    Color.clear.frame(height: max(visibleBannerHeight - overlap, 0)).accessibilityHidden(true)
+                }
                 LazyVStack(alignment: .leading, spacing: 18) {
                     UploaderSpaceHeaderView(
-                        owner: owner, viewModel: viewModel, horizontalInset: effectiveHorizontalInset
-                    ).padding(.top, backgroundURL == nil ? 12 : 14).adaptiveReadableWidth(
+                        owner: owner,
+                        viewModel: viewModel,
+                        horizontalInset: effectiveHorizontalInset,
+                        hasBanner: hasBanner,
+                        isBlockedFromRecommendations: isBlockedFromRecommendations,
+                        onSelectVideosSection: {
+                            guard viewModel.spaceSections.contains(.videos) else { return }
+                            Haptics.light()
+                            selectedSection = .videos
+                        },
+                        onUnblockRecommendations: {
+                            if isBlockedFromRecommendations { toggleRecommendBlock() }
+                        }
+                    ).padding(.top, hasBanner ? 0 : 12).adaptiveReadableWidth(
                         maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth)
                     if usesDuoVerticalBar && !isPresentedInSheet {
                         Picker("空间内容", selection: $selectedSection) {
@@ -319,14 +450,24 @@ struct UploaderSpaceContentView: View {
                             .accessibilityIdentifier("uploader.space.sections")
                     }
                     selectedContent
-                }.padding(.trailing, trailingChromeClearance).padding(.bottom, 24).background(.background)
+                }.padding(.trailing, trailingChromeClearance).padding(.bottom, 24).background(alignment: .top) {
+                    Color(.systemBackground).padding(.top, overlap)
+                }
             }
         }.onScrollGeometryChange(for: CGFloat.self) { geometry in
             geometry.contentOffset.y + geometry.contentInsets.top
         } action: { _, offset in
             let next = UploaderSpaceLayoutPolicy.showsScrolledNavigationTitle(
                 scrollOffset: offset, hasBanner: backgroundURL != nil)
-            if next != showsScrolledTitle { showsScrolledTitle = next }
+            if next != showsScrolledTitle {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                    showsScrolledTitle = next
+                }
+            }
+            let nextPull: CGFloat = offset < 0 ? offset : 0
+            if abs(nextPull - bannerPullOffset) > 0.5 || (nextPull == 0 && bannerPullOffset != 0) {
+                bannerPullOffset = nextPull
+            }
         }.duoCoverFullWidthContainer().nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).onAdaptiveViewportChange(.grid) { geometry in
             let rounded = CGSize(width: geometry.safeSize.width, height: geometry.safeSize.height.rounded(.down))
             if abs(rounded.width - containerSize.width) > 0.5 || abs(rounded.height - containerSize.height) > 0.5 {
@@ -595,6 +736,80 @@ private struct UploaderSpaceOverviewContent: View {
     }
 }
 
+private struct UploaderStickyAuthorPrincipalView: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
+    let owner: VideoOwner
+    @ObservedObject var viewModel: UploaderViewModel
+    let isVisible: Bool
+
+    private var displayName: String { viewModel.profile?.card?.name ?? owner.name }
+    private var showsCompactFollowButton: Bool {
+        !viewModel.isOwnSpace && viewModel.canChangeRelation && viewModel.profile?.following != nil && owner.mid > 0
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            AvatarRemoteImage(urlString: viewModel.profile?.card?.face ?? owner.face, pixelSize: 84) {
+                Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
+            }
+            .frame(width: 26, height: 26)
+            .clipShape(Circle())
+            .overlay { Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5) }
+            .accessibilityHidden(true)
+
+            Text(displayName)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            if showsCompactFollowButton {
+                compactFollowButton
+            }
+        }
+        .opacity(isVisible ? 1 : 0)
+        .allowsHitTesting(isVisible)
+        .accessibilityHidden(!isVisible)
+        .accessibilityIdentifier("uploader.space.stickyPrincipal")
+    }
+
+    @ViewBuilder private var compactFollowButton: some View {
+        let label = Group {
+            if viewModel.isMutatingFollow {
+                ProgressView().controlSize(.mini)
+            } else {
+                Text(viewModel.isFollowing ? "已关注" : "关注")
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 4)
+
+        if viewModel.isFollowing {
+            Button(action: toggleFollow) { label }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .buttonBorderShape(.capsule)
+                .tint(appTintColor)
+                .disabled(viewModel.isMutatingFollow)
+                .accessibilityLabel("取消关注 \(displayName)")
+        } else {
+            Button(action: toggleFollow) { label }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.mini)
+                .buttonBorderShape(.capsule)
+                .tint(appTintFillColor)
+                .disabled(viewModel.isMutatingFollow)
+                .accessibilityLabel("关注 \(displayName)")
+        }
+    }
+
+    private func toggleFollow() {
+        Task { if await viewModel.toggleFollow() { Haptics.success() } else { Haptics.light() } }
+    }
+}
+
 struct UploaderSpaceHeaderView: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
@@ -603,83 +818,92 @@ struct UploaderSpaceHeaderView: View {
     let owner: VideoOwner
     @ObservedObject var viewModel: UploaderViewModel
     var horizontalInset: CGFloat = LibraryStore.regularPageHorizontalInset
-    @State private var isUIDCopied = false
-    @State private var uidCopyResetTask: Task<Void, Never>?
+    var hasBanner: Bool = false
+    var isBlockedFromRecommendations: Bool = false
+    var onSelectVideosSection: (() -> Void)? = nil
+    var onUnblockRecommendations: (() -> Void)? = nil
+    @State private var isBioExpanded = false
     private var card: UploaderCard? { viewModel.profile?.card }
     private var overview: UploaderSpaceOverview? { viewModel.spaceOverview }
+    private var displayName: String { card?.name ?? owner.name }
     private var statColumnCount: Int {
         UploaderSpaceLayoutPolicy.statGridColumnCount(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .bottom, spacing: 12) {
                     AvatarRemoteImage(urlString: card?.face ?? owner.face, pixelSize: 240) {
                         Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
-                    }.frame(width: 80, height: 80).clipShape(Circle()).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(card?.name ?? owner.name).font(.title2.weight(.bold))
-                        if viewModel.isOwnSpace {
-                            Text("我的个人空间").font(.subheadline).foregroundStyle(.secondary)
-                        } else if viewModel.profile?.following == nil, viewModel.canChangeRelation {
-                            Button {
-                                Haptics.light()
-                                Task { await viewModel.loadViewerRelation(force: true) }
-                            } label: {
-                                if viewModel.viewerRelationState.isLoading {
-                                    ProgressView().frame(minHeight: UploaderSpaceLayoutPolicy.minimumInteractiveHeight)
-                                } else {
-                                    Text("重新获取关注状态").font(.caption.weight(.semibold))
-                                        .padding(.horizontal, 10)
-                                        .frame(minHeight: UploaderSpaceLayoutPolicy.minimumInteractiveHeight)
-                                        .contentShape(Rectangle())
-                                }
-                            }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(appTintColor)
-                                .disabled(viewModel.viewerRelationState.isLoading)
+                    }
+                    .frame(width: 76, height: 76)
+                    .clipShape(Circle())
+                    .overlay {
+                        if hasBanner {
+                            Circle().strokeBorder(Color(.systemBackground), lineWidth: 3)
                         } else {
-                            UploaderFollowButton(owner: owner, viewModel: viewModel).disabled(
-                                !viewModel.canChangeRelation || viewModel.profile?.following == nil
-                                    || viewModel.profileState.isLoading)
+                            Circle().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
                         }
                     }
-                    Spacer(minLength: 0)
+                    .accessibilityHidden(true)
+
+                    Spacer(minLength: 8)
+
+                    headerTrailingAction
+                        .padding(.bottom, 2)
                 }
-                if overview?.level != nil || (overview?.vipLabel?.isEmpty == false) || (overview?.location?.isEmpty == false) {
-                    PlaybackSettingsWrappingFlowLayout(spacing: 6, rowSpacing: 6) {
-                        badges
+
+                VStack(alignment: .leading, spacing: 5) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .center, spacing: 6) {
+                            Text(displayName)
+                                .font(.title2.weight(.bold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                            inlineIdentityBadges
+                        }
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(displayName)
+                                .font(.title2.weight(.bold))
+                                .foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if overview?.level != nil || (overview?.vipLabel?.isEmpty == false) {
+                                PlaybackSettingsWrappingFlowLayout(spacing: 6, rowSpacing: 5) {
+                                    inlineIdentityBadges
+                                }
+                            }
+                        }
+                    }
+
+                    if hasSecondaryMetaLine {
+                        secondaryMetaLine
                     }
                 }
-                Button(action: copyUID) {
-                    HStack(spacing: 6) {
-                        Text(UploaderHeaderCopyPolicy.uidDisplayText(mid: owner.mid, isCopied: isUIDCopied))
-                            .monospacedDigit()
-                        Image(systemName: isUIDCopied ? "checkmark" : "doc.on.doc")
-                            .font(.caption2.weight(.semibold))
-                            .accessibilityHidden(true)
+
+                if let sign = card?.sign?.trimmingCharacters(in: .whitespacesAndNewlines), !sign.isEmpty {
+                    collapsibleBioSection(sign)
+                }
+
+                if isBlockedFromRecommendations, !viewModel.isOwnSpace {
+                    HStack(spacing: 8) {
+                        Label("已屏蔽该 UP 主的首页推荐", systemImage: "hand.raised.slash")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 4)
+                        if let onUnblockRecommendations {
+                            Button("恢复", action: onUnblockRecommendations)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(appTintColor)
+                                .buttonStyle(.plain)
+                        }
                     }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(isUIDCopied ? Color.green : Color.secondary)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(
-                        isUIDCopied ? Color.green.opacity(0.12) : Color(.secondarySystemFill),
-                        in: Capsule()
-                    )
-                    .frame(minHeight: UploaderSpaceLayoutPolicy.minimumInteractiveHeight, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(UploaderHeaderCopyPolicy.uidAccessibilityLabel(mid: owner.mid, isCopied: isUIDCopied))
-                .contextMenu {
-                    Button("复制 UID", systemImage: "doc.on.doc", action: copyUID)
-                }
-                if let sign = card?.sign, !sign.isEmpty {
-                    Text(sign).font(.subheadline).foregroundStyle(.secondary).fixedSize(
-                        horizontal: false, vertical: true)
-                }
-                if let verification = overview?.verification, !verification.isEmpty {
-                    Label(verification, systemImage: "checkmark.seal").font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
             }.padding(.horizontal, horizontalInset)
+
             LazyVGrid(
                 columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: statColumnCount),
                 spacing: 10
@@ -687,10 +911,14 @@ struct UploaderSpaceHeaderView: View {
                 statItem("粉丝", value: viewModel.followerCount ?? card?.fans)
                 statItem("关注", value: viewModel.followingCount ?? card?.attention)
                 statItem("获赞", value: viewModel.likeCount)
-                statItem(
-                    "投稿", value: viewModel.archiveCount ?? (viewModel.videos.isEmpty ? nil : viewModel.videos.count))
-            }.padding(.horizontal, horizontalInset)
-            Divider().padding(.horizontal, horizontalInset)
+                interactiveVideosStatItem(
+                    value: viewModel.archiveCount ?? (viewModel.videos.isEmpty ? nil : viewModel.videos.count))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 10)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.horizontal, horizontalInset)
+
             if let message = viewModel.followMessage, !message.isEmpty {
                 Label(message, systemImage: viewModel.isFollowing ? "checkmark.circle.fill" : "info.circle.fill")
                     .font(.caption.weight(.medium))
@@ -720,53 +948,151 @@ struct UploaderSpaceHeaderView: View {
                 AccessibilityNotification.Announcement(message).post()
             }
         }
-        .onDisappear { uidCopyResetTask?.cancel() }
     }
-    private func copyUID() {
-        UIPasteboard.general.string = String(owner.mid)
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
-        AccessibilityNotification.Announcement("已复制 UID \(owner.mid)").post()
-        uidCopyResetTask?.cancel()
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-            isUIDCopied = true
+
+    @ViewBuilder private var headerTrailingAction: some View {
+        if viewModel.isOwnSpace {
+            Text("我的个人空间")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Color(.secondarySystemFill), in: Capsule())
+        } else if viewModel.profile?.following == nil, viewModel.canChangeRelation {
+            Button {
+                Haptics.light()
+                Task { await viewModel.loadViewerRelation(force: true) }
+            } label: {
+                if viewModel.viewerRelationState.isLoading {
+                    ProgressView().frame(minHeight: UploaderSpaceLayoutPolicy.minimumInteractiveHeight)
+                } else {
+                    Text("重新获取关注状态").font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: UploaderSpaceLayoutPolicy.minimumInteractiveHeight)
+                        .contentShape(Rectangle())
+                }
+            }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(appTintColor)
+                .disabled(viewModel.viewerRelationState.isLoading)
+        } else {
+            UploaderFollowButton(owner: owner, viewModel: viewModel).disabled(
+                !viewModel.canChangeRelation || viewModel.profile?.following == nil
+                    || viewModel.profileState.isLoading)
         }
-        uidCopyResetTask = Task {
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled else { return }
-            withAnimation(reduceMotion ? nil : .easeIn(duration: 0.18)) {
-                isUIDCopied = false
-            }
-        }
     }
-    private func statItem(_ title: String, value: Int?) -> some View {
-        let countText = BiliFormatters.compactCount(value)
-        return VStack(alignment: .center, spacing: 4) {
-            Text(countText).font(.subheadline.weight(.bold)).monospacedDigit()
-            Text(title).font(.caption2).foregroundStyle(.secondary)
-        }.frame(maxWidth: .infinity, alignment: .center).accessibilityElement(children: .combine).accessibilityLabel(
-            value == nil ? "\(title) 暂无数据" : "\(title) \(countText)")
-    }
-    @ViewBuilder private var badges: some View {
+
+    @ViewBuilder private var inlineIdentityBadges: some View {
         if let level = overview?.level {
             Text("LV\(level)")
                 .font(.caption2.weight(.semibold)).monospacedDigit()
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 8).padding(.vertical, 3.5)
+                .padding(.horizontal, 7).padding(.vertical, 3)
                 .background(Color(.tertiarySystemFill), in: Capsule())
         }
         if let vip = overview?.vipLabel, !vip.isEmpty {
             Text(vip)
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(softBadgeTextColor)
-                .padding(.horizontal, 8).padding(.vertical, 3.5)
+                .padding(.horizontal, 7).padding(.vertical, 3)
                 .background(appTintColor.opacity(0.12), in: Capsule())
         }
-        if let location = overview?.location, !location.isEmpty {
-            Label(location, systemImage: "mappin.and.ellipse")
-                .font(.caption2.weight(.medium))
+    }
+
+    private var hasSecondaryMetaLine: Bool {
+        (overview?.verification?.isEmpty == false) || (overview?.location?.isEmpty == false)
+    }
+
+    @ViewBuilder private var secondaryMetaLine: some View {
+        let verification = overview?.verification?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let location = overview?.location?.trimmingCharacters(in: .whitespacesAndNewlines)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if let verification, !verification.isEmpty {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.caption2)
+                    .foregroundStyle(appTintColor)
+                    .accessibilityHidden(true)
+                Text(verification)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            if let location, !location.isEmpty {
+                if let verification, !verification.isEmpty {
+                    Text("·")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                } else {
+                    Image(systemName: "mappin.and.ellipse")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                Text(location)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private func collapsibleBioSection(_ sign: String) -> some View {
+        let canExpand = UploaderSpaceLayoutPolicy.shouldOfferBioExpansion(for: sign)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(sign)
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 8).padding(.vertical, 3.5)
-                .background(Color(.tertiarySystemFill), in: Capsule())
+                .lineLimit(canExpand && !isBioExpanded ? UploaderSpaceLayoutPolicy.collapsedBioLineLimit : nil)
+                .fixedSize(horizontal: false, vertical: true)
+            if canExpand {
+                Button {
+                    Haptics.light()
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                        isBioExpanded.toggle()
+                    }
+                } label: {
+                    Text(isBioExpanded ? "收起简介" : "展开简介")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(appTintColor)
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("uploader.header.bioToggle")
+            }
+        }
+    }
+
+    private func statItem(_ title: String, value: Int?) -> some View {
+        let countText = BiliFormatters.compactCount(value)
+        return VStack(alignment: .center, spacing: 3) {
+            Text(countText).font(.subheadline.weight(.bold)).monospacedDigit()
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .center).accessibilityElement(children: .combine).accessibilityLabel(
+            value == nil ? "\(title) 暂无数据" : "\(title) \(countText)")
+    }
+
+    @ViewBuilder private func interactiveVideosStatItem(value: Int?) -> some View {
+        let countText = BiliFormatters.compactCount(value)
+        if let onSelectVideosSection {
+            Button(action: onSelectVideosSection) {
+                VStack(alignment: .center, spacing: 3) {
+                    Text(countText).font(.subheadline.weight(.bold)).monospacedDigit().foregroundStyle(.primary)
+                    HStack(spacing: 2) {
+                        Text("投稿")
+                        Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)).accessibilityHidden(true)
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(appTintColor)
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(value == nil ? "投稿 暂无数据，轻点查看投稿" : "投稿 \(countText)，轻点查看投稿")
+            .accessibilityIdentifier("uploader.header.stat.videos")
+        } else {
+            statItem("投稿", value: value)
         }
     }
 }

@@ -481,6 +481,36 @@ final class UploaderSpaceOverviewTests: XCTestCase {
         XCTAssertEqual(route.webURL?.absoluteString, "https://www.bilibili.com/opus/99887766")
     }
 
+    func testUploaderHeaderP0LayoutAndCopyPolicies() {
+        // Banner overlap & pull-to-stretch policy
+        XCTAssertEqual(UploaderSpaceLayoutPolicy.bannerAvatarOverlapOffset(hasBanner: true), 30)
+        XCTAssertEqual(UploaderSpaceLayoutPolicy.bannerAvatarOverlapOffset(hasBanner: false), 0)
+        XCTAssertEqual(
+            UploaderSpaceLayoutPolicy.bannerStretchHeight(baseHeight: 124, safeTopInset: 59, scrollOffset: 0), 183)
+        XCTAssertEqual(
+            UploaderSpaceLayoutPolicy.bannerStretchHeight(baseHeight: 124, safeTopInset: 59, scrollOffset: 60), 183)
+        XCTAssertEqual(
+            UploaderSpaceLayoutPolicy.bannerStretchHeight(baseHeight: 124, safeTopInset: 59, scrollOffset: -42), 225)
+        XCTAssertEqual(
+            UploaderSpaceLayoutPolicy.bannerStretchHeight(baseHeight: 124, safeTopInset: 59, scrollOffset: -400), 363)
+
+        // Bio progressive disclosure threshold
+        XCTAssertFalse(UploaderSpaceLayoutPolicy.shouldOfferBioExpansion(for: ""))
+        XCTAssertFalse(UploaderSpaceLayoutPolicy.shouldOfferBioExpansion(for: "   "))
+        XCTAssertFalse(UploaderSpaceLayoutPolicy.shouldOfferBioExpansion(for: "每周五更新苹果设计解析"))
+        XCTAssertFalse(UploaderSpaceLayoutPolicy.shouldOfferBioExpansion(for: "第一行简介\n第二行简介"))
+        XCTAssertTrue(UploaderSpaceLayoutPolicy.shouldOfferBioExpansion(for: "第一行简介\n第二行简介\n第三行商务合作"))
+        XCTAssertTrue(
+            UploaderSpaceLayoutPolicy.shouldOfferBioExpansion(
+                for: "专注苹果生态设计研读、iOS/macOS 原生工程实战与影像器材深度评测，每周五晚准时更新长视频，商务合作请私信联系。"))
+
+        // Recommend block menu & feedback copy
+        XCTAssertEqual(UploaderHeaderCopyPolicy.recommendBlockActionTitle(isBlocked: false), "不看该 UP 主推荐")
+        XCTAssertEqual(UploaderHeaderCopyPolicy.recommendBlockActionTitle(isBlocked: true), "恢复该 UP 主首页推荐")
+        XCTAssertEqual(UploaderHeaderCopyPolicy.recommendBlockFeedbackMessage(isBlocked: true), "已屏蔽该 UP 主的首页推荐")
+        XCTAssertEqual(UploaderHeaderCopyPolicy.recommendBlockFeedbackMessage(isBlocked: false), "已恢复该 UP 主的首页推荐")
+    }
+
     private func decode(_ json: String) throws -> UploaderSpaceOverview {
         try JSONDecoder.bili.decode(UploaderSpaceOverview.self, from: Data(json.utf8))
     }
