@@ -138,10 +138,12 @@ extension LibraryStore {
         let resolved = preference.resolvedForCurrentDevice
         updateValue(playbackState, \.videoCodecPreference, resolved)
         userDefaults.set(resolved.rawValue, forKey: Self.videoCodecPreferenceKey)
+        if userDefaults === UserDefaults.standard { VideoCodecPreference.invalidateStandardCache() }
         PlayerSettings.shared.reload()
     }
     func setForceHardwareDecodeEnabled(_ isEnabled: Bool) {
         store(playbackState, \.forceHardwareDecodeEnabled, isEnabled, key: Self.forceHardwareDecodeKey)
+        if userDefaults === UserDefaults.standard { PlaybackHardwareDecodePolicy.invalidateStandardCache() }
         PlayerSettings.shared.reload()
     }
     func setPlayerThreeZoneVerticalGestureEnabled(_ isEnabled: Bool) {
@@ -209,6 +211,7 @@ extension LibraryStore {
     }
     func setPrefersBackupAudioURL(_ isEnabled: Bool) {
         store(playbackState, \.prefersBackupAudioURL, isEnabled, key: Self.prefersBackupAudioURLKey)
+        if userDefaults === UserDefaults.standard { PlaybackAudioURLPolicy.invalidateStandardCache() }
     }
     func effectivePreferredVideoQuality(for networkClass: PlaybackEnvironment.NetworkClass) -> Int? {
         Self.effectivePreferredVideoQuality(

@@ -1,7 +1,115 @@
 import Combine
 import Foundation
+import os
 
 typealias DashStream = DASHStream
+
+nonisolated final class PlaybackStandardDefaultsPolicyCache: Sendable {
+    static let shared = PlaybackStandardDefaultsPolicyCache()
+    private struct State: Sendable {
+        var generation: UInt64 = 0
+        var videoCodecPreference: VideoCodecPreference?
+        var forceHardwareDecode: Bool?
+        var prefersBackupAudioURL: Bool?
+        var cacheHitCount: Int = 0
+        var cacheMissCount: Int = 0
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    private nonisolated(unsafe) let didChangeObserver: NSObjectProtocol
+    private init() {
+        let state = self.state
+        didChangeObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: nil
+        ) { _ in
+            state.withLock { s in
+                s.generation &+= 1
+                s.videoCodecPreference = nil
+                s.forceHardwareDecode = nil
+                s.prefersBackupAudioURL = nil
+            }
+        }
+    }
+    deinit {
+        NotificationCenter.default.removeObserver(didChangeObserver)
+    }
+    func videoCodecPreference(compute: () -> VideoCodecPreference) -> VideoCodecPreference {
+        let (cached, generation) = state.withLock { s -> (VideoCodecPreference?, UInt64) in
+            if let cached = s.videoCodecPreference {
+                s.cacheHitCount += 1
+                return (cached, s.generation)
+            }
+            s.cacheMissCount += 1
+            return (nil, s.generation)
+        }
+        if let cached { return cached }
+        let value = compute()
+        state.withLock { s in
+            if s.generation == generation { s.videoCodecPreference = value }
+        }
+        return value
+    }
+    func forceHardwareDecode(compute: () -> Bool) -> Bool {
+        let (cached, generation) = state.withLock { s -> (Bool?, UInt64) in
+            if let cached = s.forceHardwareDecode {
+                s.cacheHitCount += 1
+                return (cached, s.generation)
+            }
+            s.cacheMissCount += 1
+            return (nil, s.generation)
+        }
+        if let cached { return cached }
+        let value = compute()
+        state.withLock { s in
+            if s.generation == generation { s.forceHardwareDecode = value }
+        }
+        return value
+    }
+    func prefersBackupAudioURL(compute: () -> Bool) -> Bool {
+        let (cached, generation) = state.withLock { s -> (Bool?, UInt64) in
+            if let cached = s.prefersBackupAudioURL {
+                s.cacheHitCount += 1
+                return (cached, s.generation)
+            }
+            s.cacheMissCount += 1
+            return (nil, s.generation)
+        }
+        if let cached { return cached }
+        let value = compute()
+        state.withLock { s in
+            if s.generation == generation { s.prefersBackupAudioURL = value }
+        }
+        return value
+    }
+    func invalidateVideoCodecPreference() {
+        state.withLock { s in
+            s.generation &+= 1
+            s.videoCodecPreference = nil
+        }
+    }
+    func invalidateForceHardwareDecode() {
+        state.withLock { s in
+            s.generation &+= 1
+            s.forceHardwareDecode = nil
+        }
+    }
+    func invalidatePrefersBackupAudioURL() {
+        state.withLock { s in
+            s.generation &+= 1
+            s.prefersBackupAudioURL = nil
+        }
+    }
+    func invalidateAll() {
+        state.withLock { s in
+            s.generation &+= 1
+            s.videoCodecPreference = nil
+            s.forceHardwareDecode = nil
+            s.prefersBackupAudioURL = nil
+        }
+    }
+    var cacheStatsForTesting: (hits: Int, misses: Int) {
+        state.withLock { ($0.cacheHitCount, $0.cacheMissCount) }
+    }
+}
 
 struct VideoCodecPreference: Identifiable, Codable, Equatable, Sendable {
     nonisolated static let storageKey = "cc.bili.playback.videoCodecPreference.v1"
@@ -36,6 +144,19 @@ struct VideoCodecPreference: Identifiable, Codable, Equatable, Sendable {
     }
     nonisolated static func stored(
         in userDefaults: UserDefaults = .standard, supportsAV1Decode: Bool = PlaybackCodecPolicy.canDecodeAV1
+    ) -> VideoCodecPreference {
+        if userDefaults === UserDefaults.standard, supportsAV1Decode == PlaybackCodecPolicy.canDecodeAV1 {
+            return PlaybackStandardDefaultsPolicyCache.shared.videoCodecPreference {
+                loadStoredUncached(in: userDefaults, supportsAV1Decode: supportsAV1Decode)
+            }
+        }
+        return loadStoredUncached(in: userDefaults, supportsAV1Decode: supportsAV1Decode)
+    }
+    nonisolated static func invalidateStandardCache() {
+        PlaybackStandardDefaultsPolicyCache.shared.invalidateVideoCodecPreference()
+    }
+    nonisolated private static func loadStoredUncached(
+        in userDefaults: UserDefaults, supportsAV1Decode: Bool
     ) -> VideoCodecPreference {
         guard let rawValue = userDefaults.string(forKey: storageKey) else {
             return defaultPreference(supportsAV1Decode: supportsAV1Decode)
@@ -139,7 +260,15 @@ enum PlaybackHardwareDecodePolicy {
     nonisolated static let storageKey = "cc.bili.playback.forceHardwareDecode.v1"
     nonisolated static let defaultValue = true
     nonisolated static func stored(in userDefaults: UserDefaults = .standard) -> Bool {
-        userDefaults.object(forKey: storageKey) as? Bool ?? defaultValue
+        if userDefaults === UserDefaults.standard {
+            return PlaybackStandardDefaultsPolicyCache.shared.forceHardwareDecode {
+                userDefaults.object(forKey: storageKey) as? Bool ?? defaultValue
+            }
+        }
+        return userDefaults.object(forKey: storageKey) as? Bool ?? defaultValue
+    }
+    nonisolated static func invalidateStandardCache() {
+        PlaybackStandardDefaultsPolicyCache.shared.invalidateForceHardwareDecode()
     }
 }
 
@@ -147,7 +276,15 @@ enum PlaybackAudioURLPolicy {
     nonisolated static let storageKey = "cc.bili.playback.prefersBackupAudioURL.v1"
     nonisolated static let defaultValue = false
     nonisolated static func stored(in userDefaults: UserDefaults = .standard) -> Bool {
-        userDefaults.object(forKey: storageKey) as? Bool ?? defaultValue
+        if userDefaults === UserDefaults.standard {
+            return PlaybackStandardDefaultsPolicyCache.shared.prefersBackupAudioURL {
+                userDefaults.object(forKey: storageKey) as? Bool ?? defaultValue
+            }
+        }
+        return userDefaults.object(forKey: storageKey) as? Bool ?? defaultValue
+    }
+    nonisolated static func invalidateStandardCache() {
+        PlaybackStandardDefaultsPolicyCache.shared.invalidatePrefersBackupAudioURL()
     }
 }
 
@@ -191,12 +328,14 @@ extension DASHStream {
         else { return }
         videoCodecPreference = resolvedPreference
         userDefaults.set(resolvedPreference.rawValue, forKey: VideoCodecPreference.storageKey)
+        if userDefaults === UserDefaults.standard { VideoCodecPreference.invalidateStandardCache() }
     }
     func setForceHardwareDecodeEnabled(_ isEnabled: Bool) {
         guard forceHardwareDecodeEnabled != isEnabled
                 || PlaybackHardwareDecodePolicy.stored(in: userDefaults) != isEnabled else { return }
         forceHardwareDecodeEnabled = isEnabled
         userDefaults.set(isEnabled, forKey: PlaybackHardwareDecodePolicy.storageKey)
+        if userDefaults === UserDefaults.standard { PlaybackHardwareDecodePolicy.invalidateStandardCache() }
     }
     func reload() {
         videoCodecPreference = VideoCodecPreference.stored(in: userDefaults)

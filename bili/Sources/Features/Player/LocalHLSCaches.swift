@@ -561,6 +561,7 @@ actor LocalHLSBridgeInstanceCache {
 
 actor HLSSourcePreferenceCache {
     static let shared = HLSSourcePreferenceCache()
+    nonisolated static let trimExpiredThrottleInterval: TimeInterval = 60
     private let ttl: TimeInterval = 24 * 60 * 60
     private let sessionAvoidanceTTL: TimeInterval = 10 * 60
     private let maxCount = 256
@@ -571,6 +572,8 @@ actor HLSSourcePreferenceCache {
     private var hostScores: [String: HostScore] = [:]
     private var sessionAvoidance: [String: SessionAvoidance] = [:]
     private var hasLoadedStore = false
+    private var lastTrimExpiredAt: Date?
+    private var trimExpiredExecutionCount = 0
     private var persistTask: Task<Void, Never>?
     private var persistDirty = false
     init(directory: URL? = nil) {
@@ -580,6 +583,12 @@ actor HLSSourcePreferenceCache {
         storeURL = directory.appendingPathComponent("HLSSourcePreferenceCache-v2.json")
         hostScoreStoreURL = directory.appendingPathComponent("HLSSourceScores-v2.json")
     }
+    func prewarm() {
+        loadStoreIfNeeded()
+    }
+    var isStoreLoadedForTesting: Bool { hasLoadedStore }
+    var trimExpiredExecutionCountForTesting: Int { trimExpiredExecutionCount }
+    func setLastTrimExpiredAtForTesting(_ date: Date?) { lastTrimExpiredAt = date }
     func topPreferredHostOrigins(
         limit: Int = 2,
         networkClass: PlaybackEnvironment.NetworkClass = PlaybackEnvironment.current.networkClass
@@ -746,7 +755,6 @@ actor HLSSourcePreferenceCache {
         return "\(networkClass.performanceSampleKey)|host|" + hosts.joined(separator: "|")
     }
     private func demoteSessionAvoidedHosts(_ urls: [URL], networkClass: PlaybackEnvironment.NetworkClass) -> [URL] {
-        trimSessionAvoidance()
         guard !sessionAvoidance.isEmpty else { return urls }
         var preferred: [URL] = []
         var avoided: [URL] = []
@@ -798,15 +806,26 @@ actor HLSSourcePreferenceCache {
         let trimmed = host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         return trimmed.isEmpty ? nil : trimmed
     }
-    private func trimSessionAvoidance() {
-        let now = Date()
+    private func trimSessionAvoidance(now: Date = Date()) {
+        guard !sessionAvoidance.isEmpty else { return }
         sessionAvoidance = sessionAvoidance.filter { $0.value.expiresAt > now }
     }
-    private func trimExpired() {
-        let expiry = Date().addingTimeInterval(-ttl)
-        entries = entries.filter { $0.value.date >= expiry }
-        hostScores = hostScores.filter { $0.value.date >= expiry }
-        trimSessionAvoidance()
+    private func trimExpired(force: Bool = false, now: Date = Date()) {
+        if !force, let lastTrimExpiredAt,
+            now.timeIntervalSince(lastTrimExpiredAt) < Self.trimExpiredThrottleInterval
+        {
+            return
+        }
+        lastTrimExpiredAt = now
+        trimExpiredExecutionCount += 1
+        let expiry = now.addingTimeInterval(-ttl)
+        if !entries.isEmpty {
+            entries = entries.filter { $0.value.date >= expiry }
+        }
+        if !hostScores.isEmpty {
+            hostScores = hostScores.filter { $0.value.date >= expiry }
+        }
+        trimSessionAvoidance(now: now)
     }
     private func trimIfNeeded() {
         guard entries.count > maxCount else { return }
@@ -827,7 +846,7 @@ actor HLSSourcePreferenceCache {
         if let data = try? Data(contentsOf: hostScoreStoreURL),
             let persistedScores = try? JSONDecoder.bili.decode([String: HostScore].self, from: data)
         { hostScores = persistedScores }
-        trimExpired()
+        trimExpired(force: true)
         trimIfNeeded()
         trimHostScoresIfNeeded()
     }

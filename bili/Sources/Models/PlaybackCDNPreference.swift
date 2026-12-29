@@ -489,15 +489,36 @@ nonisolated final class PlaybackURLPreferenceStore: Sendable {
     private struct State: Sendable {
         var scores: [String: HostScore] = [:]
         var hasLoadedStore = false
+        var isPrewarmScheduled = false
         var persistDirty = false
         var isPersistScheduled = false
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let ttl: TimeInterval = 24 * 60 * 60
     private let maxScoreCount = 256
-    private let storeURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("PlaybackURLPreferenceScores.json")
-    private init() {}
+    private let storeURL: URL
+    private init() {
+        self.storeURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("PlaybackURLPreferenceScores.json")
+    }
+    init(storeURL: URL) {
+        self.storeURL = storeURL
+    }
+    func prewarmAsync() {
+        let shouldSchedule = state.withLock { s -> Bool in
+            guard !s.hasLoadedStore, !s.isPrewarmScheduled else { return false }
+            s.isPrewarmScheduled = true
+            return true
+        }
+        guard shouldSchedule else { return }
+        let store = self
+        DispatchQueue.global(qos: .utility).async {
+            store.loadStoreIfNeeded()
+        }
+    }
+    var isStoreLoadedForTesting: Bool {
+        state.withLock { $0.hasLoadedStore }
+    }
     func orderedURLs(_ urls: [URL]) -> [URL] {
         let urls = urls.removingDuplicates()
         guard urls.count > 1 else { return urls }

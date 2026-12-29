@@ -122,15 +122,23 @@ nonisolated struct PlayURLData: Decodable, Sendable {
         playVariants.contains { $0.isPlayable && !$0.isProgressiveFastStart }
     }
     nonisolated var highestPlayableQuality: Int { playVariants.filter(\.isPlayable).map(\.quality).max() ?? 0 }
-    nonisolated func hasPlayableQuality(_ quality: Int) -> Bool {
-        playVariants.contains { $0.satisfiesPreferredQuality(quality) }
+    nonisolated private static func variants(_ variants: [PlayVariant], hasPlayableQuality quality: Int) -> Bool {
+        variants.contains { $0.satisfiesPreferredQuality(quality) }
     }
-    nonisolated func hasMediaPayloadQuality(_ quality: Int) -> Bool {
-        playVariants.contains { $0.quality == quality && $0.videoURL != nil && ($0.audioURL != nil
+    nonisolated private static func variants(_ variants: [PlayVariant], hasMediaPayloadQuality quality: Int) -> Bool {
+        variants.contains { $0.quality == quality && $0.videoURL != nil && ($0.audioURL != nil
             || $0.videoStream == nil) }
     }
+    nonisolated func hasPlayableQuality(_ quality: Int) -> Bool {
+        Self.variants(playVariants, hasPlayableQuality: quality)
+    }
+    nonisolated func hasMediaPayloadQuality(_ quality: Int) -> Bool {
+        Self.variants(playVariants, hasMediaPayloadQuality: quality)
+    }
     nonisolated func hasPlayableMediaQuality(_ quality: Int) -> Bool {
-        hasPlayableQuality(quality) && hasMediaPayloadQuality(quality)
+        let variants = playVariants
+        return Self.variants(variants, hasPlayableQuality: quality)
+            && Self.variants(variants, hasMediaPayloadQuality: quality)
     }
     nonisolated var advertisedQualities: Set<Int> {
         let explicit = explicitlyAdvertisedQualities
@@ -177,11 +185,16 @@ nonisolated struct PlayURLData: Decodable, Sendable {
         return "targetAvailability target=\(requestedQuality) accept=\(accept) support=\(support) dash=\(dashSummary) playable=\(isPlayable ? "yes" : "no") reason=\(reason)"
     }
     nonisolated func shouldRefetchForPreferredQuality(_ quality: Int) -> Bool {
-        guard playVariants.contains(where: \.isPlayable), !hasPlayableMediaQuality(quality) else { return false }
+        let variants = playVariants
+        let hasTargetMediaQuality =
+            Self.variants(variants, hasPlayableQuality: quality)
+            && Self.variants(variants, hasMediaPayloadQuality: quality)
+        guard variants.contains(where: \.isPlayable), !hasTargetMediaQuality else { return false }
         if let verifiedCeiling = verifiedUnavailableAboveQuality, quality > verifiedCeiling {
             return false
         }
-        return advertisedQualities.isEmpty || advertisedQualities.contains(quality)
+        let advertised = advertisedQualities
+        return advertised.isEmpty || advertised.contains(quality)
     }
     nonisolated var playVariants: [PlayVariant] { playVariants(cdnPreference: .automatic) }
     nonisolated func playVariants(cdnPreference: PlaybackCDNPreference) -> [PlayVariant] {
@@ -193,33 +206,40 @@ nonisolated struct PlayURLData: Decodable, Sendable {
         requiresHardwareDecode: Bool = PlaybackHardwareDecodePolicy.defaultValue,
         prefersBackupAudioURL: Bool = PlaybackAudioURLPolicy.stored()) -> [PlayVariant] {
         let bestAudio = dash?.bestAudioStream
+        let bestAudioURL = bestAudio?.playURL(cdnPreference: cdnPreference, prefersBackup: prefersBackupAudioURL)
         let videosByQuality = Dictionary(grouping: dash?.video ?? [], by: { $0.id ?? 0 })
         let descriptions = descriptionsByQuality
         let supportByQuality = (supportFormats ?? []).reduce(into: [Int: PlaySupportFormat]()) { result, format in
             if let q = format.quality, result[q] == nil { result[q] = format }
         }
         var orderedQualities = [Int]()
-        func appendQuality(_ q: Int?) { if let q, !orderedQualities.contains(q) { orderedQualities.append(q) } }
+        var seenQualities = Set<Int>()
+        func appendQuality(_ q: Int?) {
+            if let q, seenQualities.insert(q).inserted { orderedQualities.append(q) }
+        }
         supportFormats?.forEach { appendQuality($0.quality) }
         acceptQuality?.forEach(appendQuality)
         dash?.video?.forEach { appendQuality($0.id) }
         if orderedQualities.isEmpty { appendQuality(quality) }
         var variants = [PlayVariant]()
-        for q in orderedQualities {
-            let support = supportByQuality[q]
-            let candidates = (videosByQuality[q] ?? []).filter(\.isHardwareDecodingCompatibleVideo)
-            guard let stream = DashStreamDispatcher.selectBestStream(from: candidates, preference: codecPreference),
-                let streamURL = stream.playURL(cdnPreference: cdnPreference), let bestAudio,
-                let audioURL = bestAudio.playURL(cdnPreference: cdnPreference, prefersBackup: prefersBackupAudioURL)
-            else { continue }
-            let rawTitle = support?.title ?? descriptions[q]
-            variants.append(
-                PlayVariant(
-                    quality: q, title: rawTitle ?? BiliVideoQuality.title(for: q), videoURL: streamURL,
-                        audioURL: audioURL,
-                    videoStream: stream, audioStream: bestAudio, codec: stream.codecLabel ?? support?.codecLabel,
-                    resolution: stream.resolutionLabel, frameRate: stream.frameRate, bandwidth: stream.bandwidth,
-                    isHDR: Self.isHDR(quality: q, title: rawTitle), badge: support?.badge))
+        var presentQualities = Set<Int>()
+        if let bestAudio, let audioURL = bestAudioURL {
+            for q in orderedQualities {
+                let support = supportByQuality[q]
+                let candidates = (videosByQuality[q] ?? []).filter(\.isHardwareDecodingCompatibleVideo)
+                guard let stream = DashStreamDispatcher.selectBestStream(from: candidates, preference: codecPreference),
+                    let streamURL = stream.playURL(cdnPreference: cdnPreference)
+                else { continue }
+                let rawTitle = support?.title ?? descriptions[q]
+                variants.append(
+                    PlayVariant(
+                        quality: q, title: rawTitle ?? BiliVideoQuality.title(for: q), videoURL: streamURL,
+                            audioURL: audioURL,
+                        videoStream: stream, audioStream: bestAudio, codec: stream.codecLabel ?? support?.codecLabel,
+                        resolution: stream.resolutionLabel, frameRate: stream.frameRate, bandwidth: stream.bandwidth,
+                        isHDR: Self.isHDR(quality: q, title: rawTitle), badge: support?.badge))
+                presentQualities.insert(q)
+            }
         }
         if (!requiresHardwareDecode || !variants.contains(where: \.isPlayable)), let durl, !durl.isEmpty {
             let q = quality ?? orderedQualities.first ?? 0
@@ -236,9 +256,10 @@ nonisolated struct PlayURLData: Decodable, Sendable {
                             audioStream: nil,
                         codec: support?.codecLabel, resolution: nil, frameRate: nil, bandwidth: nil,
                         isHDR: Self.isHDR(quality: q, title: rawTitle), badge: support?.badge))
+                presentQualities.insert(q)
             }
         }
-        for q in orderedQualities where q > 0 && !variants.contains(where: { $0.quality == q }) {
+        for q in orderedQualities where q > 0 && !presentQualities.contains(q) {
             let support = supportByQuality[q]
             let advertised = videosByQuality[q] ?? []
             let rep = DashStreamDispatcher.selectBestStream(
@@ -577,9 +598,10 @@ nonisolated struct DASHStream: Decodable, Hashable, Sendable {
     }
     nonisolated func playbackURLCandidates(cdnPreference: PlaybackCDNPreference) -> [URL] {
         let primary = URL(string: baseURL)
-        let preferred = cdnPreference.preferredURLs(primary: primary, backups: backupPlayURLs)
+        let backups = backupPlayURLs
+        let preferred = cdnPreference.preferredURLs(primary: primary, backups: backups)
         return (
-            [preferred.primary].compactMap { $0 } + preferred.backups + [primary].compactMap { $0 } + backupPlayURLs
+            [preferred.primary].compactMap { $0 } + preferred.backups + [primary].compactMap { $0 } + backups
         )
             .removingDuplicates()
     }

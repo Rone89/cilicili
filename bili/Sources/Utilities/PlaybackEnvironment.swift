@@ -125,28 +125,28 @@ nonisolated enum AV1HardwareDecodeProbeResult: Equatable, Sendable {
 }
 
 nonisolated enum PlaybackCodecPolicy {
-    nonisolated static var av1HardwareDecodeProbe: AV1HardwareDecodeProbeResult {
+    nonisolated static let av1HardwareDecodeProbe: AV1HardwareDecodeProbeResult = {
         #if targetEnvironment(simulator)
             .simulator
         #else
             VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1) ? .supported : .unsupported
         #endif
-    }
-    nonisolated static var canDecodeAV1: Bool { av1HardwareDecodeProbe.isSupported }
-    nonisolated static var canDecodeHEVC: Bool {
+    }()
+    nonisolated static let canDecodeAV1: Bool = av1HardwareDecodeProbe.isSupported
+    nonisolated static let canDecodeHEVC: Bool = {
         #if targetEnvironment(simulator)
             true
         #else
             VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
         #endif
-    }
-    nonisolated static var canDecodeHDRVideo: Bool {
+    }()
+    nonisolated static let canDecodeHDRVideo: Bool = {
         #if targetEnvironment(simulator)
             false
         #else
             canDecodeHEVC
         #endif
-    }
+    }()
     nonisolated static func canDecode(dynamicRange: BiliVideoDynamicRange) -> Bool {
         dynamicRange == .sdr ? true : canDecodeHDRVideo
     }

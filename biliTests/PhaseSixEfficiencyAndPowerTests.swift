@@ -271,4 +271,172 @@ final class PhaseSixEfficiencyAndPowerTests: XCTestCase {
                 for: URL(string: "https://www.bilibili.com/video/BV1xx411c7mD/")!),
             "BV1xx411c7mD")
     }
+
+    func testPlaybackCodecPolicyHardwareProbeConstantsRemainConsistent() {
+        let probe = PlaybackCodecPolicy.av1HardwareDecodeProbe
+        XCTAssertEqual(PlaybackCodecPolicy.av1HardwareDecodeProbe, probe)
+        XCTAssertEqual(PlaybackCodecPolicy.canDecodeAV1, probe.isSupported)
+        #if targetEnvironment(simulator)
+            XCTAssertEqual(probe, .simulator)
+            XCTAssertFalse(PlaybackCodecPolicy.canDecodeAV1)
+            XCTAssertTrue(PlaybackCodecPolicy.canDecodeHEVC)
+            XCTAssertFalse(PlaybackCodecPolicy.canDecodeHDRVideo)
+        #else
+            XCTAssertEqual(PlaybackCodecPolicy.canDecodeHDRVideo, PlaybackCodecPolicy.canDecodeHEVC)
+        #endif
+    }
+
+    @MainActor
+    func testPlaybackPolicyStandardDefaultsCacheHitsInvalidatesAndIsolatesCustomSuites() {
+        let standard = UserDefaults.standard
+        let previousCodec = standard.object(forKey: VideoCodecPreference.storageKey)
+        let previousHardware = standard.object(forKey: PlaybackHardwareDecodePolicy.storageKey)
+        let previousBackupAudio = standard.object(forKey: PlaybackAudioURLPolicy.storageKey)
+        defer {
+            if let previousCodec {
+                standard.set(previousCodec, forKey: VideoCodecPreference.storageKey)
+            } else {
+                standard.removeObject(forKey: VideoCodecPreference.storageKey)
+            }
+            if let previousHardware {
+                standard.set(previousHardware, forKey: PlaybackHardwareDecodePolicy.storageKey)
+            } else {
+                standard.removeObject(forKey: PlaybackHardwareDecodePolicy.storageKey)
+            }
+            if let previousBackupAudio {
+                standard.set(previousBackupAudio, forKey: PlaybackAudioURLPolicy.storageKey)
+            } else {
+                standard.removeObject(forKey: PlaybackAudioURLPolicy.storageKey)
+            }
+            PlaybackStandardDefaultsPolicyCache.shared.invalidateAll()
+            PlayerSettings.shared.reload()
+        }
+
+        standard.set(VideoCodecPreference.forceHEVC.rawValue, forKey: VideoCodecPreference.storageKey)
+        standard.set(false, forKey: PlaybackHardwareDecodePolicy.storageKey)
+        standard.set(true, forKey: PlaybackAudioURLPolicy.storageKey)
+        PlaybackStandardDefaultsPolicyCache.shared.invalidateAll()
+
+        let statsBeforeColdReads = PlaybackStandardDefaultsPolicyCache.shared.cacheStatsForTesting
+        XCTAssertEqual(VideoCodecPreference.stored(), .forceHEVC)
+        XCTAssertFalse(PlaybackHardwareDecodePolicy.stored())
+        XCTAssertTrue(PlaybackAudioURLPolicy.stored())
+        let statsAfterColdReads = PlaybackStandardDefaultsPolicyCache.shared.cacheStatsForTesting
+        XCTAssertEqual(statsAfterColdReads.misses - statsBeforeColdReads.misses, 3)
+
+        XCTAssertEqual(VideoCodecPreference.stored(), .forceHEVC)
+        XCTAssertFalse(PlaybackHardwareDecodePolicy.stored())
+        XCTAssertTrue(PlaybackAudioURLPolicy.stored())
+        let statsAfterWarmReads = PlaybackStandardDefaultsPolicyCache.shared.cacheStatsForTesting
+        XCTAssertEqual(statsAfterWarmReads.hits - statsAfterColdReads.hits, 3)
+        XCTAssertEqual(statsAfterWarmReads.misses, statsAfterColdReads.misses)
+
+        // Direct UserDefaults.standard mutations must synchronously invalidate cached values.
+        standard.set(VideoCodecPreference.forceH264.rawValue, forKey: VideoCodecPreference.storageKey)
+        standard.set(true, forKey: PlaybackHardwareDecodePolicy.storageKey)
+        standard.set(false, forKey: PlaybackAudioURLPolicy.storageKey)
+        XCTAssertEqual(VideoCodecPreference.stored(), .forceH264)
+        XCTAssertTrue(PlaybackHardwareDecodePolicy.stored())
+        XCTAssertFalse(PlaybackAudioURLPolicy.stored())
+
+        // PlayerSettings mutations on .standard must reflect immediately in stored().
+        let settings = PlayerSettings(userDefaults: standard)
+        settings.setVideoCodecPreference(.forceHEVC)
+        settings.setForceHardwareDecodeEnabled(false)
+        XCTAssertEqual(VideoCodecPreference.stored(), .forceHEVC)
+        XCTAssertFalse(PlaybackHardwareDecodePolicy.stored())
+
+        // Custom UserDefaults suites must be 100% isolated from the .standard cache.
+        let suiteName = "PhaseSixPolicyIsolation.\(UUID().uuidString)"
+        let customDefaults = UserDefaults(suiteName: suiteName)!
+        customDefaults.removePersistentDomain(forName: suiteName)
+        defer { customDefaults.removePersistentDomain(forName: suiteName) }
+
+        customDefaults.set(VideoCodecPreference.forceH264.rawValue, forKey: VideoCodecPreference.storageKey)
+        customDefaults.set(true, forKey: PlaybackHardwareDecodePolicy.storageKey)
+        customDefaults.set(true, forKey: PlaybackAudioURLPolicy.storageKey)
+
+        let statsBeforeCustomReads = PlaybackStandardDefaultsPolicyCache.shared.cacheStatsForTesting
+        XCTAssertEqual(VideoCodecPreference.stored(in: customDefaults), .forceH264)
+        XCTAssertTrue(PlaybackHardwareDecodePolicy.stored(in: customDefaults))
+        XCTAssertTrue(PlaybackAudioURLPolicy.stored(in: customDefaults))
+        let statsAfterCustomReads = PlaybackStandardDefaultsPolicyCache.shared.cacheStatsForTesting
+        XCTAssertEqual(statsAfterCustomReads.hits, statsBeforeCustomReads.hits)
+        XCTAssertEqual(statsAfterCustomReads.misses, statsBeforeCustomReads.misses)
+
+        // Standard cache must remain unaffected by custom suite values.
+        XCTAssertEqual(VideoCodecPreference.stored(), .forceHEVC)
+        XCTAssertFalse(PlaybackHardwareDecodePolicy.stored())
+        XCTAssertFalse(PlaybackAudioURLPolicy.stored())
+
+        // Explicit non-default supportsAV1Decode bypasses the .standard cache cleanly.
+        standard.removeObject(forKey: VideoCodecPreference.storageKey)
+        let oppositeAV1 = !PlaybackCodecPolicy.canDecodeAV1
+        XCTAssertEqual(
+            VideoCodecPreference.stored(in: standard, supportsAV1Decode: oppositeAV1),
+            VideoCodecPreference.defaultPreference(supportsAV1Decode: oppositeAV1))
+    }
+
+    func testPlayURLDataQualityChecksReusePlayVariantsConsistently() {
+        let video80 = DASHStream(
+            id: 80, url: URL(string: "https://upos-sz-mirrorcos.bilivideo.com/v80.m4s")!, bandwidth: 3_000_000,
+            codecs: "avc1.64002a", codecid: 7, width: 1920, height: 1080, frameRate: "30", mimeType: "video/mp4")
+        let audio = DASHStream(
+            id: 30280, url: URL(string: "https://upos-sz-mirrorcos.bilivideo.com/a.m4s")!, bandwidth: 192_000,
+            codecs: "mp4a.40.2", codecid: nil, mimeType: "audio/mp4")
+        let playURL = PlayURLData(
+            code: 0, message: nil, durl: nil, dash: DASHInfo(duration: 120, video: [video80], audio: [audio]),
+            quality: 80, acceptQuality: [112, 80], acceptDescription: ["高清 1080P+", "高清 1080P"],
+            supportFormats: nil, lastPlayTime: nil, lastPlayCID: nil)
+
+        XCTAssertTrue(playURL.hasPlayableMediaQuality(80))
+        XCTAssertFalse(playURL.hasPlayableMediaQuality(112))
+        XCTAssertFalse(playURL.shouldRefetchForPreferredQuality(80))
+        XCTAssertTrue(playURL.shouldRefetchForPreferredQuality(112))
+        XCTAssertFalse(playURL.withVerifiedUnavailableAboveQuality(80).shouldRefetchForPreferredQuality(112))
+    }
+
+    func testPreferenceStoresPrewarmAndThrottleHLSSourceTrimExpired() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "phase6-p0-3-pref-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let urlStore = PlaybackURLPreferenceStore(
+            storeURL: tempDir.appendingPathComponent("PlaybackURLPreferenceScores.json"))
+        XCTAssertFalse(urlStore.isStoreLoadedForTesting)
+        urlStore.prewarmAsync()
+        urlStore.prewarmAsync()
+        for _ in 0..<100 where !urlStore.isStoreLoadedForTesting {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(urlStore.isStoreLoadedForTesting, "prewarmAsync 应在后台队列完成一次异步加载")
+
+        XCTAssertEqual(HLSSourcePreferenceCache.trimExpiredThrottleInterval, 60)
+        let hlsCache = HLSSourcePreferenceCache(directory: tempDir)
+        let loadedBeforePrewarm = await hlsCache.isStoreLoadedForTesting
+        XCTAssertFalse(loadedBeforePrewarm)
+        await hlsCache.prewarm()
+        let loadedAfterPrewarm = await hlsCache.isStoreLoadedForTesting
+        XCTAssertTrue(loadedAfterPrewarm)
+        let trimCountAfterPrewarm = await hlsCache.trimExpiredExecutionCountForTesting
+        XCTAssertEqual(trimCountAfterPrewarm, 1)
+
+        let urlA = URL(string: "https://upos-sz-mirrorcos.bilivideo.com/p0-a.m4s")!
+        let urlB = URL(string: "https://upos-sz-mirrorhw.bilivideo.com/p0-b.m4s")!
+        for _ in 0..<5 {
+            _ = await hlsCache.preferredURLs(for: [urlA, urlB], networkClass: .wifi)
+        }
+        let trimCountWithinWindow = await hlsCache.trimExpiredExecutionCountForTesting
+        XCTAssertEqual(trimCountWithinWindow, 1, "60 秒节流窗口内重复 preferredURLs 不应重复全量 trimExpired")
+
+        await hlsCache.setLastTrimExpiredAtForTesting(Date().addingTimeInterval(-61))
+        _ = await hlsCache.preferredURLs(for: [urlA, urlB], networkClass: .wifi)
+        let trimCountAfterWindow = await hlsCache.trimExpiredExecutionCountForTesting
+        XCTAssertEqual(trimCountAfterWindow, 2, "超过 60 秒窗口后应触发下一次 trimExpired")
+
+        _ = await hlsCache.preferredURLs(for: [urlA, urlB], networkClass: .wifi)
+        let trimCountAfterSecondBurst = await hlsCache.trimExpiredExecutionCountForTesting
+        XCTAssertEqual(trimCountAfterSecondBurst, 2)
+    }
 }
