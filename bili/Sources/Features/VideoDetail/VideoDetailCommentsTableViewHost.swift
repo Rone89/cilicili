@@ -217,7 +217,7 @@ import UIKit
         private weak var containerView: VideoDetailCommentsTableContainerView?
         private weak var tableView: VideoDetailCommentsTableView?
         private var dataSource: UITableViewDiffableDataSource<Int, Item>?
-        private var storeCancellable, translationCancellable, likeCancellable: AnyCancellable?
+        private var storeCancellable, translationCancellable, likeCancellable, memoryWarningCancellable: AnyCancellable?
         private var cachedLongPressActionsEnabled = false
         private var cachedInteractionAccountScope = "guest"
         private var deferredSeedTask: Task<Void, Never>?
@@ -248,7 +248,7 @@ import UIKit
         private var consecutiveLoadMoreFailures = 0
         private var cachedRowHeights: [Item: CGFloat] = [:]
         private var seededHeights: [Item: CGFloat] = [:]
-        private var measuredCommentLayouts: [Int: VideoDetailCommentNativeMeasuredLayout] = [:]
+        private var measuredCommentLayouts = VideoDetailCommentMeasuredLayoutCache<VideoDetailCommentNativeMeasuredLayout>()
         private var commentTypographyCache: VideoDetailCommentNativeTypographyCache?
         private var lastCachedWidth: CGFloat = 0
         private var lastEmptyStateMinimumHeight: CGFloat = 0
@@ -257,6 +257,7 @@ import UIKit
         var lastPrefetchBatchIDsForTesting: [Int] { mediaPrefetcher.lastRequest?.commentIDs ?? [] }
         var seededHeightCountForTesting: Int { seededHeights.count }
         var cachedHeightCountForTesting: Int { cachedRowHeights.count }
+        var measuredCommentLayoutCountForTesting: Int { measuredCommentLayouts.count }
         func seededHeightForTesting(commentID: Int) -> CGFloat? { seededHeights[.comment(commentID)] }
         init(props: Props) {
             self.props = props
@@ -333,6 +334,12 @@ import UIKit
             syncTabSwipeRegistration(tableView: view, container: container, resetTransform: false)
             refreshInteractionContextCache()
             subscribeToStore()
+            memoryWarningCancellable?.cancel()
+            memoryWarningCancellable = NotificationCenter.default
+                .publisher(for: UIApplication.didReceiveMemoryWarningNotification)
+                .sink { [weak self] _ in
+                    self?.handleMemoryWarning()
+                }
             refreshSnapshot(reloadData: true)
             lastSelectedSort = props.store.selectedSort
             if !props.usesAutomaticSheetSafeArea {
@@ -351,6 +358,8 @@ import UIKit
             translationCancellable = nil
             likeCancellable?.cancel()
             likeCancellable = nil
+            memoryWarningCancellable?.cancel()
+            memoryWarningCancellable = nil
             deferredSeedTask?.cancel()
             deferredSeedTask = nil
             mediaPrefetcher.cancel()
@@ -759,7 +768,7 @@ import UIKit
                     let resolvedWidth = max(
                         tableView.bounds.width > 10 ? tableView.bounds.width : lastCachedWidth, 320)
                     let layout =
-                        measuredCommentLayouts[id]
+                        measuredCommentLayouts.value(forKey: id)
                         ?? measureNativeCommentLayout(for: id, displayItem: displayItem, width: resolvedWidth)
                     let actions = props.actions
                     rowCell.configure(
@@ -1254,8 +1263,11 @@ import UIKit
                 inlineReplyExpandThreshold: props.cellEnvironment.commentInlineReplyExpandThreshold,
                 videoDurationSeconds: props.cellEnvironment.commentTimestampJumpContext?.videoDurationSeconds,
                 displayScale: displayScale)
-            measuredCommentLayouts[id] = layout
+            measuredCommentLayouts.setValue(layout, forKey: id)
             return layout
+        }
+        private func handleMemoryWarning() {
+            measuredCommentLayouts.removeAll()
         }
         private func measureSeedHeight(for item: Item, width: CGFloat) {
             guard width > 10 else { return }
@@ -1268,7 +1280,7 @@ import UIKit
                     return
                 }
                 let layout =
-                    measuredCommentLayouts[id]
+                    measuredCommentLayouts.value(forKey: id)
                     ?? measureNativeCommentLayout(for: id, displayItem: displayItem, width: width)
                 seededHeights[item] = max(layout.totalHeight.rounded(.up), 1)
             case .header:
@@ -1499,6 +1511,66 @@ import UIKit
             reportPhase(.idle)
         }
         func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { reportPhase(.idle) }
+    }
+}
+
+nonisolated struct VideoDetailCommentMeasuredLayoutCache<Value> {
+    static var defaultMaxEntries: Int { 160 }
+    let maxEntries: Int
+    private var storage: [Int: Value] = [:]
+    private var recencyOrder: [Int] = []
+
+    init(maxEntries: Int = Self.defaultMaxEntries) {
+        self.maxEntries = max(1, maxEntries)
+    }
+
+    var count: Int { storage.count }
+    var isEmpty: Bool { storage.isEmpty }
+    var keysInRecencyOrder: [Int] { recencyOrder }
+
+    func peek(_ key: Int) -> Value? {
+        storage[key]
+    }
+
+    mutating func value(forKey key: Int) -> Value? {
+        guard let value = storage[key] else { return nil }
+        touch(key)
+        return value
+    }
+
+    mutating func setValue(_ value: Value, forKey key: Int) {
+        storage[key] = value
+        touch(key)
+        evictIfNeeded()
+    }
+
+    mutating func removeValue(forKey key: Int) {
+        guard storage.removeValue(forKey: key) != nil else { return }
+        if let index = recencyOrder.firstIndex(of: key) {
+            recencyOrder.remove(at: index)
+        }
+    }
+
+    mutating func removeAll() {
+        storage.removeAll()
+        recencyOrder.removeAll()
+    }
+
+    private mutating func touch(_ key: Int) {
+        if recencyOrder.last == key { return }
+        if let index = recencyOrder.firstIndex(of: key) {
+            recencyOrder.remove(at: index)
+        }
+        recencyOrder.append(key)
+    }
+
+    private mutating func evictIfNeeded() {
+        guard recencyOrder.count > maxEntries else { return }
+        let overflow = recencyOrder.count - maxEntries
+        for key in recencyOrder.prefix(overflow) {
+            storage.removeValue(forKey: key)
+        }
+        recencyOrder.removeFirst(overflow)
     }
 }
 

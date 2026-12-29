@@ -915,6 +915,7 @@ struct PreloadedLiveStreamResult {
     }
     private var entries: [Key: Entry] = [:]
     private let maxEntries = 6
+    var activeEntryCountForTesting: Int { entries.count }
 
     func beginPreload(roomID: Int, quality: Int?, api: BiliAPIClient) {
         guard roomID > 0 else { return }
@@ -1041,6 +1042,10 @@ struct PreloadedLiveStreamResult {
                 if rewritten.isPrefetchableMediaPlaylist && !rewritten.prefetchTargets.isEmpty {
                     let fetcher = URLSessionLiveHLSFetcher(session: streamingSession, ownsSession: false)
                     for target in rewritten.prefetchTargets {
+                        if Task.isCancelled {
+                            await prefetchStore.invalidateAll()
+                            throw CancellationError()
+                        }
                         let targetURL = target.url
                         let isInit = target.isInit
                         await prefetchStore.schedulePrefetch(url: targetURL, isInit: isInit) {
@@ -1057,6 +1062,10 @@ struct PreloadedLiveStreamResult {
                             )
                         }
                     }
+                }
+                if Task.isCancelled {
+                    await prefetchStore.invalidateAll()
+                    throw CancellationError()
                 }
                 warmStartup = LiveHLSWarmStartupPayload(playlist: winnerPlaylist, prefetchStore: prefetchStore)
             }

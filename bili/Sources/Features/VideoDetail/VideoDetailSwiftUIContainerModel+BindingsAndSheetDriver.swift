@@ -42,6 +42,11 @@ extension VideoDetailSwiftUIContainerModel {
             } else if self.viewModel.didTransferToSystemMiniPlayer {
                 self.surfacePlayerViewModel = nil
                 self.isTransferredToSystemMiniPlayer = true
+            } else if player == nil && self.viewModel.isPlaybackInvalidatedForNavigation
+                && !self.viewModel.didTransferToSystemMiniPlayer
+            {
+                self.surfacePlayerViewModel = nil
+                self.isTransferredToSystemMiniPlayer = false
             }
             self.bindVideoAspectRatio(to: player)
             self.bindPlaybackState(

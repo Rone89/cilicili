@@ -39,6 +39,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
     static let abandonedPressGraceNanoseconds: UInt64 = 260_000_000
 
     struct Entry {
+        let token: UUID
         let bvid: String
         let cid: Int
         let variantIdentity: String
@@ -47,10 +48,33 @@ nonisolated enum VideoPlaybackStandbyPolicy {
         let trigger: VideoPlaybackStandbyTrigger
         let playerViewModel: PlayerStateViewModel
         let createdAt: CFTimeInterval
+
+        init(
+            token: UUID = UUID(),
+            bvid: String,
+            cid: Int,
+            variantIdentity: String,
+            quality: Int,
+            cdnPreference: PlaybackCDNPreference,
+            trigger: VideoPlaybackStandbyTrigger,
+            playerViewModel: PlayerStateViewModel,
+            createdAt: CFTimeInterval
+        ) {
+            self.token = token
+            self.bvid = bvid
+            self.cid = cid
+            self.variantIdentity = variantIdentity
+            self.quality = quality
+            self.cdnPreference = cdnPreference
+            self.trigger = trigger
+            self.playerViewModel = playerViewModel
+            self.createdAt = createdAt
+        }
     }
 
     private let entryTTL: CFTimeInterval
     private var entry: Entry?
+    private var entryTTLTask: Task<Void, Never>?
     private var prepareTask: Task<Void, Never>?
     private var prepareKey: String?
     private var abandonedPressCleanupTask: Task<Void, Never>?
@@ -61,6 +85,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
 
     var currentEntryBVID: String? { entry?.bvid }
     var hasActiveEntry: Bool { entry != nil }
+    var hasScheduledTTLReclaimTaskForTesting: Bool { entryTTLTask != nil }
     func hasReusableEntry(bvid: String, cid: Int, now: CFTimeInterval = CACurrentMediaTime()) -> Bool {
         guard let current = entry, current.bvid == bvid, current.cid == cid,
             now - current.createdAt <= entryTTL,
@@ -182,6 +207,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
         prepareKey = nil
         if let old = entry {
             let isDifferentTarget = old.bvid != video.bvid || old.cid != cid || old.cdnPreference != cdnPreference
+            cancelEntryTTLTask()
             old.playerViewModel.stop(reason: .replacedByAnotherPlayer)
             entry = nil
             if isDifferentTarget, self === Self.shared {
@@ -211,17 +237,18 @@ nonisolated enum VideoPlaybackStandbyPolicy {
         )
         standbyPlayer.prepareForStandbyPrewarm(priority: trigger == .userPress ? .userInitiated : .utility)
         if self === Self.shared { StartupAccelerationMetricsStore.shared.recordStandbyPrewarmStarted() }
-        entry = Entry(
-            bvid: video.bvid,
-            cid: cid,
-            variantIdentity: Self.standbyIdentity(
-                bvid: video.bvid, cid: cid, variant: variant, cdnPreference: cdnPreference),
-            quality: variant.quality,
-            cdnPreference: cdnPreference,
-            trigger: trigger,
-            playerViewModel: standbyPlayer,
-            createdAt: CACurrentMediaTime()
-        )
+        installEntry(
+            Entry(
+                bvid: video.bvid,
+                cid: cid,
+                variantIdentity: Self.standbyIdentity(
+                    bvid: video.bvid, cid: cid, variant: variant, cdnPreference: cdnPreference),
+                quality: variant.quality,
+                cdnPreference: cdnPreference,
+                trigger: trigger,
+                playerViewModel: standbyPlayer,
+                createdAt: CACurrentMediaTime()
+            ))
         return true
     }
 
@@ -292,6 +319,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
             existing.bvid != video.bvid || (initialCID != nil && existing.cid != initialCID)
                 || existing.cdnPreference != cdnPreference
         {
+            cancelEntryTTLTask()
             existing.playerViewModel.stop(reason: .replacedByAnotherPlayer)
             entry = nil
             if self === Self.shared { StartupAccelerationMetricsStore.shared.recordStandbyEvicted() }
@@ -446,6 +474,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
                 guard let self, !Task.isCancelled, self.prepareKey == seedKey else { return }
                 self.prepareTask = nil
                 if let old = self.entry {
+                    self.cancelEntryTTLTask()
                     old.playerViewModel.stop(reason: .replacedByAnotherPlayer)
                     self.entry = nil
                 }
@@ -472,17 +501,18 @@ nonisolated enum VideoPlaybackStandbyPolicy {
                 )
                 standbyPlayer.prepareForStandbyPrewarm(priority: trigger == .userPress ? .userInitiated : .utility)
                 if self === Self.shared { StartupAccelerationMetricsStore.shared.recordStandbyPrewarmStarted() }
-                self.entry = Entry(
-                    bvid: targetBVID,
-                    cid: cid,
-                    variantIdentity: Self.standbyIdentity(
-                        bvid: targetBVID, cid: cid, variant: variant, cdnPreference: cdnPreference),
-                    quality: variant.quality,
-                    cdnPreference: cdnPreference,
-                    trigger: trigger,
-                    playerViewModel: standbyPlayer,
-                    createdAt: CACurrentMediaTime()
-                )
+                self.installEntry(
+                    Entry(
+                        bvid: targetBVID,
+                        cid: cid,
+                        variantIdentity: Self.standbyIdentity(
+                            bvid: targetBVID, cid: cid, variant: variant, cdnPreference: cdnPreference),
+                        quality: variant.quality,
+                        cdnPreference: cdnPreference,
+                        trigger: trigger,
+                        playerViewModel: standbyPlayer,
+                        createdAt: CACurrentMediaTime()
+                    ))
             }
         }
     }
@@ -515,6 +545,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
             self.abandonedPressCleanupTask = nil
             var reclaimed = false
             if let current = self.entry, current.bvid == bvid, current.trigger == .userPress {
+                self.cancelEntryTTLTask()
                 current.playerViewModel.stop(reason: .replacedByAnotherPlayer)
                 self.entry = nil
                 reclaimed = true
@@ -538,6 +569,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
         cdnPreference: PlaybackCDNPreference,
         now: CFTimeInterval = CACurrentMediaTime()
     ) -> PlayerStateViewModel? {
+        cancelEntryTTLTask()
         abandonedPressCleanupTask?.cancel()
         abandonedPressCleanupTask = nil
         prepareTask?.cancel()
@@ -608,6 +640,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
     }
 
     func clear(reason _: String) {
+        cancelEntryTTLTask()
         abandonedPressCleanupTask?.cancel()
         abandonedPressCleanupTask = nil
         prepareTask?.cancel()
@@ -628,21 +661,55 @@ nonisolated enum VideoPlaybackStandbyPolicy {
         trigger: VideoPlaybackStandbyTrigger = .userPress,
         createdAt: CFTimeInterval = CACurrentMediaTime()
     ) {
+        cancelEntryTTLTask()
         abandonedPressCleanupTask?.cancel()
         abandonedPressCleanupTask = nil
         if let old = entry {
             old.playerViewModel.stop(reason: .replacedByAnotherPlayer)
+            entry = nil
         }
-        entry = Entry(
-            bvid: bvid,
-            cid: cid,
-            variantIdentity: Self.standbyIdentity(
-                bvid: bvid, cid: cid, variant: variant, cdnPreference: cdnPreference),
-            quality: variant.quality,
-            cdnPreference: cdnPreference,
-            trigger: trigger,
-            playerViewModel: playerViewModel,
-            createdAt: createdAt
-        )
+        installEntry(
+            Entry(
+                bvid: bvid,
+                cid: cid,
+                variantIdentity: Self.standbyIdentity(
+                    bvid: bvid, cid: cid, variant: variant, cdnPreference: cdnPreference),
+                quality: variant.quality,
+                cdnPreference: cdnPreference,
+                trigger: trigger,
+                playerViewModel: playerViewModel,
+                createdAt: createdAt
+            ))
+    }
+
+    private func installEntry(_ newEntry: Entry) {
+        cancelEntryTTLTask()
+        entry = newEntry
+        guard entryTTL.isFinite, entryTTL > 0 else { return }
+        let token = newEntry.token
+        let clampedSeconds = min(entryTTL, 3600)
+        let ttlNanoseconds = UInt64((clampedSeconds * 1_000_000_000).rounded())
+        entryTTLTask = Task { @MainActor [weak self] in
+            if ttlNanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: ttlNanoseconds)
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.reclaimExpiredEntryIfMatching(token: token)
+        }
+    }
+
+    private func cancelEntryTTLTask() {
+        entryTTLTask?.cancel()
+        entryTTLTask = nil
+    }
+
+    private func reclaimExpiredEntryIfMatching(token: UUID) {
+        entryTTLTask = nil
+        guard let current = entry, current.token == token else { return }
+        current.playerViewModel.stop(reason: .replacedByAnotherPlayer)
+        entry = nil
+        if self === Self.shared {
+            StartupAccelerationMetricsStore.shared.recordStandbyEvicted()
+        }
     }
 }

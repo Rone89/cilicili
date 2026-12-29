@@ -697,6 +697,14 @@ extension VideoDetailViewModel {
             if resumeTime > 0.25 { pendingNavigationResumeTime = resumeTime }
         }
         stopAndClearStablePlayer()
+        resetDanmakuLoad(clearItems: true, clearMask: false)
+        clearCommentThreadLoads()
+        clearCommentThreadCaches()
+        cancelRelatedPreloadTask()
+        cancelRelatedArtworkPrefetchTask()
+        cancelSponsorBlockTask()
+        sponsorBlockLocalSubtitleCues = []
+        sponsorBlockSubtitleCueCID = nil
     }
     func stopPlaybackForDeallocation() {
         RelatedVideoSuspendedPlaybackRegistry.shared.unregister(self)

@@ -1658,6 +1658,299 @@ import XCTest
         XCTAssertFalse(chainInvoked)
     }
 
+    func testMeasuredCommentLayoutLRUCacheRefreshesRecencyAndEvictsOldestEntries() {
+        XCTAssertEqual(VideoDetailCommentMeasuredLayoutCache<Int>.defaultMaxEntries, 160)
+
+        var cache = VideoDetailCommentMeasuredLayoutCache<String>(maxEntries: 3)
+        cache.setValue("a", forKey: 1)
+        cache.setValue("b", forKey: 2)
+        cache.setValue("c", forKey: 3)
+        XCTAssertEqual(cache.count, 3)
+        XCTAssertEqual(cache.keysInRecencyOrder, [1, 2, 3])
+
+        // Accessing key 1 refreshes its recency so key 2 becomes oldest.
+        XCTAssertEqual(cache.value(forKey: 1), "a")
+        XCTAssertEqual(cache.keysInRecencyOrder, [2, 3, 1])
+
+        // Inserting key 4 evicts oldest entry (key 2).
+        cache.setValue("d", forKey: 4)
+        XCTAssertEqual(cache.count, 3)
+        XCTAssertNil(cache.peek(2))
+        XCTAssertEqual(cache.keysInRecencyOrder, [3, 1, 4])
+
+        // Updating existing key 3 refreshes its recency without growing count.
+        cache.setValue("c2", forKey: 3)
+        XCTAssertEqual(cache.count, 3)
+        XCTAssertEqual(cache.peek(3), "c2")
+        XCTAssertEqual(cache.keysInRecencyOrder, [1, 4, 3])
+
+        cache.removeValue(forKey: 4)
+        XCTAssertEqual(cache.count, 2)
+        XCTAssertEqual(cache.keysInRecencyOrder, [1, 3])
+
+        cache.removeAll()
+        XCTAssertTrue(cache.isEmpty)
+        XCTAssertEqual(cache.count, 0)
+
+        // Default capacity caps at 160 entries.
+        var defaultCache = VideoDetailCommentMeasuredLayoutCache<Int>()
+        for key in 1...200 {
+            defaultCache.setValue(key, forKey: key)
+        }
+        XCTAssertEqual(defaultCache.count, 160)
+        XCTAssertNil(defaultCache.peek(1))
+        XCTAssertNil(defaultCache.peek(40))
+        XCTAssertEqual(defaultCache.peek(41), 41)
+        XCTAssertEqual(defaultCache.peek(200), 200)
+    }
+
+    func testCommentTableViewHostClearsMeasuredLayoutsOnMemoryWarningWhilePreservingRowHeights() async throws {
+        let suiteName = "PhaseNineMemoryWarningLRU.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let dependencies = AppDependencies()
+        let store = VideoDetailCommentsRenderStore()
+        let comments = (1...8).map { idx in
+            Comment(
+                rpid: idx,
+                member: CommentMember(mid: "\(idx)", uname: "观众\(idx)", avatar: nil),
+                content: CommentContent(message: "第 \(idx) 条测试评论，用于验证内存警告仅清空测高布局缓存而保留行高稳定。"))
+        }
+        store.setSnapshot(
+            VideoDetailCommentsRenderSnapshot(
+                comments: comments, state: .loaded, selectedSort: .hot, didCompleteInitialLoad: true,
+                hasMoreComments: false))
+        let actions = VideoDetailCommentsSectionActions(
+            beginInitialCommentsLoad: {}, selectCommentSort: { _ in }, retryComments: {}, loadMoreComments: {},
+            showReplies: { _ in }, replyToComment: nil, openCommentComposer: {}, showAllComments: nil)
+        let hostView = VideoDetailCommentsTableViewHost(
+            store: store, actions: actions, style: .plain, horizontalPadding: 16, ownerMID: nil,
+            diagnosticsMetricsID: "BV1memWarningLRU",
+            cellEnvironment: VideoDetailCommentsCellEnvironment(
+                dependencies: dependencies, libraryStore: libraryStore, appTintColor: .pink,
+                commentBodyCollapseLineLimit: 6, commentInlineReplyExpandThreshold: 3, commentLikeTarget: nil,
+                commentTimestampJumpContext: nil, commentModerationContext: nil, commentActionCoordinator: nil,
+                openAppURL: nil),
+            context: VideoDetailCommentsPageContext(
+                tab: .comments, topInset: 0, bottomInset: 40, minimumPlayerHeight: 56, standardHorizontalInset: 16,
+                isActive: true, tabSwipeDriver: nil, sheetDriver: nil, showsBottomEdgeEffect: false,
+                scrollAdjustment: nil, onScrollOffsetChange: nil, onScrollPhaseChange: nil))
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        let hostController = UIHostingController(rootView: hostView)
+        window.rootViewController = hostController
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        window.setNeedsLayout()
+        window.layoutIfNeeded()
+        await Task.yield()
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        window.layoutIfNeeded()
+
+        let tableView = try XCTUnwrap(findTableView(in: hostController.view))
+        let coordinator = try XCTUnwrap(tableView.delegate as? VideoDetailCommentsTableViewHost.Coordinator)
+        let seededBefore = coordinator.seededHeightCountForTesting
+        let firstCommentRectBefore = tableView.rectForRow(at: IndexPath(row: 1, section: 0))
+        XCTAssertGreaterThan(coordinator.measuredCommentLayoutCountForTesting, 0)
+        XCTAssertGreaterThan(seededBefore, 0)
+
+        NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+
+        XCTAssertEqual(coordinator.measuredCommentLayoutCountForTesting, 0)
+        XCTAssertEqual(coordinator.seededHeightCountForTesting, seededBefore)
+        let firstCommentRectAfter = tableView.rectForRow(at: IndexPath(row: 1, section: 0))
+        XCTAssertEqual(firstCommentRectAfter.height, firstCommentRectBefore.height, accuracy: 0.5)
+    }
+
+    func testVideoPlaybackStandbyPoolAutoReclaimsExpiredEntryByTTLAndCancelsOnConsumeOrReplace() async throws {
+        let variant80 = PlayVariant(
+            quality: 80, title: "1080P",
+            videoURL: URL(string: "https://cdn.example.com/v80.m4s"),
+            audioURL: URL(string: "https://cdn.example.com/a.m4s"),
+            videoStream: nil, audioStream: nil,
+            codec: "avc1", resolution: "1920x1080", frameRate: "60",
+            bandwidth: 4_000_000, isHDR: false, badge: nil)
+
+        // 1. Active TTL expiration tears down unconsumed standby player automatically.
+        let expiringPool = VideoPlaybackStandbyPool(entryTTL: 0.05)
+        let player1 = PlayerStateViewModel(
+            videoURL: variant80.videoURL, audioURL: variant80.audioURL, title: "TTL1",
+            referer: "https://www.bilibili.com/video/BV1ttl1", metricsID: "BV1ttl1")
+        defer { player1.stop(reason: .navigation) }
+
+        expiringPool.storeForTesting(
+            bvid: "BV1ttl1", cid: 1001, variant: variant80, cdnPreference: .automatic,
+            playerViewModel: player1)
+        XCTAssertTrue(expiringPool.hasActiveEntry)
+        XCTAssertTrue(expiringPool.hasScheduledTTLReclaimTaskForTesting)
+        XCTAssertFalse(player1.isTerminated)
+
+        try? await Task.sleep(nanoseconds: 140_000_000)
+        XCTAssertFalse(expiringPool.hasActiveEntry)
+        XCTAssertFalse(expiringPool.hasScheduledTTLReclaimTaskForTesting)
+        XCTAssertTrue(player1.isTerminated)
+
+        // 2. Replacing and consuming cancel prior TTL tasks so a consumed player is never torn down.
+        let activePool = VideoPlaybackStandbyPool(entryTTL: 0.1)
+        let playerA = PlayerStateViewModel(
+            videoURL: variant80.videoURL, audioURL: variant80.audioURL, title: "TTLA",
+            referer: "https://www.bilibili.com/video/BV1ttlA", metricsID: "BV1ttlA")
+        let playerB = PlayerStateViewModel(
+            videoURL: variant80.videoURL, audioURL: variant80.audioURL, title: "TTLB",
+            referer: "https://www.bilibili.com/video/BV1ttlB", metricsID: "BV1ttlB")
+        defer {
+            playerA.stop(reason: .navigation)
+            playerB.stop(reason: .navigation)
+        }
+
+        activePool.storeForTesting(
+            bvid: "BV1ttlA", cid: 2001, variant: variant80, cdnPreference: .automatic,
+            playerViewModel: playerA)
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        activePool.storeForTesting(
+            bvid: "BV1ttlB", cid: 2002, variant: variant80, cdnPreference: .automatic,
+            playerViewModel: playerB)
+        XCTAssertTrue(playerA.isTerminated)
+        XCTAssertEqual(activePool.currentEntryBVID, "BV1ttlB")
+
+        let consumed = activePool.consume(
+            bvid: "BV1ttlB", cid: 2002, variant: variant80, cdnPreference: .automatic)
+        XCTAssertTrue(consumed === playerB)
+        XCTAssertFalse(activePool.hasActiveEntry)
+        XCTAssertFalse(activePool.hasScheduledTTLReclaimTaskForTesting)
+
+        try? await Task.sleep(nanoseconds: 160_000_000)
+        XCTAssertFalse(playerB.isTerminated)
+    }
+
+    func testLiveRoomStallWatchdogExitsCleanlyWhenUnpresentedOrGenerationInvalidated() async throws {
+        let suiteName = "PhaseNineWatchdogExit.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: suiteName))
+        let api = BiliAPIClient(
+            session: URLSession(configuration: .ephemeral), sessionStore: sessionStore,
+            libraryStore: libraryStore, homeRecommendDiagnosticsStore: .shared)
+        let room = LiveRoom(
+            roomID: 88991, title: "看门狗退出测试", uname: "主播", uid: 1, face: nil, cover: nil,
+            keyframe: nil, online: 100, areaName: "测试", parentAreaName: "测试", liveStatus: 1)
+        let viewModel = LiveRoomViewModel(seedRoom: room, api: api, libraryStore: libraryStore)
+        let player = PlayerStateViewModel(
+            videoURL: URL(string: "https://example.com/live.m3u8"), audioURL: nil, title: room.title,
+            referer: "https://live.bilibili.com/88991", isLiveStream: true, isLiveHLS: true)
+        defer {
+            viewModel.playbackStallWatchdogTask?.cancel()
+            player.stop(reason: .navigation)
+        }
+        viewModel.playerViewModel = player
+
+        // 1. Player never presented playback: watchdog must exit after initial delay instead of looping forever.
+        viewModel.schedulePlaybackStallWatchdog(
+            for: player, generation: 0, initialDelayNanoseconds: 15_000_000, pollIntervalNanoseconds: 15_000_000)
+        let unpresentedTask = try XCTUnwrap(viewModel.playbackStallWatchdogTask)
+        let finishedUnpresented = await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                await unpresentedTask.value
+                return true
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+        XCTAssertTrue(finishedUnpresented, "Watchdog must exit cleanly when playback never presented")
+
+        // 2. Stale generation must also exit cleanly without hanging in the poll loop.
+        viewModel.schedulePlaybackStallWatchdog(
+            for: player, generation: 999, initialDelayNanoseconds: 15_000_000, pollIntervalNanoseconds: 15_000_000)
+        let staleGenerationTask = try XCTUnwrap(viewModel.playbackStallWatchdogTask)
+        let finishedStale = await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                await staleGenerationTask.value
+                return true
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+        XCTAssertTrue(finishedStale, "Watchdog must exit cleanly when load generation is stale")
+    }
+
+    func testVideoDetailDeepStackEvictionReleasesSurfacePlayerAndRebuildableDanmakuCaches() async throws {
+        defer { RelatedVideoSuspendedPlaybackRegistry.shared.reset() }
+        let dependencies = AppDependencies()
+        let video = try JSONDecoder.bili.decode(
+            VideoItem.self,
+            from: Data(
+                """
+                {"bvid":"BV1deepStackEvict","title":"深栈驱逐回归","cid":101,"dimension":{"width":1920,"height":1080,"rotate":0}}
+                """.utf8))
+        let viewModel = VideoDetailViewModel(
+            seedVideo: video, api: dependencies.api, libraryStore: dependencies.libraryStore,
+            sessionStore: dependencies.sessionStore, sponsorBlockService: dependencies.sponsorBlockService,
+            playbackOptions: .performanceTest)
+        let runtime = VideoDetailRuntimeSettingsStore()
+        runtime.bind(dependencies.libraryStore)
+        let containerModel = VideoDetailSwiftUIContainerModel(
+            viewModel: viewModel, initialVideo: video, runtimeSettings: runtime,
+            rotationCoordinator: PlaybackRotationCoordinator(), initialContentTab: .detail)
+
+        let player = PlayerStateViewModel(
+            videoURL: URL(string: "https://cdn.example.com/evict.m4s"),
+            audioURL: URL(string: "https://cdn.example.com/evict_a.m4s"),
+            title: video.title, referer: "https://www.bilibili.com/video/BV1deepStackEvict",
+            metricsID: "BV1deepStackEvict")
+        defer { player.stop(reason: .navigation) }
+
+        viewModel.stablePlayerViewModel = player
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        XCTAssertTrue(containerModel.surfacePlayerViewModel === player)
+
+        // Transient nil while NOT navigation-invalidated (e.g. quality switch) must retain surfacePlayerViewModel.
+        viewModel.stablePlayerViewModel = nil
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        XCTAssertTrue(containerModel.surfacePlayerViewModel === player)
+
+        // Restore player and populate rebuildable danmaku segment caches, then simulate deep push eviction.
+        viewModel.stablePlayerViewModel = player
+        let sampleDanmaku = DanmakuItem(id: "dm-1", time: 5, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "测试弹幕")
+        viewModel.danmakuSegmentItems[1] = [sampleDanmaku]
+        viewModel.loadedDanmakuSegments.insert(1)
+        viewModel.updateDanmakuItems([sampleDanmaku])
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        XCTAssertEqual(viewModel.danmakuItems.count, 1)
+
+        viewModel.markRelatedVideoNavigation()
+        viewModel.stopPlaybackForNavigation()
+        XCTAssertTrue(viewModel.isPlaybackInvalidatedForNavigation)
+        XCTAssertFalse(viewModel.didTransferToSystemMiniPlayer)
+
+        viewModel.evictSuspendedPlayerForDeepNavigationStack()
+        try? await Task.sleep(nanoseconds: 40_000_000)
+
+        XCTAssertTrue(player.isTerminated)
+        XCTAssertNil(viewModel.stablePlayerViewModel)
+        XCTAssertNil(containerModel.activePlayerViewModel)
+        XCTAssertNil(containerModel.surfacePlayerViewModel)
+        XCTAssertTrue(viewModel.danmakuItems.isEmpty)
+        XCTAssertTrue(viewModel.danmakuSegmentItems.isEmpty)
+        XCTAssertTrue(viewModel.loadedDanmakuSegments.isEmpty)
+        XCTAssertTrue(viewModel.danmakuRenderStore.items.isEmpty)
+    }
+
     private func findTableView(in root: UIView) -> UITableView? {
         if let table = root as? UITableView { return table }
         for child in root.subviews {

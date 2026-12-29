@@ -949,36 +949,61 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
             }
         }
     }
-    func schedulePlaybackStallWatchdog(for viewModel: PlayerStateViewModel, generation: Int) {
-        playbackStallWatchdogTask = Task { [weak self, weak viewModel] in
-            try? await Task.sleep(nanoseconds: 12_000_000_000)
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                guard let self, let viewModel, self.isCurrentLoad(generation), self.playerViewModel === viewModel,
-                    viewModel.hasPresentedPlayback else { return }
+    func schedulePlaybackStallWatchdog(
+        for viewModel: PlayerStateViewModel,
+        generation: Int,
+        initialDelayNanoseconds: UInt64 = 12_000_000_000,
+        pollIntervalNanoseconds: UInt64 = 6_000_000_000
+    ) {
+        playbackStallWatchdogTask?.cancel()
+        playbackStallWatchdogTask = Task { @MainActor [weak self, weak viewModel] in
+            if initialDelayNanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: initialDelayNanoseconds)
             }
-            var lastTime = await MainActor.run { viewModel?.currentTime ?? 0 }
+            guard !Task.isCancelled else { return }
+            let shouldStartMonitoring = await MainActor.run { () -> Bool in
+                guard let self, let viewModel, self.isCurrentLoad(generation),
+                    self.playerViewModel === viewModel, !viewModel.isTerminated,
+                    viewModel.hasPresentedPlayback
+                else { return false }
+                return true
+            }
+            guard shouldStartMonitoring else { return }
+            var lastTime = viewModel?.currentTime ?? 0
             var stalledChecks = 0
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                if pollIntervalNanoseconds > 0 {
+                    try? await Task.sleep(nanoseconds: pollIntervalNanoseconds)
+                }
                 guard !Task.isCancelled else { return }
-                let shouldSwitch = await MainActor.run { () -> Bool in
-                    guard let self, let viewModel, self.isCurrentLoad(generation), self.playerViewModel === viewModel
-                    else { return false }
-                    if viewModel.errorMessage != nil { return true }
-                    guard viewModel.wantsAutoplay else {
-                        stalledChecks = 0
-                        lastTime = viewModel.currentTime
-                        return false
+                let snapshotLastTime = lastTime
+                let snapshotStalledChecks = stalledChecks
+                let step = await MainActor.run {
+                    () -> (shouldContinue: Bool, nextLastTime: TimeInterval, nextStalledChecks: Int) in
+                    guard let self, let viewModel, self.isCurrentLoad(generation),
+                        self.playerViewModel === viewModel, !viewModel.isTerminated
+                    else { return (false, snapshotLastTime, 0) }
+                    if viewModel.errorMessage != nil {
+                        self.handlePlaybackFailure(message: "直播流长时间无画面", generation: generation)
+                        return (false, snapshotLastTime, 0)
                     }
                     let currentTime = viewModel.currentTime
-                    stalledChecks = (viewModel.isBuffering || abs(currentTime - lastTime) < 0.1) ? stalledChecks + 1 : 0
-                    lastTime = currentTime
-                    return stalledChecks >= 2 && self.currentCandidateIndex + 1 < self.streamCandidates.count
+                    guard viewModel.wantsAutoplay else {
+                        return (true, currentTime, 0)
+                    }
+                    let nextStalledChecks =
+                        (viewModel.isBuffering || abs(currentTime - snapshotLastTime) < 0.1)
+                        ? snapshotStalledChecks + 1 : 0
+                    if nextStalledChecks >= 2 && self.currentCandidateIndex + 1 < self.streamCandidates.count {
+                        self.handlePlaybackFailure(message: "直播流长时间无画面", generation: generation)
+                        return (false, currentTime, nextStalledChecks)
+                    }
+                    return (true, currentTime, nextStalledChecks)
                 }
-                guard shouldSwitch else { continue }
-                await MainActor.run { self?.handlePlaybackFailure(message: "直播流长时间无画面", generation: generation) }
-                return }
+                lastTime = step.nextLastTime
+                stalledChecks = step.nextStalledChecks
+                guard step.shouldContinue else { break }
+            }
         }
     }
     func updateStreamMenuItems() {

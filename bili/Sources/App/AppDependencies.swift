@@ -83,6 +83,7 @@ import UIKit
             PlayerPerformanceStore.shared.flushPendingPersistenceForBackground()
             VideoPlaybackStandbyPool.shared.clear(reason: "background")
             VideoDetailLaunchPreheater.shared.clear(reason: "background")
+            LiveRoomPreloadCenter.shared.reset()
             LocalHLSBridge.handleAppDidEnterBackground()
             Task(priority: .utility) {
                 await PlayerDiagnosticsFileWriter.shared.flushNow()
@@ -101,6 +102,7 @@ import UIKit
         NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification).sink { _ in
             VideoPlaybackStandbyPool.shared.clear(reason: "memoryWarning")
             VideoDetailLaunchPreheater.shared.clear(reason: "memoryWarning")
+            LiveRoomPreloadCenter.shared.reset()
             RemoteImageDisplayMemoryCache.shared.clear()
             BiliEmoteMemoryCache.clear()
             Task(priority: .utility) {
