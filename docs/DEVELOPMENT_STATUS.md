@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1344`，`origin/main` 同步至 Build `1341` `dd8091b3`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前版本 `2.3.1`（Build `1344`，已同步推送至 `origin/main`）
 - **最新已发布版本**：`2.3.1`（Build `1324`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.1
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）
 - **开发环境与约束**：
