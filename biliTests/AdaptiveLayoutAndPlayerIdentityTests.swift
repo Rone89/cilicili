@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import SwiftUI
 import UIKit
 import XCTest
@@ -2319,5 +2320,124 @@ import XCTest
         defer { restoreDefaults.removePersistentDomain(forName: restoreSuite) }
         try SettingsBackupService.importArchive(archive, into: restoreDefaults)
         XCTAssertEqual(LibraryStore(userDefaults: restoreDefaults).padGridColumnDensity, .compact)
+    }
+
+    @MainActor func testPortraitPlayingInteractiveCollapseDefersSwiftUIRedrawAndVideoSheetContextUntilSettledOrFlushed() throws {
+        let suiteName = "cc.bili.tests.p1PortraitCollapse.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        libraryStore.setVideoDetailPortraitDefaultStandardAspectEnabled(false)
+        let dependencies = AppDependencies()
+        let video = try JSONDecoder.bili.decode(
+            VideoItem.self,
+            from: Data(
+                """
+                {"bvid":"BVPortraitCollapse120Hz","title":"Portrait interactive collapse","cid":202,"dimension":{"width":1080,"height":1920,"rotate":0}}
+                """.utf8))
+        let detailVM = VideoDetailViewModel(
+            seedVideo: video, api: dependencies.api, libraryStore: libraryStore,
+            sessionStore: dependencies.sessionStore, sponsorBlockService: dependencies.sponsorBlockService)
+        let runtimeSettings = VideoDetailRuntimeSettingsStore()
+        runtimeSettings.bind(libraryStore)
+        let coordinator = PlaybackRotationCoordinator()
+        let containerModel = VideoDetailSwiftUIContainerModel(
+            viewModel: detailVM, initialVideo: video, runtimeSettings: runtimeSettings,
+            rotationCoordinator: coordinator, initialContentTab: .detail)
+        let overlay = VideoDetailSplitColumnOverlayController()
+        containerModel.bindSplitColumnOverlay(overlay)
+        containerModel.updatePlaybackActivityForTesting(true)
+        XCTAssertTrue(containerModel.isInteractiveScrollCollapseActive)
+
+        let bounds = CGSize(width: 390, height: 844)
+        let safeAreaTop: CGFloat = 59
+        containerModel.applyRootSafeAreaInsetsWithoutAnimation(UIEdgeInsets(top: safeAreaTop, left: 0, bottom: 34, right: 0))
+        let initialLayout = containerModel.layout(
+            in: bounds, safeAreaTop: safeAreaTop, safeAreaBottom: 34,
+            horizontalSizeClass: .compact, rotationCoordinator: coordinator)
+        containerModel.synchronize(layout: initialLayout)
+        overlay.updateVideoSheetContext(containerModel.videoSheetContext, immediate: true)
+
+        let expandedHeight = containerModel.expandedPlayerHeight(bounds: bounds)
+        let minimumHeight = containerModel.minimumPlayerHeight(forWidth: bounds.width)
+        XCTAssertGreaterThan(expandedHeight - minimumHeight, 100)
+        XCTAssertEqual(initialLayout.playerFrame.height, expandedHeight, accuracy: 0.5)
+        XCTAssertEqual(overlay.videoSheetContext.playerBottomY, safeAreaTop + expandedHeight, accuracy: 0.5)
+
+        var cancellables = Set<AnyCancellable>()
+        var modelObjectWillChangeCount = 0
+        var sheetContextBroadcastCount = 0
+        containerModel.objectWillChange.sink { _ in modelObjectWillChangeCount += 1 }.store(in: &cancellables)
+        overlay.$videoSheetContext.dropFirst().sink { _ in sheetContextBroadcastCount += 1 }.store(in: &cancellables)
+
+        let playingConfig = containerModel.sheetConfiguration(for: initialLayout)
+        containerModel.contentState.sheetDriver.updateConfiguration(playingConfig, targetOuterOffset: 0)
+        modelObjectWillChangeCount = 0
+        sheetContextBroadcastCount = 0
+
+        // Simulate 120Hz interactive dragging/deceleration frames: zero SwiftUI objectWillChange & zero videoSheetContext broadcasts.
+        containerModel.contentState.sheetDriver.setScrollInteracting(true)
+        for step in stride(from: CGFloat(10), through: CGFloat(180), by: 10) {
+            containerModel.handleSheetOuterOffsetChange(step, configuration: playingConfig)
+        }
+        XCTAssertEqual(modelObjectWillChangeCount, 0)
+        XCTAssertEqual(sheetContextBroadcastCount, 0)
+        XCTAssertTrue(overlay.defersVideoSheetContextBroadcast)
+        XCTAssertTrue(containerModel.hasPendingInteractiveCollapseLayoutCommit)
+        XCTAssertEqual(containerModel.interactiveScrollOffset, 180, accuracy: 0.5)
+
+        // Even if an unrelated geometry update arrives mid-drag, playerBottomY broadcast stays deferred.
+        let midDragContext = AppVideoSheetContext(
+            adaptiveMode: .compactStacked, horizontalSizeClassIsRegular: false,
+            usesDuoFoldedHorizontalBounds: false, usesFullscreenLayout: false,
+            containerWidth: bounds.width, containerHeight: bounds.height,
+            playerBottomY: safeAreaTop + containerModel.interactivePlayerHeight(forOffset: 180, bounds: bounds),
+            playerCenterX: bounds.width / 2, videoAspectRatio: 9.0 / 16.0)
+        overlay.updateVideoSheetContext(midDragContext)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        XCTAssertEqual(sheetContextBroadcastCount, 0)
+        XCTAssertEqual(overlay.videoSheetContext.playerBottomY, safeAreaTop + expandedHeight, accuracy: 0.5)
+
+        // Presenting a bottom sheet mid-drag flushes the exact live playerBottomY synchronously.
+        let expectedMidHeight = containerModel.interactivePlayerHeight(forOffset: 180, bounds: bounds)
+        overlay.flushPendingVideoSheetContextIfNeeded()
+        XCTAssertEqual(sheetContextBroadcastCount, 1)
+        XCTAssertEqual(overlay.videoSheetContext.playerBottomY, safeAreaTop + expectedMidHeight, accuracy: 0.5)
+
+        // Continuing interaction to 260pt still emits zero SwiftUI objectWillChange and zero extra broadcasts.
+        let finalOffset = min(260, playingConfig.maxTravel)
+        containerModel.handleSheetOuterOffsetChange(finalOffset, configuration: playingConfig)
+        XCTAssertEqual(modelObjectWillChangeCount, 0)
+        XCTAssertEqual(sheetContextBroadcastCount, 1)
+
+        // Settling interaction commits SwiftUI layout once and broadcasts the exact settled playerBottomY.
+        let expectedSettledHeight = containerModel.interactivePlayerHeight(forOffset: finalOffset, bounds: bounds)
+        containerModel.handleSheetInteractionSettled(outerOffset: finalOffset, configuration: playingConfig)
+        XCTAssertEqual(modelObjectWillChangeCount, 1)
+        XCTAssertEqual(sheetContextBroadcastCount, 2)
+        XCTAssertFalse(containerModel.hasPendingInteractiveCollapseLayoutCommit)
+        XCTAssertFalse(overlay.defersVideoSheetContextBroadcast)
+        XCTAssertEqual(overlay.videoSheetContext.playerBottomY, safeAreaTop + expectedSettledHeight, accuracy: 0.5)
+
+        let settledLayout = containerModel.layout(
+            in: bounds, safeAreaTop: safeAreaTop, safeAreaBottom: 34,
+            horizontalSizeClass: .compact, rotationCoordinator: coordinator)
+        XCTAssertEqual(settledLayout.playerFrame.height, expectedSettledHeight, accuracy: 0.5)
+
+        // Standalone overlay test: presenting selectionSheet flushes deferred playerBottomY synchronously.
+        let standaloneOverlay = VideoDetailSplitColumnOverlayController()
+        standaloneOverlay.updateVideoSheetContext(midDragContext, immediate: true)
+        standaloneOverlay.setVideoSheetContextBroadcastDeferred(true)
+        let pendingContext = AppVideoSheetContext(
+            adaptiveMode: .compactStacked, horizontalSizeClassIsRegular: false,
+            usesDuoFoldedHorizontalBounds: false, usesFullscreenLayout: false,
+            containerWidth: bounds.width, containerHeight: bounds.height,
+            playerBottomY: safeAreaTop + minimumHeight,
+            playerCenterX: bounds.width / 2, videoAspectRatio: 9.0 / 16.0)
+        standaloneOverlay.updateVideoSheetContext(pendingContext)
+        XCTAssertEqual(standaloneOverlay.videoSheetContext.playerBottomY, midDragContext.playerBottomY, accuracy: 0.5)
+        standaloneOverlay.selectionSheet = VideoDetailSplitSelectionSheetPayload(
+            sectionTitle: "清晰度", items: [], selectItem: { _ in })
+        XCTAssertEqual(standaloneOverlay.videoSheetContext.playerBottomY, safeAreaTop + minimumHeight, accuracy: 0.5)
     }
 }

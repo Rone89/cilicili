@@ -23,6 +23,8 @@ import UIKit
     @Published var isFullscreenStageActive = false
     @Published var pageColorScheme: ColorScheme?
     weak var activeSurfaceHost: VideoDetailShellSurfaceHost?
+    weak var boundSplitColumnOverlay: VideoDetailSplitColumnOverlayController?
+    var hasPendingInteractiveCollapseLayoutCommit = false
     var onActiveSurfaceHostDismantled: ((VideoDetailShellSurfaceHost) -> Void)?
     var pausedContentCoverState = VideoDetailPausedContentCoverState()
     var isStatusBarCoveredBySheet = false
@@ -171,10 +173,76 @@ import UIKit
         isBackgroundRenderFreezeActive = active
         setContentUpdatesDeferred(false)
     }
+    func bindSplitColumnOverlay(_ overlay: VideoDetailSplitColumnOverlayController) {
+        boundSplitColumnOverlay = overlay
+        overlay.resolveLatestVideoSheetContext = { [weak self] in
+            self?.resolvedLiveVideoSheetContext()
+        }
+        let shouldDefer =
+            isInteractiveScrollCollapseActive && contentState.sheetDriver.isActivelyTransitioning
+            && !isTransferredToSystemMiniPlayer
+        overlay.setVideoSheetContextBroadcastDeferred(shouldDefer, flushOnEnd: false)
+    }
+    func unbindSplitColumnOverlay(_ overlay: VideoDetailSplitColumnOverlayController) {
+        guard boundSplitColumnOverlay === overlay else { return }
+        boundSplitColumnOverlay = nil
+        overlay.resolveLatestVideoSheetContext = nil
+        overlay.setVideoSheetContextBroadcastDeferred(false, flushOnEnd: false)
+    }
+    func resolvedLiveVideoSheetContext() -> AppVideoSheetContext? {
+        guard isInteractiveScrollCollapseActive,
+            lastAdaptiveMode == .compactStacked,
+            !lastUsesFullscreenLayout,
+            !isFullscreenStageActive,
+            videoSheetContext.containerWidth > 0,
+            videoSheetContext.containerHeight > 0
+        else { return nil }
+        let bounds = compactStageBoundsSize
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        let liveHeight = interactivePlayerHeight(forOffset: interactiveScrollOffset, bounds: bounds)
+        let playerOriginY = playerFrame.height > 0 ? playerFrame.minY : max(rootSafeAreaInsets.top, 0)
+        let livePlayerBottomY = playerOriginY + liveHeight
+        guard hasPendingInteractiveCollapseLayoutCommit
+            || abs(livePlayerBottomY - videoSheetContext.playerBottomY) > 0.5
+        else { return nil }
+        return AppVideoSheetContext(
+            adaptiveMode: videoSheetContext.adaptiveMode,
+            horizontalSizeClassIsRegular: videoSheetContext.horizontalSizeClassIsRegular,
+            usesDuoFoldedHorizontalBounds: videoSheetContext.usesDuoFoldedHorizontalBounds,
+            usesFullscreenLayout: videoSheetContext.usesFullscreenLayout,
+            containerWidth: videoSheetContext.containerWidth,
+            containerHeight: videoSheetContext.containerHeight,
+            playerBottomY: livePlayerBottomY,
+            playerCenterX: videoSheetContext.playerCenterX,
+            videoAspectRatio: videoAspectRatio,
+            splitCommentsWidth: videoSheetContext.splitCommentsWidth,
+            splitPlayerColumnWidth: videoSheetContext.splitPlayerColumnWidth,
+            bottomSafeAreaInset: videoSheetContext.bottomSafeAreaInset,
+            isDuoDisplay: videoSheetContext.isDuoDisplay,
+            isPortraitFeedPresentationActive: videoSheetContext.isPortraitFeedPresentationActive
+        )
+    }
+    func applyInteractivePlayerHeightInUIKit(_ height: CGFloat) {
+        guard let host = activeSurfaceHost, !host.isTornDown, !host.isContentLoanedToFullscreenStage else { return }
+        let targetHeight = max(height, 0)
+        guard abs(host.frame.height - targetHeight) > 0.01 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let superview = host.superview, superview.clipsToBounds {
+            superview.clipsToBounds = false
+        }
+        var nextFrame = host.frame
+        nextFrame.size.height = targetHeight
+        host.frame = nextFrame
+        host.layoutIfNeeded()
+        CATransaction.commit()
+    }
     func resetPortraitEmbeddedGeometry() {
         currentPlayerHeight = nil
         pausedPlayerHeight = nil
         interactiveScrollOffset = 0
+        hasPendingInteractiveCollapseLayoutCommit = false
+        boundSplitColumnOverlay?.setVideoSheetContextBroadcastDeferred(false, flushOnEnd: true)
         needsInitialPortraitStandardAspectCollapse = prefersPortraitStandardAspectByDefault
         resetPausedContentCover(updatesLayout: false)
         if let lastEmbeddedSafeAreaInsets { applyRootSafeAreaInsetsWithoutAnimation(lastEmbeddedSafeAreaInsets) }
@@ -183,12 +251,16 @@ import UIKit
         isBareSurfaceTransitionActive = true
         retainsChromeDuringBareSurfaceTransition = true
         contentState.suppressesInteractiveContentActions = true
+        hasPendingInteractiveCollapseLayoutCommit = false
+        boundSplitColumnOverlay?.setVideoSheetContextBroadcastDeferred(false, flushOnEnd: true)
         if toLandscape { resetPausedContentCover(updatesLayout: false) } else { resetPortraitEmbeddedGeometry() }
     }
     func finishSystemRotation() { recoverStableLayout() }
     func setFullscreenStageActive(_ active: Bool) {
         guard isFullscreenStageActive != active else { return }
         isFullscreenStageActive = active
+        hasPendingInteractiveCollapseLayoutCommit = false
+        boundSplitColumnOverlay?.setVideoSheetContextBroadcastDeferred(false, flushOnEnd: true)
         if active {
             pausedPlayerHeight = nil
             resetPausedContentCover(updatesLayout: false)
@@ -625,9 +697,21 @@ import UIKit
         }
         let previousHeight = interactivePlayerHeight(forOffset: interactiveScrollOffset, bounds: bounds)
         let nextHeight = interactivePlayerHeight(forOffset: normalizedOffset, bounds: bounds)
-        setInteractiveScrollOffset(
-            normalizedOffset, for: tab,
-            updatesLayout: isInteractiveScrollCollapseActive && abs(previousHeight - nextHeight) > 0.5)
+        let usesUIKitInteractivePath =
+            isInteractiveScrollCollapseActive
+            && contentState.sheetDriver.configuration.isCompactStacked
+            && contentState.sheetDriver.isActivelyTransitioning
+            && !isTransferredToSystemMiniPlayer
+        if usesUIKitInteractivePath {
+            boundSplitColumnOverlay?.setVideoSheetContextBroadcastDeferred(true, flushOnEnd: false)
+            setInteractiveScrollOffset(normalizedOffset, for: tab, updatesLayout: false)
+            hasPendingInteractiveCollapseLayoutCommit = true
+            applyInteractivePlayerHeightInUIKit(nextHeight)
+        } else {
+            setInteractiveScrollOffset(
+                normalizedOffset, for: tab,
+                updatesLayout: isInteractiveScrollCollapseActive && abs(previousHeight - nextHeight) > 0.5)
+        }
         updateCollapsedChrome(bounds: bounds)
     }
     func handleInteractiveScrollPhase(

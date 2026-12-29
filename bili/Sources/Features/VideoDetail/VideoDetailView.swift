@@ -736,6 +736,7 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                 }
             }
             .onReceive(viewModel.$isShowingSubtitleSelection.removeDuplicates()) { isShowing in
+                if isShowing { splitColumnOverlay.flushPendingVideoSheetContextIfNeeded() }
                 if isShowingSubtitleSelection != isShowing {
                     isShowingSubtitleSelection = isShowing
                 }
@@ -755,6 +756,7 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                 if !newValue { viewModel.isShowingSubtitleSelection = false }
             }
             .onReceive(viewModel.$isShowingQualitySelection.removeDuplicates()) { isShowing in
+                if isShowing { splitColumnOverlay.flushPendingVideoSheetContextIfNeeded() }
                 if isShowingQualitySelection != isShowing {
                     isShowingQualitySelection = isShowing
                 }
@@ -774,6 +776,7 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                 if !newValue { viewModel.isShowingQualitySelection = false }
             }
             .onReceive(viewModel.$isShowingCastSelection.removeDuplicates()) { isShowing in
+                if isShowing { splitColumnOverlay.flushPendingVideoSheetContextIfNeeded() }
                 if isShowingCastSelection != isShowing {
                     isShowingCastSelection = isShowing
                 }
@@ -956,6 +959,7 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                 return presentation
             },
             set: { nextPresentation in
+                if nextPresentation != nil { splitColumnOverlay.flushPendingVideoSheetContextIfNeeded() }
                 guard case .commentThread(let current) = route.wrappedValue else {
                     if let nextPresentation { route.wrappedValue = .commentThread(nextPresentation) }
                     return
@@ -976,6 +980,7 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                 return presentation
             },
             set: { nextPresentation in
+                if nextPresentation != nil { splitColumnOverlay.flushPendingVideoSheetContextIfNeeded() }
                 guard case .moreControls(let current) = route.wrappedValue else {
                     if let nextPresentation { route.wrappedValue = .moreControls(nextPresentation) }
                     return
@@ -1056,14 +1061,17 @@ private struct VideoDetailViewContentResolver: View {
         VideoDetailShellRepresentable(
             seedVideo: seedVideo, viewModel: viewModel, runtimeSettings: runtimeSettings,
             explicitPageColorScheme: baseContentColorScheme,
-            selectedContentTab: $selectedContentTab, sheetRoute: $sheetRoute, hidesSystemChrome: $hidesSystemChrome,
+            selectedContentTab: $selectedContentTab, sheetRoute: flushingSheetContextBinding($sheetRoute),
+            hidesSystemChrome: $hidesSystemChrome,
             hidesBottomToolbarForInlineOverlay: $hidesBottomToolbarForInlineOverlay,
             usesAdaptiveStatusBarStyle: $usesAdaptiveStatusBarStyle,
             isPausedCollapsedToolbarVisible: $isPausedCollapsedToolbarVisible,
             isPortraitFeedDarkChromeActive: $isPortraitFeedDarkChromeActive,
             isSplitToolbarBackAllowed: $isSplitToolbarBackAllowed,
-            isShowingDanmakuSettings: $isShowingDanmakuSettings, isShowingFavoriteFolders: $isShowingFavoriteFolders,
-            isShowingCoinPicker: $isShowingCoinPicker, isShowingNetworkDiagnostics: $isShowingNetworkDiagnostics,
+            isShowingDanmakuSettings: flushingSheetContextBinding($isShowingDanmakuSettings),
+            isShowingFavoriteFolders: flushingSheetContextBinding($isShowingFavoriteFolders),
+            isShowingCoinPicker: flushingSheetContextBinding($isShowingCoinPicker),
+            isShowingNetworkDiagnostics: flushingSheetContextBinding($isShowingNetworkDiagnostics),
             collapsedHeaderBridge: collapsedHeaderBridge, splitColumnOverlay: splitColumnOverlay,
             submitReply: {
                 try await viewModel.submitCommentDraft(target: $0, message: $1, pictures: $2, metadata: .empty)
@@ -1143,7 +1151,26 @@ private struct VideoDetailViewContentResolver: View {
             danmakuToastTask = nil
         }
     }
+    private func flushingSheetContextBinding(_ binding: Binding<Bool>) -> Binding<Bool> {
+        Binding(
+            get: { binding.wrappedValue },
+            set: { newValue in
+                if newValue { splitColumnOverlay.flushPendingVideoSheetContextIfNeeded() }
+                binding.wrappedValue = newValue
+            }
+        )
+    }
+    private func flushingSheetContextBinding<T>(_ binding: Binding<T?>) -> Binding<T?> {
+        Binding(
+            get: { binding.wrappedValue },
+            set: { newValue in
+                if newValue != nil { splitColumnOverlay.flushPendingVideoSheetContextIfNeeded() }
+                binding.wrappedValue = newValue
+            }
+        )
+    }
     private func openDanmakuComposer() {
+        splitColumnOverlay.flushPendingVideoSheetContextIfNeeded()
         guard danmakuComposerTarget == nil, !viewModel.isVideoListenModeEnabled, let cid = viewModel.selectedCID,
             cid > 0, !viewModel.detail.bvid.isEmpty
         else { return }
@@ -1182,6 +1209,7 @@ private struct VideoDetailViewContentResolver: View {
         }
     }
     private func openCommentComposer(for comment: Comment?) {
+        splitColumnOverlay.flushPendingVideoSheetContextIfNeeded()
         guard viewModel.commentTarget != nil else { return }
         if let control = viewModel.commentListState.subjectControl, control.inputDisable {
             showDanmakuToast(control.rootText ?? "当前评论区暂不支持发表评论")
@@ -1196,6 +1224,7 @@ private struct VideoDetailViewContentResolver: View {
         pendingCommentAnchor = nil
         selectedContentTab = .comments
         guard let loadedThread else { return }
+        splitColumnOverlay.flushPendingVideoSheetContextIfNeeded()
         sheetRoute = .commentThread(
             VideoDetailCommentThreadSheetPresentation(
                 rootComment: loadedThread.rootComment, secondaryID: loadedThread.focusedReplyID))

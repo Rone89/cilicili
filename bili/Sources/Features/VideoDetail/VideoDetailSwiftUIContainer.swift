@@ -391,12 +391,15 @@ import UIKit
                     ).position(x: layout.contentFrame.midX, y: layout.contentFrame.midY).zIndex(4)
                 }
             }.frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading).onAppear {
+                model.bindSplitColumnOverlay(splitColumnOverlay)
                 if layout.contentFrame.height > 0 || layout.playerFrame.height > 0 {
                     model.scheduleLayoutSynchronization(layout)
                 }
                 DispatchQueue.main.async {
                     model.updateCollapsedChrome(bounds: stageBounds)
                 }
+            }.onDisappear {
+                model.unbindSplitColumnOverlay(splitColumnOverlay)
             }
         }.environment(
             \.appContentColorScheme,

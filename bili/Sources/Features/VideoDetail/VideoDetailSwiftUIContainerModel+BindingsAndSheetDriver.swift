@@ -72,6 +72,8 @@ extension VideoDetailSwiftUIContainerModel {
 
     func applyResolvedVideoAspectRatio(_ ratio: CGFloat) {
         let wasPortrait = videoAspectRatio > 0 && videoAspectRatio < AppSheetSizingPolicy.portraitVideoAspectThreshold
+        hasPendingInteractiveCollapseLayoutCommit = false
+        boundSplitColumnOverlay?.setVideoSheetContextBroadcastDeferred(false, flushOnEnd: false)
         videoAspectRatio = ratio
         let isNowPortrait = ratio > 0 && ratio < AppSheetSizingPolicy.portraitVideoAspectThreshold
         let isCompact = lastAdaptiveMode == .compactStacked && !lastUsesFullscreenLayout && !isFullscreenStageActive
@@ -216,7 +218,7 @@ extension VideoDetailSwiftUIContainerModel {
             self?.handleSheetOuterOffsetChange(outerOffset, configuration: config)
         }
         contentState.sheetDriver.onInteractionSettled = { [weak self] outerOffset, config in
-            self?.commitPausedToolbarStateIfNeeded(outerOffset: outerOffset, configuration: config)
+            self?.handleSheetInteractionSettled(outerOffset: outerOffset, configuration: config)
         }
     }
     func updateStatusBarCoveredBySheet(_ isCovered: Bool) {
@@ -235,11 +237,15 @@ extension VideoDetailSwiftUIContainerModel {
         guard configuration.isCompactStacked, !rotationCoordinator.isTransitioning,
             !rotationCoordinator.layoutLandscape, !rotationCoordinator.isPortraitFullscreen
         else {
+            hasPendingInteractiveCollapseLayoutCommit = false
+            boundSplitColumnOverlay?.setVideoSheetContextBroadcastDeferred(false, flushOnEnd: true)
             updateStatusBarCoveredBySheet(false)
             updatePausedCollapsedToolbarVisible(false)
             return
         }
         if configuration.isPausedCoverMode {
+            hasPendingInteractiveCollapseLayoutCommit = false
+            boundSplitColumnOverlay?.setVideoSheetContextBroadcastDeferred(false, flushOnEnd: false)
             let coverOffset = configuration.coverOffset(forOuterOffset: outerOffset)
             pausedContentCoverState.updateCoverOffset(coverOffset, maxCoverDistance: configuration.maxTravel)
             // Never trigger heavy status bar / navigation bar / RootTabView colorScheme updates mid-120Hz scroll.
@@ -265,16 +271,69 @@ extension VideoDetailSwiftUIContainerModel {
         updateStatusBarCoveredBySheet(false)
         updatePausedCollapsedToolbarVisible(false)
         if isInteractiveScrollCollapseActive {
-            if needsInitialPortraitStandardAspectCollapse, contentState.sheetDriver.isActivelyTransitioning {
+            let isActivelyTransitioning = contentState.sheetDriver.isActivelyTransitioning
+            if needsInitialPortraitStandardAspectCollapse, isActivelyTransitioning {
                 needsInitialPortraitStandardAspectCollapse = false
             }
             let bounds = compactStageBoundsSize
             let previousHeight = interactivePlayerHeight(forOffset: interactiveScrollOffset, bounds: bounds)
             let nextHeight = interactivePlayerHeight(forOffset: outerOffset, bounds: bounds)
-            setInteractiveScrollOffset(
-                outerOffset, for: activeContentTab, updatesLayout: abs(previousHeight - nextHeight) > 0.5)
+            if isActivelyTransitioning, !isTransferredToSystemMiniPlayer {
+                boundSplitColumnOverlay?.setVideoSheetContextBroadcastDeferred(true, flushOnEnd: false)
+                setInteractiveScrollOffset(outerOffset, for: activeContentTab, updatesLayout: false)
+                hasPendingInteractiveCollapseLayoutCommit = true
+                applyInteractivePlayerHeightInUIKit(nextHeight)
+            } else {
+                boundSplitColumnOverlay?.setVideoSheetContextBroadcastDeferred(false, flushOnEnd: false)
+                hasPendingInteractiveCollapseLayoutCommit = false
+                setInteractiveScrollOffset(
+                    outerOffset, for: activeContentTab, updatesLayout: abs(previousHeight - nextHeight) > 0.5)
+            }
             updateCollapsedChrome(bounds: bounds)
+        } else {
+            hasPendingInteractiveCollapseLayoutCommit = false
+            boundSplitColumnOverlay?.setVideoSheetContextBroadcastDeferred(false, flushOnEnd: true)
         }
+    }
+    func handleSheetInteractionSettled(
+        outerOffset: CGFloat, configuration: VideoDetailContentSheetConfiguration
+    ) {
+        if configuration.isPausedCoverMode {
+            commitPausedToolbarStateIfNeeded(outerOffset: outerOffset, configuration: configuration)
+            return
+        }
+        commitInteractiveCollapseLayoutIfNeeded(outerOffset: outerOffset, configuration: configuration)
+    }
+    func commitInteractiveCollapseLayoutIfNeeded(
+        outerOffset: CGFloat, configuration: VideoDetailContentSheetConfiguration
+    ) {
+        guard configuration.isCompactStacked, !configuration.isPausedCoverMode, !rotationCoordinator.isTransitioning,
+            !rotationCoordinator.layoutLandscape, !rotationCoordinator.isPortraitFullscreen
+        else {
+            hasPendingInteractiveCollapseLayoutCommit = false
+            boundSplitColumnOverlay?.setVideoSheetContextBroadcastDeferred(false, flushOnEnd: true)
+            return
+        }
+        guard isInteractiveScrollCollapseActive || hasPendingInteractiveCollapseLayoutCommit else {
+            boundSplitColumnOverlay?.setVideoSheetContextBroadcastDeferred(false, flushOnEnd: true)
+            return
+        }
+        let normalizedOffset = max(0, outerOffset)
+        let bounds = compactStageBoundsSize
+        let targetHeight = interactivePlayerHeight(forOffset: normalizedOffset, bounds: bounds)
+        let needsSwiftUILayoutCommit =
+            hasPendingInteractiveCollapseLayoutCommit
+            ? (playerFrame.height <= 0 || abs(playerFrame.height - targetHeight) > 0.5)
+            : (abs(interactiveScrollOffset - normalizedOffset) > 0.5 && abs(playerFrame.height - targetHeight) > 0.5)
+        interactiveScrollOffsets[activeContentTab] = normalizedOffset
+        interactiveScrollOffset = normalizedOffset
+        applyInteractivePlayerHeightInUIKit(targetHeight)
+        boundSplitColumnOverlay?.setVideoSheetContextBroadcastDeferred(false, flushOnEnd: true)
+        hasPendingInteractiveCollapseLayoutCommit = false
+        if needsSwiftUILayoutCommit {
+            objectWillChange.send()
+        }
+        updateCollapsedChrome(bounds: bounds)
     }
     func commitPausedToolbarStateIfNeeded(
         outerOffset: CGFloat, configuration: VideoDetailContentSheetConfiguration
@@ -392,11 +451,18 @@ extension VideoDetailSwiftUIContainerModel {
             contentState.sheetDriver.cancelActiveAnimation()
             updateStatusBarCoveredBySheet(false)
             updatePausedCollapsedToolbarVisible(false)
+            let hadPendingInteractiveCollapse = wasInteractive && hasPendingInteractiveCollapseLayoutCommit
+            hasPendingInteractiveCollapseLayoutCommit = false
+            boundSplitColumnOverlay?.setVideoSheetContextBroadcastDeferred(false, flushOnEnd: true)
             if isCompact {
                 let maxExpanded =
                     compactStageBoundsSize.width > 0
                     ? expandedPlayerHeight(bounds: compactStageBoundsSize) : playerFrame.height
-                if playerFrame.height > 0 {
+                if hadPendingInteractiveCollapse, compactStageBoundsSize.width > 0 {
+                    let liveHeight = interactivePlayerHeight(
+                        forOffset: interactiveScrollOffset, bounds: compactStageBoundsSize)
+                    pausedPlayerHeight = maxExpanded > 0 ? min(liveHeight, maxExpanded) : liveHeight
+                } else if playerFrame.height > 0 {
                     pausedPlayerHeight = maxExpanded > 0 ? min(playerFrame.height, maxExpanded) : playerFrame.height
                 } else if let currentPlayerHeight {
                     pausedPlayerHeight = maxExpanded > 0 ? min(currentPlayerHeight, maxExpanded) : currentPlayerHeight
@@ -417,6 +483,8 @@ extension VideoDetailSwiftUIContainerModel {
             #endif
             return
         }
+        hasPendingInteractiveCollapseLayoutCommit = false
+        boundSplitColumnOverlay?.setVideoSheetContextBroadcastDeferred(false, flushOnEnd: false)
         let previousCoverOffset = pausedContentCoverState.handlePlaybackResumed()
         let previousPausedHeight = pausedPlayerHeight
         pausedPlayerHeight = nil

@@ -46,15 +46,23 @@ struct VideoDetailSplitUtilitySheetPayload: Identifiable {
 
 @MainActor final class VideoDetailSplitColumnOverlayController: ObservableObject {
     @Published var isSplitColumnMode = false
-    @Published var selectionSheet: VideoDetailSplitSelectionSheetPayload?
-    @Published var commentDialogSheet: VideoDetailSplitCommentDialogPayload?
-    @Published var utilitySheet: VideoDetailSplitUtilitySheetPayload?
+    @Published var selectionSheet: VideoDetailSplitSelectionSheetPayload? {
+        willSet { if newValue != nil { flushPendingVideoSheetContextIfNeeded() } }
+    }
+    @Published var commentDialogSheet: VideoDetailSplitCommentDialogPayload? {
+        willSet { if newValue != nil { flushPendingVideoSheetContextIfNeeded() } }
+    }
+    @Published var utilitySheet: VideoDetailSplitUtilitySheetPayload? {
+        willSet { if newValue != nil { flushPendingVideoSheetContextIfNeeded() } }
+    }
     @Published var inlineComposer: VideoDetailSplitInlineComposerPayload?
     @Published private(set) var hasActiveModalCommentComposer = false
     private var activeModalComposerOwnerIDs: Set<ObjectIdentifier> = []
     @Published private(set) var videoSheetContext: AppVideoSheetContext = .defaultCompact
     weak var splitCommentsAnchorView: UIView?
     private(set) var stackedBelowPlayerSheetMaxHeight: CGFloat?
+    private(set) var defersVideoSheetContextBroadcast = false
+    var resolveLatestVideoSheetContext: (() -> AppVideoSheetContext?)?
     private var pendingVideoSheetContext: AppVideoSheetContext?
     private var isVideoSheetContextUpdateScheduled = false
     private var pendingSplitColumnMode: Bool?
@@ -64,6 +72,16 @@ struct VideoDetailSplitUtilitySheetPayload: Identifiable {
             || hasActiveModalCommentComposer
     }
     func updateStackedBelowPlayerSheetMaxHeight(_ height: CGFloat?) { stackedBelowPlayerSheetMaxHeight = height }
+    func setVideoSheetContextBroadcastDeferred(_ deferred: Bool, flushOnEnd: Bool = true) {
+        guard defersVideoSheetContextBroadcast != deferred else {
+            if !deferred, flushOnEnd { flushPendingVideoSheetContextIfNeeded() }
+            return
+        }
+        defersVideoSheetContextBroadcast = deferred
+        if !deferred, flushOnEnd {
+            flushPendingVideoSheetContextIfNeeded()
+        }
+    }
     func updateVideoSheetContext(_ context: AppVideoSheetContext, immediate: Bool = false) {
         let current = pendingVideoSheetContext ?? videoSheetContext
         let modeChanged =
@@ -94,6 +112,9 @@ struct VideoDetailSplitUtilitySheetPayload: Identifiable {
             return
         }
         pendingVideoSheetContext = context
+        if defersVideoSheetContextBroadcast, !modeChanged {
+            return
+        }
         guard !isVideoSheetContextUpdateScheduled else { return }
         isVideoSheetContextUpdateScheduled = true
         DispatchQueue.main.async { [weak self] in
@@ -102,8 +123,10 @@ struct VideoDetailSplitUtilitySheetPayload: Identifiable {
     }
     func flushPendingVideoSheetContextIfNeeded() {
         isVideoSheetContextUpdateScheduled = false
-        guard let latest = pendingVideoSheetContext else { return }
+        let resolvedLive = resolveLatestVideoSheetContext?()
+        let latest = resolvedLive ?? pendingVideoSheetContext
         pendingVideoSheetContext = nil
+        guard let latest else { return }
         if videoSheetContext != latest {
             videoSheetContext = latest
         }
