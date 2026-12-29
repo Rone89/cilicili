@@ -471,18 +471,24 @@ nonisolated enum DailyPicksProfileBuilder {
     }
 
     static func extractKeywords(from title: String) -> [String] {
-        let cleaned = title.replacingOccurrences(
-            of: #"[\[\]【】（）()《》<>「」『』·•,，.。!！?？:：;；/|\\\-—_~]+"#,
-            with: " ",
-            options: .regularExpression)
         var tokens: [String] = []
         var seen = Set<String>()
 
-        for rawPart in cleaned.split(whereSeparator: \.isWhitespace) {
-            let part = String(rawPart).trimmingCharacters(in: .whitespacesAndNewlines)
+        let scalars = title.unicodeScalars
+        var index = scalars.startIndex
+        while index < scalars.endIndex {
+            while index < scalars.endIndex, isKeywordDelimiter(scalars[index]) {
+                scalars.formIndex(after: &index)
+            }
+            guard index < scalars.endIndex else { break }
+            let tokenStart = index
+            while index < scalars.endIndex, !isKeywordDelimiter(scalars[index]) {
+                scalars.formIndex(after: &index)
+            }
+            let part = String(scalars[tokenStart..<index])
             guard part.count >= 2 else { continue }
-            let lower = part.lowercased()
-            if part.allSatisfy({ $0.isASCII }) {
+            if part.allSatisfy(\.isASCII) {
+                let lower = part.lowercased()
                 if lower.count >= 2, lower.count <= 18, !lower.allSatisfy(\.isNumber),
                     seen.insert(lower).inserted
                 {
@@ -504,6 +510,52 @@ nonisolated enum DailyPicksProfileBuilder {
             if tokens.count >= 8 { break }
         }
         return tokens
+    }
+
+    private static func isKeywordDelimiter(_ scalar: UnicodeScalar) -> Bool {
+        if scalar.properties.isWhitespace { return true }
+        switch scalar.value {
+        case 0x0021, // !
+             0x0028, // (
+             0x0029, // )
+             0x002C, // ,
+             0x002D, // -
+             0x002E, // .
+             0x002F, // /
+             0x003A, // :
+             0x003B, // ;
+             0x003C, // <
+             0x003E, // >
+             0x003F, // ?
+             0x005B, // [
+             0x005C, // \
+             0x005D, // ]
+             0x005F, // _
+             0x007C, // |
+             0x007E, // ~
+             0x00B7, // ·
+             0x2014, // —
+             0x2022, // •
+             0x3002, // 。
+             0x300A, // 《
+             0x300B, // 》
+             0x300C, // 「
+             0x300D, // 」
+             0x300E, // 『
+             0x300F, // 』
+             0x3010, // 【
+             0x3011, // 】
+             0xFF01, // ！
+             0xFF08, // （
+             0xFF09, // ）
+             0xFF0C, // ，
+             0xFF1A, // ：
+             0xFF1B, // ；
+             0xFF1F: // ？
+            return true
+        default:
+            return false
+        }
     }
 
     private static func completionWeight(for ratio: Double?) -> Double {

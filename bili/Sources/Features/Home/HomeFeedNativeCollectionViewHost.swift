@@ -23,7 +23,7 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
     @Environment(\.feedChromeTitleState) private var chromeTitleState
     @Environment(\.nativePullRefreshSensitivity) private var nativePullRefreshSensitivity
 
-    @ObservedObject var viewModel: HomeViewModel
+    let viewModel: HomeViewModel
     @ObservedObject var scrollActions: HomeFeedScrollActions
     let layout: HomeFeedLayout
     let coverAspectRatio: VideoCoverAspectRatio
@@ -40,7 +40,7 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
     }
 
     private func makeProps() -> HomeFeedNativeCollectionViewController.Props {
-        let style = HomeFeedNativeStyleSnapshot(
+        let style = HomeFeedNativeStyleSnapshot.cached(
             contentSizeCategory: dynamicTypeSize.uiContentSizeCategory,
             displayScale: displayScale,
             reduceMotion: reduceMotion,

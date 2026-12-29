@@ -311,7 +311,7 @@ struct HomeView: View {
     @ObservedObject private var viewModel: HomeViewModel
     @Binding var detailPath: NavigationPath
     @Binding var pageSelection: HomePageSelection
-    @StateObject private var titleState = FeedChromeTitleState()
+    @State private var titleState = FeedChromeTitleState()
     @StateObject private var liveFeedHolder = LiveViewModelHolder()
     @StateObject private var dailyPicksHolder = DailyPicksViewModelHolder()
     init(

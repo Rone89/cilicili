@@ -1,3 +1,5 @@
+import Combine
+import UIKit
 import XCTest
 
 @testable import bili
@@ -63,5 +65,107 @@ final class FeedChromeTitleStateTests: XCTestCase {
         // Real downward user scroll past the inset delta adopts the new baseline and fades out.
         state.update(scrollSum: 130, insetsTop: 94)
         XCTAssertEqual(state.progress, 1)
+    }
+
+    func testCompactPillStateOnlyPublishesOnThresholdTransitions() {
+        let state = FeedChromeTitleState()
+        var pillChangeCount = 0
+        let cancellable = state.compactPillState.objectWillChange.sink { _ in
+            pillChangeCount += 1
+        }
+        defer { cancellable.cancel() }
+
+        // Continuous progress updates below activation threshold (0.50) do not publish compactPillState.
+        for offset in stride(from: CGFloat(2), through: 20, by: 2) {
+            state.update(scrollSum: offset, insetsTop: restingInset)
+        }
+        XCTAssertFalse(state.isCompactPillActive)
+        XCTAssertFalse(state.compactPillState.isActive)
+        XCTAssertEqual(pillChangeCount, 0)
+
+        // Crossing activation threshold publishes once; further progress ticks stay silent.
+        state.update(scrollSum: 24, insetsTop: restingInset)
+        XCTAssertTrue(state.isCompactPillActive)
+        XCTAssertTrue(state.compactPillState.isActive)
+        XCTAssertEqual(pillChangeCount, 1)
+
+        for offset in stride(from: CGFloat(26), through: 44, by: 2) {
+            state.update(scrollSum: offset, insetsTop: restingInset)
+        }
+        XCTAssertEqual(pillChangeCount, 1)
+
+        // Hysteresis zone (0.28 < progress < 0.50) stays active without publishing.
+        state.update(scrollSum: 16, insetsTop: restingInset)
+        XCTAssertTrue(state.compactPillState.isActive)
+        XCTAssertEqual(pillChangeCount, 1)
+
+        // Dropping below deactivation threshold (<= 0.28) publishes once.
+        state.update(scrollSum: 10, insetsTop: restingInset)
+        XCTAssertFalse(state.isCompactPillActive)
+        XCTAssertFalse(state.compactPillState.isActive)
+        XCTAssertEqual(pillChangeCount, 2)
+    }
+
+    @MainActor func testAppTypographyUIFontCachesInstancesByRoleAndCategory() {
+        let f1 = AppTypography.Role.homeCardTitle.uiFont(contentSizeCategory: .large)
+        let f2 = AppTypography.Role.homeCardTitle.uiFont(contentSizeCategory: .large)
+        XCTAssertTrue(f1 === f2)
+
+        let larger = AppTypography.Role.homeCardTitle.uiFont(contentSizeCategory: .accessibilityLarge)
+        XCTAssertFalse(f1 === larger)
+        XCTAssertGreaterThan(larger.pointSize, f1.pointSize)
+
+        let mono1 = AppTypography.Role.diagnostic.uiFont(contentSizeCategory: .large)
+        let mono2 = AppTypography.Role.diagnostic.uiFont(contentSizeCategory: .large)
+        XCTAssertTrue(mono1 === mono2)
+        XCTAssertFalse(f1 === mono1)
+    }
+
+    @MainActor func testHomeFeedNativeStyleSnapshotCachedReusesFontsAndMetrics() {
+        let tint = UIColor.systemPink
+        let fill = UIColor.systemPink
+        let badge = UIColor.systemPink
+
+        let snapA = HomeFeedNativeStyleSnapshot.cached(
+            contentSizeCategory: .large,
+            displayScale: 3,
+            reduceMotion: false,
+            reduceTransparency: false,
+            increasedContrast: false,
+            showsVideoCoverStats: true,
+            showsVideoCoverDurationBadges: true,
+            appTintColor: tint,
+            appTintFillColor: fill,
+            softBadgeTextColor: badge)
+        let snapB = HomeFeedNativeStyleSnapshot.cached(
+            contentSizeCategory: .large,
+            displayScale: 3,
+            reduceMotion: false,
+            reduceTransparency: false,
+            increasedContrast: false,
+            showsVideoCoverStats: true,
+            showsVideoCoverDurationBadges: true,
+            appTintColor: tint,
+            appTintFillColor: fill,
+            softBadgeTextColor: badge)
+
+        XCTAssertEqual(snapA, snapB)
+        XCTAssertTrue(snapA.doubleTitleFont === snapB.doubleTitleFont)
+        XCTAssertTrue(snapA.metaFont === snapB.metaFont)
+        XCTAssertEqual(snapA.doubleTitleTwoLineHeight, snapB.doubleTitleTwoLineHeight)
+
+        let snapDifferent = HomeFeedNativeStyleSnapshot.cached(
+            contentSizeCategory: .extraExtraLarge,
+            displayScale: 3,
+            reduceMotion: false,
+            reduceTransparency: false,
+            increasedContrast: false,
+            showsVideoCoverStats: true,
+            showsVideoCoverDurationBadges: true,
+            appTintColor: tint,
+            appTintFillColor: fill,
+            softBadgeTextColor: badge)
+        XCTAssertNotEqual(snapA, snapDifferent)
+        XCTAssertGreaterThan(snapDifferent.doubleTitleTwoLineHeight, snapA.doubleTitleTwoLineHeight)
     }
 }

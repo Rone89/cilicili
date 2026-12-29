@@ -111,7 +111,9 @@ struct VideoCardTextStack: View {
             AvatarRemoteImage(urlString: display.avatarURLString, pixelSize: 48) {
                 Image(systemName: "person.crop.circle.fill").font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.tertiary)
-            }.frame(width: 16, height: 16).clipShape(Circle()).mediaShadow(.subtle)
+            }.frame(width: 16, height: 16).clipShape(Circle()).overlay {
+                Circle().strokeBorder(Color(.separator).opacity(0.28), lineWidth: 0.5)
+            }
         }
     }
 }
@@ -546,8 +548,9 @@ private struct YouTubeStyleVideoFeedMetadataRow: View {
                     AvatarRemoteImage(urlString: display.avatarURLString, pixelSize: 68) {
                         Image(systemName: "person.crop.circle.fill").font(.system(size: 24, weight: .medium))
                             .foregroundStyle(.tertiary)
-                    }.frame(width: Self.avatarSide, height: Self.avatarSide).clipShape(Circle()).mediaShadow(.subtle)
-                        .padding(.top, 1)
+                    }.frame(width: Self.avatarSide, height: Self.avatarSide).clipShape(Circle()).overlay {
+                        Circle().strokeBorder(Color(.separator).opacity(0.28), lineWidth: 0.5)
+                    }.padding(.top, 1)
                     VStack(alignment: .leading, spacing: usesHomeTypography ? 4 : 3) {
                         titleLabel
                         avatarMetadataView

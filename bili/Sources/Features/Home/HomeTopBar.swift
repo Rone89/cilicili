@@ -2,6 +2,10 @@ import Combine
 import SwiftUI
 import UIKit
 
+final class FeedChromeCompactPillState: ObservableObject {
+    @Published fileprivate(set) var isActive = false
+}
+
 final class FeedChromeTitleState: ObservableObject {
     static let fadeDistance: CGFloat = 44
     static let slideDistance: CGFloat = 24
@@ -9,7 +13,12 @@ final class FeedChromeTitleState: ObservableObject {
     static let compactDeactivateProgress: CGFloat = 0.28
     @Published private(set) var progress: CGFloat = 0
     @Published private(set) var isCompactPillActive = false
+    let compactPillState = FeedChromeCompactPillState()
     private var restingInsetsTop: CGFloat = 0
+    private func setCompactPillActive(_ next: Bool) {
+        if isCompactPillActive != next { isCompactPillActive = next }
+        if compactPillState.isActive != next { compactPillState.isActive = next }
+    }
     func update(
         scrollSum: CGFloat, insetsTop: CGFloat, isRefreshing: Bool = false, tracksRefreshInsetInflation: Bool = true
     ) {
@@ -18,7 +27,7 @@ final class FeedChromeTitleState: ObservableObject {
         }
         if isRefreshing {
             if progress != 0 { progress = 0 }
-            if isCompactPillActive { isCompactPillActive = false }
+            setCompactPillActive(false)
             return
         }
         if tracksRefreshInsetInflation {
@@ -26,7 +35,7 @@ final class FeedChromeTitleState: ObservableObject {
             if insetDelta > 1 {
                 if scrollSum <= insetDelta + 0.5 {
                     if progress != 0 { progress = 0 }
-                    if isCompactPillActive { isCompactPillActive = false }
+                    setCompactPillActive(false)
                     return
                 }
                 restingInsetsTop = insetsTop
@@ -38,19 +47,19 @@ final class FeedChromeTitleState: ObservableObject {
         guard abs(next - progress) >= 0.01 else { return }
         progress = next
         if !isCompactPillActive, next >= Self.compactActivateProgress {
-            isCompactPillActive = true
+            setCompactPillActive(true)
         } else if isCompactPillActive, next <= Self.compactDeactivateProgress {
-            isCompactPillActive = false
+            setCompactPillActive(false)
         }
     }
     func reset() {
         if progress != 0 { progress = 0 }
-        if isCompactPillActive { isCompactPillActive = false }
+        setCompactPillActive(false)
     }
     func resetBaseline() {
         restingInsetsTop = 0
         if progress != 0 { progress = 0 }
-        if isCompactPillActive { isCompactPillActive = false }
+        setCompactPillActive(false)
     }
     static func progress(forContentOffsetY offset: CGFloat) -> CGFloat {
         min(max(offset, 0), fadeDistance) / fadeDistance
@@ -198,7 +207,8 @@ nonisolated enum HomeTopBarLayoutPolicy {
 
 struct HomeTopBar: ToolbarContent {
     let selection: HomePageSelection
-    @ObservedObject var titleState: FeedChromeTitleState
+    let titleState: FeedChromeTitleState
+    @ObservedObject private var compactPillState: FeedChromeCompactPillState
     let hiddenTabs: [AppTab]
     var visibleOptions: [HomePageOption] = HomePageOption.defaultOrder
     let actions: HomeTopBarActions
@@ -209,6 +219,34 @@ struct HomeTopBar: ToolbarContent {
     let onRefreshLive: () -> Void
     let onSelect: (HomePageSelection) -> Void
     var onOpenPortraitStream: (() -> Void)? = nil
+    init(
+        selection: HomePageSelection,
+        titleState: FeedChromeTitleState,
+        hiddenTabs: [AppTab],
+        visibleOptions: [HomePageOption] = HomePageOption.defaultOrder,
+        actions: HomeTopBarActions,
+        liveViewModel: LiveViewModel?,
+        dailyPicksViewModel: DailyPicksViewModel? = nil,
+        usesDuoVerticalBar: Bool = false,
+        isDuoUnfoldedInnerDisplay: Bool = false,
+        onRefreshLive: @escaping () -> Void,
+        onSelect: @escaping (HomePageSelection) -> Void,
+        onOpenPortraitStream: (() -> Void)? = nil
+    ) {
+        self.selection = selection
+        self.titleState = titleState
+        _compactPillState = ObservedObject(wrappedValue: titleState.compactPillState)
+        self.hiddenTabs = hiddenTabs
+        self.visibleOptions = visibleOptions
+        self.actions = actions
+        self.liveViewModel = liveViewModel
+        self.dailyPicksViewModel = dailyPicksViewModel
+        self.usesDuoVerticalBar = usesDuoVerticalBar
+        self.isDuoUnfoldedInnerDisplay = isDuoUnfoldedInnerDisplay
+        self.onRefreshLive = onRefreshLive
+        self.onSelect = onSelect
+        self.onOpenPortraitStream = onOpenPortraitStream
+    }
     @ViewBuilder private var profileToolbarButton: some View {
         HomeTopBarProfileToolbarButton(actions: actions, usesVerticalBar: usesDuoVerticalBar)
     }
@@ -237,7 +275,7 @@ struct HomeTopBar: ToolbarContent {
                 .sharedBackgroundVisibility(.hidden)
             }
         } else if !usesDuoVerticalBar {
-            let usesSystemGlass = titleState.isCompactPillActive
+            let usesSystemGlass = compactPillState.isActive
             ToolbarItem(placement: .topBarLeading) {
                 HomeTitleSwitcherMenu(
                     selection: selection, titleState: titleState, hiddenTabs: hiddenTabs,
@@ -641,7 +679,7 @@ struct RootTitleSwitcherLabel: View {
 
 struct HomeTitleSwitcherMenu: View {
     let selection: HomePageSelection
-    @ObservedObject var titleState: FeedChromeTitleState
+    let titleState: FeedChromeTitleState
     let hiddenTabs: [AppTab]
     var visibleOptions: [HomePageOption] = HomePageOption.defaultOrder
     var usesToolbarOpticalLeadingInset = false
@@ -728,7 +766,7 @@ struct HomeTitleSwitcherMenu: View {
 
 struct RootHiddenPageTitleSwitcherMenu: View {
     let title: String
-    @ObservedObject var state: FeedChromeTitleState
+    let state: FeedChromeTitleState
     let switcher: RootHiddenPageSwitcher
     var usesToolbarOpticalLeadingInset = false
     var usesSystemGlassCompactPill = false
@@ -871,7 +909,8 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
     @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
     @Environment(\.rootHiddenPageSwitcher) private var rootHiddenPageSwitcher
     let title: String
-    @ObservedObject var state: FeedChromeTitleState
+    let state: FeedChromeTitleState
+    @ObservedObject private var compactPillState: FeedChromeCompactPillState
     let accessibilityID: String
     let isEnabled: Bool
     let hasAttachedTopSearchBar: Bool
@@ -881,7 +920,8 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
         hasAttachedTopSearchBar: Bool = false
     ) {
         self.title = title
-        _state = ObservedObject(wrappedValue: state)
+        self.state = state
+        _compactPillState = ObservedObject(wrappedValue: state.compactPillState)
         self.accessibilityID = accessibilityID
         self.isEnabled = isEnabled
         self.hasAttachedTopSearchBar = hasAttachedTopSearchBar
@@ -922,7 +962,7 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
         let activeSwitcher = isEnabled ? rootHiddenPageSwitcher : nil
         let usesLeadingToolbarSwitcher = activeSwitcher != nil && !activePlacement.usesInlineTopChrome
         let usesInlineSwitcher = activeSwitcher != nil && activePlacement.usesInlineTopChrome
-        let usesSystemGlassCompactPill = state.isCompactPillActive
+        let usesSystemGlassCompactPill = compactPillState.isActive
         content.safeAreaPadding(.top, isEnabled ? activePlacement.extraTopSafeAreaPadding : 0).onGeometryChange(
             for: FloatingTitleGeometryInput.self
         ) { proxy in

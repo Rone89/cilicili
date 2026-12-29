@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 
 struct VideoSurfaceView: UIViewRepresentable {
-    @ObservedObject var viewModel: PlayerStateViewModel
+    let viewModel: PlayerStateViewModel
     let prefersNativePlaybackControls: Bool
     let isPictureInPictureEnabled: Bool
     var showsNativePlaybackControls, showsNativePlaybackSpeeds, enablesNativeSurfaceGestures: Bool?
@@ -13,33 +13,126 @@ struct VideoSurfaceView: UIViewRepresentable {
     var disablesImplicitLayoutAnimations = false
     var usesLiveSurfaceDuringLayoutTransition = false
     var isLayoutTransitioningForSurfaceHandoff: Bool?
-    func makeUIView(context _: Context) -> VideoSurfaceContainerView {
+
+    private struct ResolvedNativePreferences: Equatable {
+        let showsControls: Bool
+        let showsSpeeds: Bool
+        let enablesGestures: Bool
+        let effectivePictureInPictureEnabled: Bool
+        let nativeAllowsPictureInPicturePlayback: Bool?
+    }
+
+    private struct SurfaceUpdateSignature: Equatable {
+        let viewModelID: ObjectIdentifier
+        let isTerminated: Bool
+        let prefersNativePlaybackControls: Bool
+        let isPictureInPictureEnabled: Bool
+        let nativePreferences: ResolvedNativePreferences
+        let disablesImplicitLayoutAnimations: Bool
+        let usesLiveSurfaceDuringLayoutTransition: Bool
+        let isLayoutTransitioning: Bool
+        let videoAspectMode: PlayerVideoAspectMode
+        let videoMirrorTransform: PlayerVideoMirrorTransform
+    }
+
+    @MainActor final class Coordinator {
+        var lastAppliedSignature: SurfaceUpdateSignature?
+        private weak var observedViewModel: PlayerStateViewModel?
+        private weak var observedContainer: VideoSurfaceContainerView?
+        private var cancellables: Set<AnyCancellable> = []
+
+        func bind(viewModel: PlayerStateViewModel, container: VideoSurfaceContainerView) {
+            guard observedViewModel !== viewModel || observedContainer !== container else { return }
+            cancellables.removeAll()
+            observedViewModel = viewModel
+            observedContainer = container
+
+            viewModel.$videoAspectMode
+                .dropFirst()
+                .removeDuplicates()
+                .sink { [weak container] mode in
+                    container?.setVideoGravity(mode.videoGravity)
+                }
+                .store(in: &cancellables)
+
+            viewModel.$videoMirrorTransform
+                .dropFirst()
+                .removeDuplicates()
+                .sink { [weak container] transform in
+                    container?.setMirrorTransform(transform)
+                }
+                .store(in: &cancellables)
+        }
+
+        func unbind() {
+            cancellables.removeAll()
+            observedViewModel = nil
+            observedContainer = nil
+            lastAppliedSignature = nil
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> VideoSurfaceContainerView {
         let view = VideoSurfaceContainerView()
         view.backgroundColor = .black
+        let isLayoutTransitioning = isLayoutTransitioningForSurfaceHandoff ?? disablesImplicitLayoutAnimations
         view.disablesImplicitLayoutAnimations = disablesImplicitLayoutAnimations
         view.configureSurfaceHandoff(usesLiveSurfaceDuringLayoutTransition: usesLiveSurfaceDuringLayoutTransition,
-            isLayoutTransitioning: isLayoutTransitioningForSurfaceHandoff ?? disablesImplicitLayoutAnimations)
+            isLayoutTransitioning: isLayoutTransitioning)
         view.configureBoundsRefresh(for: viewModel)
-        applyNativeControlsPreferences(to: view)
+        let nativePreferences = resolveNativeControlsPreferences()
+        applyNativeControlsPreferences(nativePreferences, to: view)
         view.setPlayerViewModel(viewModel, prefersNativePlaybackControls: prefersNativePlaybackControls)
         viewModel.schedulePictureInPictureEnabled(isPictureInPictureEnabled, from: view)
         viewModel.attachSurface(view, prefersNativePlaybackControls: prefersNativePlaybackControls,
             preservesReadinessDuringSurfaceHandoff: view.isLiveSurfaceHandoffActive,
             defersPublishedStateUpdates: true)
+        context.coordinator.bind(viewModel: viewModel, container: view)
+        context.coordinator.lastAppliedSignature = makeUpdateSignature(
+            isTerminated: viewModel.isTerminated,
+            nativePreferences: nativePreferences,
+            isLayoutTransitioning: isLayoutTransitioning)
         return view
     }
-    func updateUIView(_ uiView: VideoSurfaceContainerView, context _: Context) {
-        uiView.disablesImplicitLayoutAnimations = disablesImplicitLayoutAnimations
-        uiView.configureSurfaceHandoff(usesLiveSurfaceDuringLayoutTransition: usesLiveSurfaceDuringLayoutTransition,
-            isLayoutTransitioning: isLayoutTransitioningForSurfaceHandoff ?? disablesImplicitLayoutAnimations)
-        guard !viewModel.isTerminated else {
-            uiView.detachPlayerSurface(defersPublishedStateUpdates: true)
-            return }
+
+    func updateUIView(_ uiView: VideoSurfaceContainerView, context: Context) {
+        let isLayoutTransitioning = isLayoutTransitioningForSurfaceHandoff ?? disablesImplicitLayoutAnimations
+        let nativePreferences = resolveNativeControlsPreferences()
+        let isTerminated = viewModel.isTerminated
+        let signature = makeUpdateSignature(
+            isTerminated: isTerminated,
+            nativePreferences: nativePreferences,
+            isLayoutTransitioning: isLayoutTransitioning)
+
+        context.coordinator.bind(viewModel: viewModel, container: uiView)
+
+        if isTerminated {
+            if context.coordinator.lastAppliedSignature != signature || uiView.isBound(to: viewModel) {
+                uiView.disablesImplicitLayoutAnimations = disablesImplicitLayoutAnimations
+                uiView.configureSurfaceHandoff(
+                    usesLiveSurfaceDuringLayoutTransition: usesLiveSurfaceDuringLayoutTransition,
+                    isLayoutTransitioning: isLayoutTransitioning)
+                uiView.detachPlayerSurface(defersPublishedStateUpdates: true)
+                context.coordinator.lastAppliedSignature = signature
+            }
+            return
+        }
+
         if uiView.isPreparingForSurfaceDetach {
             guard uiView.cancelPendingSurfaceDetachIfPossible(for: viewModel) else { return }
+        } else if context.coordinator.lastAppliedSignature == signature {
+            return
         }
+
+        uiView.disablesImplicitLayoutAnimations = disablesImplicitLayoutAnimations
+        uiView.configureSurfaceHandoff(usesLiveSurfaceDuringLayoutTransition: usesLiveSurfaceDuringLayoutTransition,
+            isLayoutTransitioning: isLayoutTransitioning)
         uiView.configureBoundsRefresh(for: viewModel)
-        applyNativeControlsPreferences(to: uiView)
+        applyNativeControlsPreferences(nativePreferences, to: uiView)
         uiView.setPlayerViewModel(viewModel, prefersNativePlaybackControls: prefersNativePlaybackControls)
         viewModel.schedulePictureInPictureEnabled(isPictureInPictureEnabled, from: uiView)
         viewModel.attachSurface(uiView, prefersNativePlaybackControls: prefersNativePlaybackControls,
@@ -51,8 +144,28 @@ struct VideoSurfaceView: UIViewRepresentable {
         if disablesImplicitLayoutAnimations || usesLiveSurfaceDuringLayoutTransition {
             uiView.scheduleCoordinatedSurfaceLayoutRefresh(for: viewModel)
         } else { uiView.cancelCoordinatedSurfaceLayoutRefresh() }
+        context.coordinator.lastAppliedSignature = signature
     }
-    private func applyNativeControlsPreferences(to view: VideoSurfaceContainerView) {
+
+    private func makeUpdateSignature(
+        isTerminated: Bool,
+        nativePreferences: ResolvedNativePreferences,
+        isLayoutTransitioning: Bool
+    ) -> SurfaceUpdateSignature {
+        SurfaceUpdateSignature(
+            viewModelID: ObjectIdentifier(viewModel),
+            isTerminated: isTerminated,
+            prefersNativePlaybackControls: prefersNativePlaybackControls,
+            isPictureInPictureEnabled: isPictureInPictureEnabled,
+            nativePreferences: nativePreferences,
+            disablesImplicitLayoutAnimations: disablesImplicitLayoutAnimations,
+            usesLiveSurfaceDuringLayoutTransition: usesLiveSurfaceDuringLayoutTransition,
+            isLayoutTransitioning: isLayoutTransitioning,
+            videoAspectMode: viewModel.videoAspectMode,
+            videoMirrorTransform: viewModel.videoMirrorTransform)
+    }
+
+    private func resolveNativeControlsPreferences() -> ResolvedNativePreferences {
         let resolvedShowsControls = prefersNativePlaybackControls
             && (showsNativePlaybackControls ?? NativePlaybackControlsExperiment.storedShowsPlaybackControls())
         let resolvedShowsSpeeds = prefersNativePlaybackControls && resolvedShowsControls
@@ -66,14 +179,27 @@ struct VideoSurfaceView: UIViewRepresentable {
                 : (nativeAllowsPictureInPicturePlayback ?? (resolvedShowsControls
                     ? NativePlaybackControlsExperiment.storedAllowsPictureInPicturePlayback(
                         fallback: effectivePictureInPictureEnabled) : nil))) : nil
-        view.setPictureInPictureEnabled(effectivePictureInPictureEnabled)
-        view.setNativeAllowsPictureInPicturePlayback(resolvedNativePiP)
-        view.setEnablesNativeSurfaceGestures(resolvedEnablesGestures)
-        view.setShowsSystemPlaybackControls(resolvedShowsControls)
-        view.setShowsSystemPlaybackSpeeds(resolvedShowsSpeeds)
+        return ResolvedNativePreferences(
+            showsControls: resolvedShowsControls,
+            showsSpeeds: resolvedShowsSpeeds,
+            enablesGestures: resolvedEnablesGestures,
+            effectivePictureInPictureEnabled: effectivePictureInPictureEnabled,
+            nativeAllowsPictureInPicturePlayback: resolvedNativePiP)
     }
-    static func dismantleUIView(_ uiView: VideoSurfaceContainerView, coordinator _: ()) {
+
+    private func applyNativeControlsPreferences(
+        _ preferences: ResolvedNativePreferences, to view: VideoSurfaceContainerView
+    ) {
+        view.setPictureInPictureEnabled(preferences.effectivePictureInPictureEnabled)
+        view.setNativeAllowsPictureInPicturePlayback(preferences.nativeAllowsPictureInPicturePlayback)
+        view.setEnablesNativeSurfaceGestures(preferences.enablesGestures)
+        view.setShowsSystemPlaybackControls(preferences.showsControls)
+        view.setShowsSystemPlaybackSpeeds(preferences.showsSpeeds)
+    }
+
+    static func dismantleUIView(_ uiView: VideoSurfaceContainerView, coordinator: Coordinator) {
         PlayerMetricsLog.diagnostic("surface dismantle view=\(ObjectIdentifier(uiView).hashValue)")
+        coordinator.unbind()
         uiView.detachPlayerSurfaceAfterCurrentTransitionIfNeeded()
     }
 }

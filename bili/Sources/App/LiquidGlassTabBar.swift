@@ -88,8 +88,12 @@ extension View {
     @ViewBuilder func biliGlassButtonStyle(prominent: Bool = false) -> some View {
         modifier(BiliAdaptiveGlassButtonModifier(prominent: prominent))
     }
-    func biliLiquidGlassForeground(shadowOpacity: Double = 0.20) -> some View {
-        foregroundStyle(.white).shadow(color: .black.opacity(min(max(shadowOpacity, 0), 1)), radius: 2.5, x: 0, y: 1)
+    @ViewBuilder func biliLiquidGlassForeground(shadowOpacity: Double = 0.20) -> some View {
+        if shadowOpacity > 0 {
+            foregroundStyle(.white).shadow(color: .black.opacity(min(shadowOpacity, 1)), radius: 2.5, x: 0, y: 1)
+        } else {
+            foregroundStyle(.white)
+        }
     }
 }
 

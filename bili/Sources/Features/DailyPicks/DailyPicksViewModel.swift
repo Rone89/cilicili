@@ -9,8 +9,31 @@ nonisolated struct DailyPicksNotice: Identifiable, Equatable, Sendable {
     let message: String
 }
 
+struct DailyPicksDisplayedCellGroups {
+    let todayPicks: [HomeVideoCellModel]
+    let growthPicks: [HomeVideoCellModel]
+    let regionSectionsByID: [Int: [HomeVideoCellModel]]
+
+    static let empty = DailyPicksDisplayedCellGroups(todayPicks: [], growthPicks: [], regionSectionsByID: [:])
+
+    static func build(from snapshot: DailyPicksSnapshot?) -> Self {
+        guard let snapshot else { return .empty }
+        let today = snapshot.todayPicks.enumerated().map { HomeVideoCellModel(video: $1.videoItem, index: $0) }
+        let growth = snapshot.growthPicks.enumerated().map { HomeVideoCellModel(video: $1.videoItem, index: $0) }
+        var sectionsByID = [Int: [HomeVideoCellModel]](minimumCapacity: snapshot.regionSections.count)
+        for section in snapshot.regionSections {
+            sectionsByID[section.regionID] = section.items.enumerated().map {
+                HomeVideoCellModel(video: $1.videoItem, index: $0)
+            }
+        }
+        return Self(todayPicks: today, growthPicks: growth, regionSectionsByID: sectionsByID)
+    }
+}
+
 @MainActor final class DailyPicksViewModel: ObservableObject, PortraitFeedSource {
-    @Published private(set) var snapshot: DailyPicksSnapshot?
+    @Published private(set) var snapshot: DailyPicksSnapshot? {
+        didSet { rebuildDisplayedCellGroupsIfNeeded() }
+    }
     @Published private(set) var isLoading = false
     @Published private(set) var isRefreshing = false
     @Published private(set) var errorMessage: String?
@@ -24,11 +47,18 @@ nonisolated struct DailyPicksNotice: Identifiable, Equatable, Sendable {
     @Published private(set) var hasUnreadWeeklyReport = false
     @Published private(set) var locallyWatchedBVIDs: Set<String> = []
     @Published var durationFilter: DailyPicksDurationFilter = .all
-    @Published private(set) var archivedDailySnapshots: [DailyPicksSnapshot] = []
-    @Published private(set) var viewingArchiveDayKey: String?
+    @Published private(set) var archivedDailySnapshots: [DailyPicksSnapshot] = [] {
+        didSet { rebuildDisplayedCellGroupsIfNeeded() }
+    }
+    @Published private(set) var viewingArchiveDayKey: String? {
+        didSet { rebuildDisplayedCellGroupsIfNeeded() }
+    }
     @Published private(set) var isBatchAddingWatchLater = false
     @Published var isPoolSearchPresented = false
     @Published var poolSearchQuery = ""
+    @Published private(set) var debouncedPoolSearchResults: [DailyPicksScoredVideo] = []
+    private(set) var displayedCellGroups: DailyPicksDisplayedCellGroups = .empty
+    private(set) var debouncedPoolSearchCells: [HomeVideoCellModel] = []
 
     let api: any DailyPicksAPIClientProtocol
     let libraryStore: LibraryStore
@@ -42,10 +72,25 @@ nonisolated struct DailyPicksNotice: Identifiable, Equatable, Sendable {
     private var activeFetchTask: Task<DailyPicksPipelineResult, Error>?
     private var activeRequestToken = UUID()
     private var noticeDismissTask: Task<Void, Never>?
+    private var poolSearchTask: Task<Void, Never>?
     private var cancellables: Set<AnyCancellable> = []
     private var lastObservedAccountKey: String = ""
     private var lastAppliedItemsPerRegion: Int
     private var lastAppliedRecommendationStyle: DailyPicksRecommendationStyle
+    private var lastBuiltCellGroupsSnapshot: DailyPicksSnapshot?
+    private var cachedPoolSearchKey: PoolSearchCacheKey?
+
+    private nonisolated struct PoolSearchCacheKey: Equatable, Sendable {
+        let query: String
+        let isViewingArchive: Bool
+        let displayedDayKey: String?
+        let batchIndex: Int?
+        let poolFetchedAt: TimeInterval?
+        let watchedCount: Int
+        let blockedCount: Int
+        let diskRevision: UInt64
+        let configuration: DailyPicksScoringConfiguration
+    }
 
     private struct ProfileCacheKey: Hashable {
         let diskRevision: UInt64
@@ -107,6 +152,7 @@ nonisolated struct DailyPicksNotice: Identifiable, Equatable, Sendable {
     deinit {
         activeFetchTask?.cancel()
         noticeDismissTask?.cancel()
+        poolSearchTask?.cancel()
     }
 
     var currentConfiguration: DailyPicksScoringConfiguration {
@@ -161,6 +207,68 @@ nonisolated struct DailyPicksNotice: Identifiable, Equatable, Sendable {
     var poolSearchResults: [DailyPicksScoredVideo] {
         let trimmed = poolSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
+        let key = makePoolSearchCacheKey(trimmedQuery: trimmed)
+        if cachedPoolSearchKey == key {
+            return debouncedPoolSearchResults
+        }
+        return filterDisplayedVideosInMemory(query: trimmed)
+    }
+
+    var poolSearchCells: [HomeVideoCellModel] {
+        let trimmed = poolSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let key = makePoolSearchCacheKey(trimmedQuery: trimmed)
+        if cachedPoolSearchKey == key {
+            return debouncedPoolSearchCells
+        }
+        return filterDisplayedVideosInMemory(query: trimmed).enumerated().map {
+            HomeVideoCellModel(video: $1.videoItem, index: $0)
+        }
+    }
+
+    private func filterDisplayedVideosInMemory(query trimmed: String) -> [DailyPicksScoredVideo] {
+        let terms = trimmed.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        return (displayedSnapshot?.allDisplayedVideos ?? []).filter { item in
+            let haystack = "\(item.video.title) \(item.video.ownerName ?? "") \(item.primaryRegionTitle) \(item.reasonText)"
+                .lowercased()
+            return terms.allSatisfy { haystack.contains($0) }
+        }
+    }
+
+    private func makePoolSearchCacheKey(trimmedQuery: String) -> PoolSearchCacheKey {
+        PoolSearchCacheKey(
+            query: trimmedQuery,
+            isViewingArchive: isViewingArchive,
+            displayedDayKey: displayedSnapshot?.dayKey,
+            batchIndex: displayedSnapshot?.batchIndex,
+            poolFetchedAt: cachedPool?.fetchedAt.timeIntervalSince1970,
+            watchedCount: locallyWatchedBVIDs.count,
+            blockedCount: libraryStore.blockedHomeRecommendationUPMIDs.count,
+            diskRevision: diskStore.currentRevision,
+            configuration: currentConfiguration)
+    }
+
+    private func clearPoolSearchCache() {
+        poolSearchTask?.cancel()
+        poolSearchTask = nil
+        cachedPoolSearchKey = nil
+        debouncedPoolSearchCells = []
+        if !debouncedPoolSearchResults.isEmpty {
+            debouncedPoolSearchResults = []
+        }
+    }
+
+    private func schedulePoolSearch(for trimmed: String) {
+        poolSearchTask?.cancel()
+        poolSearchTask = nil
+        guard isPoolSearchPresented, !trimmed.isEmpty else {
+            clearPoolSearchCache()
+            return
+        }
+        let key = makePoolSearchCacheKey(trimmedQuery: trimmed)
+        if cachedPoolSearchKey == key {
+            return
+        }
         let now = nowProvider()
         if !isViewingArchive,
             let current = snapshot,
@@ -168,26 +276,56 @@ nonisolated struct DailyPicksNotice: Identifiable, Equatable, Sendable {
                 dayKey: current.dayKey, accountMID: current.accountMID, isSignedIn: current.isSignedIn)
         {
             let watched = libraryStore.watchedVideoBVIDs().union(locallyWatchedBVIDs)
-            let profile = DailyPicksProfileBuilder.build(
-                from: pool.signals, extraWatchedBVIDs: watched, now: now)
-            return DailyPicksScoringEngine.searchPool(
-                query: trimmed,
-                candidates: pool.candidates,
-                profile: profile,
-                blockedOwnerMIDs: libraryStore.blockedHomeRecommendationUPMIDs,
-                negativeFeedback: negativeFeedback,
-                userPreferences: userPreferences,
-                statSnapshots: diskStore.loadStatSnapshots(),
-                configuration: currentConfiguration,
-                limit: 24,
-                now: now)
+            let blocked = libraryStore.blockedHomeRecommendationUPMIDs
+            let feedback = negativeFeedback
+            let preferences = userPreferences
+            let configuration = currentConfiguration
+            let store = diskStore
+            poolSearchTask = Task.detached(priority: .userInitiated) { [weak self] in
+                guard !Task.isCancelled else { return }
+                let statSnapshots = store.loadStatSnapshots()
+                let profile = DailyPicksProfileBuilder.build(
+                    from: pool.signals, extraWatchedBVIDs: watched, now: now)
+                let results = DailyPicksScoringEngine.searchPool(
+                    query: trimmed,
+                    candidates: pool.candidates,
+                    profile: profile,
+                    blockedOwnerMIDs: blocked,
+                    negativeFeedback: feedback,
+                    userPreferences: preferences,
+                    statSnapshots: statSnapshots,
+                    configuration: configuration,
+                    limit: 24,
+                    now: now)
+                guard !Task.isCancelled else { return }
+                await MainActor.run { [weak self] in
+                    guard let self, !Task.isCancelled, self.isPoolSearchPresented else { return }
+                    let currentTrimmed = self.poolSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard currentTrimmed == trimmed,
+                        self.makePoolSearchCacheKey(trimmedQuery: currentTrimmed) == key
+                    else { return }
+                    self.cachedPoolSearchKey = key
+                    self.debouncedPoolSearchCells = results.enumerated().map {
+                        HomeVideoCellModel(video: $1.videoItem, index: $0)
+                    }
+                    self.debouncedPoolSearchResults = results
+                }
+            }
+        } else {
+            let results = filterDisplayedVideosInMemory(query: trimmed)
+            cachedPoolSearchKey = key
+            debouncedPoolSearchCells = results.enumerated().map {
+                HomeVideoCellModel(video: $1.videoItem, index: $0)
+            }
+            debouncedPoolSearchResults = results
         }
-        let terms = trimmed.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
-        return (displayedSnapshot?.allDisplayedVideos ?? []).filter { item in
-            let haystack = "\(item.video.title) \(item.video.ownerName ?? "") \(item.primaryRegionTitle) \(item.reasonText)"
-                .lowercased()
-            return terms.allSatisfy { haystack.contains($0) }
-        }
+    }
+
+    private func rebuildDisplayedCellGroupsIfNeeded() {
+        let active = displayedSnapshot
+        guard active != lastBuiltCellGroupsSnapshot else { return }
+        lastBuiltCellGroupsSnapshot = active
+        displayedCellGroups = DailyPicksDisplayedCellGroups.build(from: active)
     }
 
     var portraitFeedVideos: [VideoItem] {
@@ -224,6 +362,7 @@ nonisolated struct DailyPicksNotice: Identifiable, Equatable, Sendable {
         if isPoolSearchPresented {
             poolSearchQuery = ""
             isPoolSearchPresented = false
+            clearPoolSearchCache()
         } else {
             isPoolSearchPresented = true
         }
@@ -532,6 +671,7 @@ nonisolated struct DailyPicksNotice: Identifiable, Equatable, Sendable {
 
     func clearLocalCache() {
         invalidateActiveFetch()
+        clearPoolSearchCache()
         diskStore.clearDailyCachesPreservingFeedback()
         cachedPool = nil
         snapshot = nil
@@ -808,6 +948,7 @@ nonisolated struct DailyPicksNotice: Identifiable, Equatable, Sendable {
 
     func clearAllLocalData() {
         invalidateActiveFetch()
+        clearPoolSearchCache()
         diskStore.clearAll()
         cachedPool = nil
         openedScoredVideosByBVID = [:]
@@ -1210,6 +1351,27 @@ nonisolated struct DailyPicksNotice: Identifiable, Equatable, Sendable {
     }
 
     private func observeStoreChanges() {
+        $poolSearchQuery
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .removeDuplicates()
+            .sink { [weak self] trimmed in
+                guard let self else { return }
+                if trimmed.isEmpty {
+                    self.clearPoolSearchCache()
+                }
+            }
+            .store(in: &cancellables)
+
+        $poolSearchQuery
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .removeDuplicates()
+            .debounce(for: .milliseconds(150), scheduler: DispatchQueue.main)
+            .sink { [weak self] trimmed in
+                guard let self, !trimmed.isEmpty else { return }
+                self.schedulePoolSearch(for: trimmed)
+            }
+            .store(in: &cancellables)
+
         libraryStore.$blockedHomeRecommendationUPMIDs.dropFirst().sink { [weak self] blocked in
             guard let self, let current = self.snapshot else { return }
             self.snapshot = self.applyCurrentFilters(to: current, blockedMIDs: blocked)
@@ -1242,6 +1404,7 @@ nonisolated struct DailyPicksNotice: Identifiable, Equatable, Sendable {
             guard nextKey != self.lastObservedAccountKey else { return }
             self.lastObservedAccountKey = nextKey
             self.invalidateActiveFetch()
+            self.clearPoolSearchCache()
             self.cachedPool = nil
             self.openedScoredVideosByBVID.removeAll()
             self.snapshot = nil

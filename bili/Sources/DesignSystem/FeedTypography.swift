@@ -32,6 +32,13 @@ enum AppManualFontSize: Int, CaseIterable, Identifiable {
 }
 
 enum AppTypography {
+    private struct UIFontCacheKey: Hashable {
+        let role: Role
+        let contentSizeCategory: UIContentSizeCategory
+    }
+
+    private static var uiFontCache: [UIFontCacheKey: UIFont] = [:]
+
     enum Role: String, Hashable {
         case pageTitle, navigationTitle, sectionTitle, videoDetailTitle, feedVideoTitle, compactVideoTitle
         case homeCardTitle, homeSingleTitle, dynamicBody, author, compactAuthor, homeCardAuthor, homeCardMeta
@@ -114,18 +121,27 @@ enum AppTypography {
             return .system(nativeTextStyle, design: design.swiftUIDesign)
         }
         func uiFont(contentSizeCategory: UIContentSizeCategory) -> UIFont {
+            let key = UIFontCacheKey(role: self, contentSizeCategory: contentSizeCategory)
+            if let cached = AppTypography.uiFontCache[key] {
+                return cached
+            }
             let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+            let resolved: UIFont
             if usesScaledCustomBase {
                 let baseFont = UIFont.systemFont(ofSize: pointSize, weight: (nativeWeight ?? .regular).uiKitWeight)
-                return UIFontMetrics(forTextStyle: nativeUITextStyle).scaledFont(for: baseFont, compatibleWith: traits)
+                resolved = UIFontMetrics(forTextStyle: nativeUITextStyle).scaledFont(for: baseFont, compatibleWith: traits)
+            } else {
+                let preferred = UIFont.preferredFont(forTextStyle: nativeUITextStyle, compatibleWith: traits)
+                let weighted =
+                    nativeWeight.map { UIFont.systemFont(ofSize: preferred.pointSize, weight: $0.uiKitWeight) } ?? preferred
+                if let design = design.uiKitDesign, let descriptor = weighted.fontDescriptor.withDesign(design) {
+                    resolved = UIFont(descriptor: descriptor, size: preferred.pointSize)
+                } else {
+                    resolved = weighted
+                }
             }
-            let preferred = UIFont.preferredFont(forTextStyle: nativeUITextStyle, compatibleWith: traits)
-            let weighted =
-                nativeWeight.map { UIFont.systemFont(ofSize: preferred.pointSize, weight: $0.uiKitWeight) } ?? preferred
-            guard let design = design.uiKitDesign, let descriptor = weighted.fontDescriptor.withDesign(design) else {
-                return weighted
-            }
-            return UIFont(descriptor: descriptor, size: preferred.pointSize)
+            AppTypography.uiFontCache[key] = resolved
+            return resolved
         }
     }
     enum Weight: Equatable {

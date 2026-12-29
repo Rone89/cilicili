@@ -1853,6 +1853,79 @@ final class DailyPicksTests: XCTestCase {
         XCTAssertTrue(described.subtitle.contains("78%"))
     }
 
+    func testTitleScrollSampleQuantizesAndClampsAboveThreshold() {
+        let deepA = DailyPicksTitleScrollSample.quantized(offset: 120, topInset: 59)
+        let deepB = DailyPicksTitleScrollSample.quantized(offset: 3_600, topInset: 59)
+        XCTAssertEqual(deepA, deepB)
+        XCTAssertEqual(deepA.offset, DailyPicksTitleScrollSample.clampThreshold)
+        XCTAssertFalse(deepA.isAtTop)
+
+        let topA = DailyPicksTitleScrollSample.quantized(offset: 0.2, topInset: 59.1)
+        let topB = DailyPicksTitleScrollSample.quantized(offset: 0.24, topInset: 59.2)
+        XCTAssertEqual(topA, topB)
+        XCTAssertTrue(topA.isAtTop)
+
+        let midA = DailyPicksTitleScrollSample.quantized(offset: 18.1, topInset: 59)
+        let midB = DailyPicksTitleScrollSample.quantized(offset: 18.2, topInset: 59)
+        XCTAssertEqual(midA, midB)
+        XCTAssertEqual(midA.offset, 18.0)
+        XCTAssertFalse(midA.isAtTop)
+    }
+
+    func testExtractKeywordsHandlesCJKASCIIPunctuationAndStopWords() {
+        let tokens = DailyPicksProfileBuilder.extractKeywords(
+            from: "【深度评测】SwiftUI 6.0 / iOS27 性能优化！《超长中文主题分析报告》 2025 - SwiftUI")
+        XCTAssertTrue(tokens.contains("深度评测"))
+        XCTAssertTrue(tokens.contains("swiftui"))
+        XCTAssertTrue(tokens.contains("ios27"))
+        XCTAssertTrue(tokens.contains("性能优化"))
+        // Long CJK segment (> 6 chars) produces 3-char prefix & suffix
+        XCTAssertTrue(tokens.contains("超长中"))
+        XCTAssertTrue(tokens.contains("析报告"))
+        // Pure digits and duplicates are excluded
+        XCTAssertFalse(tokens.contains("2025"))
+        XCTAssertEqual(tokens.filter { $0 == "swiftui" }.count, 1)
+        XCTAssertLessThanOrEqual(tokens.count, 8)
+
+        let stopOnly = DailyPicksProfileBuilder.extractKeywords(from: "的 了 完整版 官方 视频 12345")
+        XCTAssertTrue(stopOnly.isEmpty)
+    }
+
+    @MainActor func testDisplayedCellGroupsPrebuildAndDebouncedPoolSearchPopulatesCache() async throws {
+        let suiteName = "cc.bili.tests.dp.debouncedSearch.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DPDebouncedSearch-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+        let vm = DailyPicksViewModel(
+            api: MockDailyPicksAPIClient(failWeekly: false), libraryStore: LibraryStore(userDefaults: defaults),
+            sessionStore: SessionStore(keychain: KeychainStore.inMemory(service: suiteName)),
+            diskStore: DailyPicksDiskStore(directoryURL: tempDir), nowProvider: { Self.fixedNow })
+        await vm.loadIfNeeded()
+
+        let snapshot = try XCTUnwrap(vm.snapshot)
+        XCTAssertEqual(vm.displayedCellGroups.todayPicks.count, snapshot.todayPicks.count)
+        XCTAssertEqual(vm.displayedCellGroups.growthPicks.count, snapshot.growthPicks.count)
+        for section in snapshot.regionSections {
+            XCTAssertEqual(vm.displayedCellGroups.regionSectionsByID[section.regionID]?.count, section.items.count)
+        }
+
+        vm.togglePoolSearch()
+        vm.poolSearchQuery = "热门精选"
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertFalse(vm.debouncedPoolSearchResults.isEmpty)
+        XCTAssertEqual(vm.debouncedPoolSearchCells.count, vm.debouncedPoolSearchResults.count)
+        XCTAssertEqual(vm.poolSearchCells.count, vm.debouncedPoolSearchResults.count)
+
+        vm.poolSearchQuery = ""
+        XCTAssertTrue(vm.debouncedPoolSearchResults.isEmpty)
+        XCTAssertTrue(vm.poolSearchCells.isEmpty)
+    }
+
     private static func makeCandidate(
         bvid: String,
         tid: Int,

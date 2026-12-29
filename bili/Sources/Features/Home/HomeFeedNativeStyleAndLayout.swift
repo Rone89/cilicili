@@ -24,6 +24,100 @@ struct HomeFeedNativeStyleSnapshot: Equatable {
     let authorLineHeight: CGFloat
     let metaLineHeight: CGFloat
 
+    private struct TypographyMetrics {
+        let doubleTitleFont: UIFont
+        let singleTitleFont: UIFont
+        let authorFont: UIFont
+        let metaFont: UIFont
+        let durationBadgeFont: UIFont
+        let statBadgeFont: UIFont
+        let doubleTitleTwoLineHeight: CGFloat
+        let authorLineHeight: CGFloat
+        let metaLineHeight: CGFloat
+    }
+
+    @MainActor private static var typographyMetricsCache: [UIContentSizeCategory: TypographyMetrics] = [:]
+    @MainActor private static var cachedSnapshots: [HomeFeedNativeStyleSnapshot] = []
+    private static let maxCachedSnapshots = 8
+
+    @MainActor private static func resolvedTypographyMetrics(
+        for contentSizeCategory: UIContentSizeCategory
+    ) -> TypographyMetrics {
+        if let cached = typographyMetricsCache[contentSizeCategory] {
+            return cached
+        }
+        let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+        let doubleTitle = AppTypography.Role.homeCardTitle.uiFont(contentSizeCategory: contentSizeCategory)
+        let singleTitle = AppTypography.Role.homeSingleTitle.uiFont(contentSizeCategory: contentSizeCategory)
+        let author = AppTypography.Role.homeCardAuthor.uiFont(contentSizeCategory: contentSizeCategory)
+        let baseMeta = AppTypography.Role.homeCardMeta.uiFont(contentSizeCategory: contentSizeCategory)
+        let meta = monospacedDigitFont(from: baseMeta)
+        let caption2Size = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits).pointSize
+        let durationBadge = UIFont.monospacedDigitSystemFont(ofSize: caption2Size, weight: .semibold)
+        let statBadge = UIFont.monospacedDigitSystemFont(ofSize: caption2Size, weight: .medium)
+        // Measure true CJK (PingFang SC) 2-line height rather than Latin UIFont.lineHeight alone,
+        // matching SwiftUI StableVideoTitleText's natural 2-line height (~41pt vs Latin 35pt at 14pt).
+        let metrics = TypographyMetrics(
+            doubleTitleFont: doubleTitle,
+            singleTitleFont: singleTitle,
+            authorFont: author,
+            metaFont: meta,
+            durationBadgeFont: durationBadge,
+            statBadgeFont: statBadge,
+            doubleTitleTwoLineHeight: measureTwoLineCJKHeight(font: doubleTitle, lineSpacing: 1.5),
+            authorLineHeight: ceil(max(author.lineHeight, measureSingleLineCJKHeight(font: author))),
+            metaLineHeight: ceil(max(meta.lineHeight, measureSingleLineCJKHeight(font: meta)))
+        )
+        typographyMetricsCache[contentSizeCategory] = metrics
+        return metrics
+    }
+
+    @MainActor static func cached(
+        contentSizeCategory: UIContentSizeCategory,
+        displayScale: CGFloat,
+        reduceMotion: Bool,
+        reduceTransparency: Bool,
+        increasedContrast: Bool,
+        showsVideoCoverStats: Bool,
+        showsVideoCoverDurationBadges: Bool,
+        appTintColor: UIColor,
+        appTintFillColor: UIColor,
+        softBadgeTextColor: UIColor
+    ) -> HomeFeedNativeStyleSnapshot {
+        let clampedScale = max(displayScale, 1)
+        if let hit = cachedSnapshots.first(where: {
+            $0.contentSizeCategory == contentSizeCategory
+                && $0.displayScale == clampedScale
+                && $0.reduceMotion == reduceMotion
+                && $0.reduceTransparency == reduceTransparency
+                && $0.increasedContrast == increasedContrast
+                && $0.showsVideoCoverStats == showsVideoCoverStats
+                && $0.showsVideoCoverDurationBadges == showsVideoCoverDurationBadges
+                && $0.appTintColor.isEqual(appTintColor)
+                && $0.appTintFillColor.isEqual(appTintFillColor)
+                && $0.softBadgeTextColor.isEqual(softBadgeTextColor)
+        }) {
+            return hit
+        }
+        let created = HomeFeedNativeStyleSnapshot(
+            contentSizeCategory: contentSizeCategory,
+            displayScale: clampedScale,
+            reduceMotion: reduceMotion,
+            reduceTransparency: reduceTransparency,
+            increasedContrast: increasedContrast,
+            showsVideoCoverStats: showsVideoCoverStats,
+            showsVideoCoverDurationBadges: showsVideoCoverDurationBadges,
+            appTintColor: appTintColor,
+            appTintFillColor: appTintFillColor,
+            softBadgeTextColor: softBadgeTextColor
+        )
+        if cachedSnapshots.count >= maxCachedSnapshots {
+            cachedSnapshots.removeFirst()
+        }
+        cachedSnapshots.append(created)
+        return created
+    }
+
     @MainActor init(
         contentSizeCategory: UIContentSizeCategory,
         displayScale: CGFloat,
@@ -48,27 +142,16 @@ struct HomeFeedNativeStyleSnapshot: Equatable {
         self.appTintFillColor = appTintFillColor
         self.softBadgeTextColor = softBadgeTextColor
 
-        let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
-        let doubleTitle = AppTypography.Role.homeCardTitle.uiFont(contentSizeCategory: contentSizeCategory)
-        let singleTitle = AppTypography.Role.homeSingleTitle.uiFont(contentSizeCategory: contentSizeCategory)
-        let author = AppTypography.Role.homeCardAuthor.uiFont(contentSizeCategory: contentSizeCategory)
-        let baseMeta = AppTypography.Role.homeCardMeta.uiFont(contentSizeCategory: contentSizeCategory)
-        let meta = Self.monospacedDigitFont(from: baseMeta)
-        let caption2Size = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits).pointSize
-        let durationBadge = UIFont.monospacedDigitSystemFont(ofSize: caption2Size, weight: .semibold)
-        let statBadge = UIFont.monospacedDigitSystemFont(ofSize: caption2Size, weight: .medium)
-
-        self.doubleTitleFont = doubleTitle
-        self.singleTitleFont = singleTitle
-        self.authorFont = author
-        self.metaFont = meta
-        self.durationBadgeFont = durationBadge
-        self.statBadgeFont = statBadge
-        // Measure true CJK (PingFang SC) 2-line height rather than Latin UIFont.lineHeight alone,
-        // matching SwiftUI StableVideoTitleText's natural 2-line height (~41pt vs Latin 35pt at 14pt).
-        self.doubleTitleTwoLineHeight = Self.measureTwoLineCJKHeight(font: doubleTitle, lineSpacing: 1.5)
-        self.authorLineHeight = ceil(max(author.lineHeight, Self.measureSingleLineCJKHeight(font: author)))
-        self.metaLineHeight = ceil(max(meta.lineHeight, Self.measureSingleLineCJKHeight(font: meta)))
+        let metrics = Self.resolvedTypographyMetrics(for: contentSizeCategory)
+        self.doubleTitleFont = metrics.doubleTitleFont
+        self.singleTitleFont = metrics.singleTitleFont
+        self.authorFont = metrics.authorFont
+        self.metaFont = metrics.metaFont
+        self.durationBadgeFont = metrics.durationBadgeFont
+        self.statBadgeFont = metrics.statBadgeFont
+        self.doubleTitleTwoLineHeight = metrics.doubleTitleTwoLineHeight
+        self.authorLineHeight = metrics.authorLineHeight
+        self.metaLineHeight = metrics.metaLineHeight
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
