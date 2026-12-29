@@ -220,7 +220,7 @@ extension VideoDetailViewModel {
                     await self.loadInteractionState(aid: video.aid, bvid: switchedBVID)
                     if self.detail.isCoAuthored {
                         await self.loadStaffFollowRelations(for: self.detail.effectiveStaffMembers, bvid: switchedBVID, aid: video.aid)
-                    } else if video.staff == nil, !switchedBVID.isEmpty {
+                    } else if Self.shouldProbeCoAuthoredDetail(for: video) {
                         if let resolved = try? await self.api.fetchVideoDetail(bvid: switchedBVID),
                             !Task.isCancelled, self.isCurrentVideoContext(bvid: switchedBVID),
                             resolved.isCoAuthored
@@ -248,6 +248,11 @@ extension VideoDetailViewModel {
     nonisolated static func portraitPlaybackCID(for video: VideoItem) -> Int? {
         if let cid = video.cid, cid > 0 { return cid }
         return video.pages?.first(where: { $0.cid > 0 })?.cid
+    }
+    /// Only probe `fetchVideoDetail` for co-author staff when the feed item explicitly left `staff == nil`
+    /// (e.g. `rights.is_cooperation == 1` without embedded staff). Normal single-author items set `staff = []`.
+    nonisolated static func shouldProbeCoAuthoredDetail(for video: VideoItem) -> Bool {
+        !video.isCoAuthored && video.staff == nil && !video.bvid.isEmpty
     }
     /// Official Story feed items already include `aid`, `cid`, `owner`, `stat`, and `dimension`, so swiping
     /// can skip `fetchVideoDetail` (avoiding a second full-tree `detail` overwrite) and only load interaction state.

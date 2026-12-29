@@ -424,7 +424,7 @@ nonisolated enum PlaybackCDNProbeService {
         let defaultMode: PlaybackCDNProbeMode = playbackURLs.isEmpty ? .bareHostFallback : .realPlaybackURL
         if let requiredFamily = addressFamilyPreference.requiredFamily {
             do {
-                guard try resolvedAddressFamilies(for: host).contains(requiredFamily) else {
+                guard try await resolvedAddressFamilies(for: host).contains(requiredFamily) else {
                     return PlaybackCDNProbeResult(preference: preference, elapsedMilliseconds: nil, didSucceed: false,
                         errorDescription: "未解析到 \(requiredFamily.title) 地址", addressFamily: nil,
                         probeMode: defaultMode, probedHost: host)
@@ -552,21 +552,28 @@ nonisolated enum PlaybackCDNProbeService {
         if URL.isMCDNResourcePath(path) { return "MCDN resource" }
         return url.pathExtension.isEmpty ? "媒体路径" : "\(url.pathExtension.lowercased()) 媒体路径"
     }
-    private static func resolvedAddressFamilies(for host: String) throws -> Set<PlaybackNetworkAddressFamily> {
-        var hints = addrinfo(ai_flags: 0, ai_family: AF_UNSPEC, ai_socktype: 0, ai_protocol: 0, ai_addrlen: 0,
-            ai_canonname: nil, ai_addr: nil, ai_next: nil)
-        var result: UnsafeMutablePointer<addrinfo>?
-        let status = getaddrinfo(host, nil, &hints, &result)
-        guard status == 0 else { throw DNSResolutionError(code: status) }
-        defer { if let result { freeaddrinfo(result) } }
-        var families = Set<PlaybackNetworkAddressFamily>()
-        var pointer = result
-        while let current = pointer {
-            if current.pointee.ai_family == AF_INET { families.insert(.ipv4) }
-            else if current.pointee.ai_family == AF_INET6 { families.insert(.ipv6) }
-            pointer = current.pointee.ai_next
+    private static func resolvedAddressFamilies(for host: String) async throws -> Set<PlaybackNetworkAddressFamily> {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                var hints = addrinfo(ai_flags: 0, ai_family: AF_UNSPEC, ai_socktype: 0, ai_protocol: 0, ai_addrlen: 0,
+                    ai_canonname: nil, ai_addr: nil, ai_next: nil)
+                var result: UnsafeMutablePointer<addrinfo>?
+                let status = getaddrinfo(host, nil, &hints, &result)
+                guard status == 0 else {
+                    continuation.resume(throwing: DNSResolutionError(code: status))
+                    return
+                }
+                defer { if let result { freeaddrinfo(result) } }
+                var families = Set<PlaybackNetworkAddressFamily>()
+                var pointer = result
+                while let current = pointer {
+                    if current.pointee.ai_family == AF_INET { families.insert(.ipv4) }
+                    else if current.pointee.ai_family == AF_INET6 { families.insert(.ipv6) }
+                    pointer = current.pointee.ai_next
+                }
+                continuation.resume(returning: families)
+            }
         }
-        return families
     }
 }
 

@@ -5812,6 +5812,164 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         else { return [:] }
         return Self.queryValues(in: components)
     }
+    func testCanonicalCacheURLStringStripsVolatileWBIAndAppSigningParams() throws {
+        let asciiA = try XCTUnwrap(
+            URL(string: "https://app.bilibili.com/x/v2/space?vmid=321&ts=1700000001&sign=aaa111&dm_img_str=abc&dm_cover_img_str=def"))
+        let asciiB = try XCTUnwrap(
+            URL(string: "https://app.bilibili.com/x/v2/space?sign=bbb222&dm_cover_img_str=xyz&vmid=321&dm_img_str=uvw&ts=1700000999"))
+        XCTAssertEqual(
+            BiliAPIClient.canonicalCacheURLString(for: asciiA),
+            BiliAPIClient.canonicalCacheURLString(for: asciiB))
+        XCTAssertEqual(
+            BiliAPIClient.canonicalCacheURLString(for: asciiA),
+            "https://app.bilibili.com/x/v2/space?vmid=321")
+
+        let encodedA = try XCTUnwrap(
+            URL(string: "https://api.bilibili.com/x/space/wbi/acc/info?mid=321&dm_img_inter=%7B%22ds%22%3A%5B%5D%7D&dm_img_str=randA1&dm_cover_img_str=randCoverA1&wts=1700000001&w_rid=rid1"))
+        let encodedB = try XCTUnwrap(
+            URL(string: "https://api.bilibili.com/x/space/wbi/acc/info?w_rid=rid2&wts=1700000999&dm_cover_img_str=randCoverB2&dm_img_str=randB2&dm_img_inter=%7B%22ds%22%3A%5B%5D%7D&mid=321"))
+        let canonicalA = BiliAPIClient.canonicalCacheURLString(for: encodedA)
+        let canonicalB = BiliAPIClient.canonicalCacheURLString(for: encodedB)
+        XCTAssertEqual(canonicalA, canonicalB)
+        XCTAssertFalse(canonicalA.contains("dm_img_str="))
+        XCTAssertFalse(canonicalA.contains("dm_cover_img_str="))
+        XCTAssertFalse(canonicalA.contains("wts="))
+        XCTAssertFalse(canonicalA.contains("w_rid="))
+        XCTAssertTrue(canonicalA.contains("mid=321"))
+    }
+
+    func testReadRequestCoalescingKeyIgnoresPerRequestTraceIDHeader() throws {
+        let urlA = try XCTUnwrap(
+            URL(string: "https://app.bilibili.com/x/v2/space?vmid=321&ts=1700000001&sign=sigA"))
+        let urlB = try XCTUnwrap(
+            URL(string: "https://app.bilibili.com/x/v2/space?vmid=321&ts=1700000002&sign=sigB"))
+        var reqA = URLRequest(url: urlA)
+        reqA.httpMethod = "GET"
+        reqA.setValue("android-login", forHTTPHeaderField: "app-key")
+        reqA.setValue("aaaa:1111:0:0", forHTTPHeaderField: "x-bili-trace-id")
+        reqA.setValue("buvid3=abc", forHTTPHeaderField: "Cookie")
+
+        var reqB = URLRequest(url: urlB)
+        reqB.httpMethod = "GET"
+        reqB.setValue("android-login", forHTTPHeaderField: "app-key")
+        reqB.setValue("bbbb:2222:0:0", forHTTPHeaderField: "X-Bili-Trace-Id")
+        reqB.setValue("buvid3=abc", forHTTPHeaderField: "Cookie")
+
+        let keyA = try XCTUnwrap(BiliAPIClient.readRequestCoalescingKey(for: reqA))
+        let keyB = try XCTUnwrap(BiliAPIClient.readRequestCoalescingKey(for: reqB))
+        XCTAssertEqual(keyA, keyB)
+
+        reqB.setValue("android-hd", forHTTPHeaderField: "app-key")
+        let keyDifferentApp = try XCTUnwrap(BiliAPIClient.readRequestCoalescingKey(for: reqB))
+        XCTAssertNotEqual(keyA, keyDifferentApp)
+    }
+
+    @MainActor func testSessionStorePrecomputedSnapshotsMatchMainActorResolution() throws {
+        let store = SessionStore(keychain: KeychainStore(service: "SessionStorePrecomputedTests.\(UUID().uuidString)"))
+        func assertSnapshotsConsistent() {
+            for multiAccount in [false, true] {
+                for purpose in BiliAccountPurpose.allCases {
+                    let expected = store.credentialSnapshot(for: purpose, multiAccountEnabled: multiAccount)
+                    let actual = store.threadSafeCredentialSnapshot(for: purpose, multiAccountEnabled: multiAccount)
+                    XCTAssertEqual(actual, expected, "Mismatch for purpose=\(purpose) multi=\(multiAccount)")
+                    for guestMode in [false, true] {
+                        let expectedKey = store.recommendCacheIdentityKey(guestModeEnabled: guestMode)
+                        let actualKey = store.threadSafeRecommendCacheIdentityKey(guestModeEnabled: guestMode)
+                        XCTAssertEqual(actualKey, expectedKey)
+                        let combined = store.threadSafeRequestCredentials(
+                            for: purpose, multiAccountEnabled: multiAccount, guestModeEnabled: guestMode)
+                        XCTAssertEqual(combined.account, expected)
+                        XCTAssertEqual(combined.recommendCacheIdentityKey, expectedKey)
+                    }
+                }
+            }
+        }
+
+        // Logged out
+        assertSnapshotsConsistent()
+
+        // Single account login
+        try store.saveLoginCookies(
+            ["SESSDATA": "main-sess", "DedeUserID": "1001", "bili_jct": "csrf-1001", "buvid3": "buvid-1001",
+             "access_key": "ak-1001"],
+            credentialKind: .appQRCodeTV)
+        assertSnapshotsConsistent()
+
+        // Multi-account with distinct roles
+        try store.saveLoginCookies(
+            ["SESSDATA": "play-sess", "DedeUserID": "2002", "bili_jct": "csrf-2002", "buvid3": "buvid-2002"],
+            credentialKind: .web)
+        try store.selectMainAccount(mid: 1001)
+        try store.selectPlaybackAccount(mid: 2002)
+        try store.selectDynamicFeedAccount(mid: 2002)
+        try store.selectInteractionAccount(mid: 1001)
+        assertSnapshotsConsistent()
+
+        // History policies
+        try store.setHistoryAccountPolicy(.playback)
+        assertSnapshotsConsistent()
+        try store.setHistoryAccountPolicy(.disabled)
+        assertSnapshotsConsistent()
+
+        // Logout
+        try store.logout()
+        assertSnapshotsConsistent()
+    }
+
+    @MainActor func testBypassingLocalCacheDoesNotPopulateThreeTierCache() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+        let api = try makeAPI(cookieHeader: "")
+        let base = try XCTUnwrap(URL(string: "https://api.bilibili.com"))
+        let path = "/test/bypass-cache-\(UUID().uuidString)"
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            return Self.response(for: request, body: #"{"code":0,"data":{"value":"fresh"}}"#)
+        }
+        defer { RequestContractURLProtocol.reset() }
+
+        let _: BiliResponse<EmptyPayload> = try await api.get(
+            base: base, path: path, query: [:], cookieHeader: "",
+            cachePolicy: .reloadIgnoringLocalCacheData, responseCachePolicy: .short)
+        let probeRequest = try await api.makeRequest(base: base, path: path, query: [:], cookieHeader: "")
+        let cacheKey = try XCTUnwrap(BiliAPIClient.responseCacheKey(for: probeRequest))
+        let memEntry = await BiliAPIResponseMemoryCache.shared.freshData(for: cacheKey)
+        XCTAssertNil(memEntry)
+        XCTAssertNil(BiliAPIDecodedObjectCache.shared.freshValue(for: cacheKey, as: BiliResponse<EmptyPayload>.self))
+        XCTAssertEqual(recorder.requests.count, 1)
+    }
+
+    func testStoryFeedItemCooperationFlagControlsPortraitFeedDetailProbe() throws {
+        let singleJSON = Data(#"""
+            {"bvid":"BV1single","param":"101","goto":"vertical_av","title":"普通竖屏视频",
+             "owner":{"mid":10,"name":"单人UP"},"stat":{"like":5},
+             "dimension":{"width":1080,"height":1920},"player_args":{"aid":101,"cid":201,"type":"av"}}
+            """#.utf8)
+        let singleItem = try XCTUnwrap(JSONDecoder.bili.decode(StoryFeedItem.self, from: singleJSON).asVideoItem())
+        XCTAssertEqual(singleItem.staff, [])
+        XCTAssertFalse(VideoDetailViewModel.shouldProbeCoAuthoredDetail(for: singleItem))
+
+        let coopFlagJSON = Data(#"""
+            {"bvid":"BV1coopFlag","param":"102","goto":"vertical_av","title":"联合投稿无staff列表",
+             "owner":{"mid":10,"name":"主UP"},"stat":{"like":5},"rights":{"is_cooperation":1},
+             "dimension":{"width":1080,"height":1920},"player_args":{"aid":102,"cid":202,"type":"av"}}
+            """#.utf8)
+        let coopFlagItem = try XCTUnwrap(JSONDecoder.bili.decode(StoryFeedItem.self, from: coopFlagJSON).asVideoItem())
+        XCTAssertNil(coopFlagItem.staff)
+        XCTAssertTrue(VideoDetailViewModel.shouldProbeCoAuthoredDetail(for: coopFlagItem))
+
+        let coopEmbeddedJSON = Data(#"""
+            {"bvid":"BV1coopStaff","param":"103","goto":"vertical_av","title":"联合投稿带staff",
+             "owner":{"mid":10,"name":"主UP"},"stat":{"like":5},
+             "staff":[{"mid":10,"title":"UP主","name":"主UP"},{"mid":20,"title":"参演","name":"合作UP"}],
+             "dimension":{"width":1080,"height":1920},"player_args":{"aid":103,"cid":203,"type":"av"}}
+            """#.utf8)
+        let coopEmbeddedItem = try XCTUnwrap(
+            JSONDecoder.bili.decode(StoryFeedItem.self, from: coopEmbeddedJSON).asVideoItem())
+        XCTAssertTrue(coopEmbeddedItem.isCoAuthored)
+        XCTAssertFalse(VideoDetailViewModel.shouldProbeCoAuthoredDetail(for: coopEmbeddedItem))
+    }
+
     private func requestBodyData(from request: URLRequest) -> Data? {
         if let body = request.httpBody { return body }
         guard let stream = request.httpBodyStream else { return nil }

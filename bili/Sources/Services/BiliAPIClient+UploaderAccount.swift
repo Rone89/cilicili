@@ -44,7 +44,7 @@ extension BiliAPIClient {
         let response: BiliResponse<UploaderVideoData> = try await get(
             base: baseURL, path: "/x/space/wbi/arc/search", query: signed, referer: "https://space.bilibili.com/\(mid)",
             userAgent: Self.webUserAgent, cookieHeader: await uploaderProfileRequestContext().anonymousCookieHeader,
-            additionalHeaders: ["Origin": "https://space.bilibili.com"], cachePolicy: .reloadIgnoringLocalCacheData,
+            additionalHeaders: ["Origin": "https://space.bilibili.com"], cachePolicy: .useProtocolCachePolicy,
             responseCachePolicy: .short)
         try response.checkCode()
         let videos =
@@ -112,7 +112,7 @@ extension BiliAPIClient {
             referer: "https://space.bilibili.com/\(mid)/video",
             userAgent: Self.webUserAgent, cookieHeader: cookie,
             additionalHeaders: ["Origin": "https://space.bilibili.com"],
-            cachePolicy: .reloadIgnoringLocalCacheData,
+            cachePolicy: .useProtocolCachePolicy,
             responseCachePolicy: .short)
         try response.checkCode()
         let rawVideos =
@@ -146,7 +146,7 @@ extension BiliAPIClient {
             referer: "https://space.bilibili.com/\(mid)/lists",
             userAgent: Self.webUserAgent, cookieHeader: cookie,
             additionalHeaders: ["Origin": "https://space.bilibili.com"],
-            cachePolicy: .reloadIgnoringLocalCacheData,
+            cachePolicy: .useProtocolCachePolicy,
             responseCachePolicy: .short)
         return try response.unwrap().collections
     }
@@ -178,7 +178,7 @@ extension BiliAPIClient {
                 referer: "https://space.bilibili.com/\(mid)/lists/\(collection.collectionID)?type=season",
                 userAgent: Self.webUserAgent, cookieHeader: cookie,
                 additionalHeaders: ["Origin": "https://space.bilibili.com"],
-                cachePolicy: .reloadIgnoringLocalCacheData,
+                cachePolicy: .useProtocolCachePolicy,
                 responseCachePolicy: .short)
         case .series:
             response = try await get(
@@ -194,7 +194,7 @@ extension BiliAPIClient {
                 referer: "https://space.bilibili.com/\(mid)/lists/\(collection.collectionID)?type=series",
                 userAgent: Self.webUserAgent, cookieHeader: cookie,
                 additionalHeaders: ["Origin": "https://space.bilibili.com"],
-                cachePolicy: .reloadIgnoringLocalCacheData,
+                cachePolicy: .useProtocolCachePolicy,
                 responseCachePolicy: .short)
         }
         return try response.unwrap().asVideoPageResult(
@@ -228,7 +228,7 @@ extension BiliAPIClient {
             referer: "https://space.bilibili.com/\(mid)/article",
             userAgent: Self.webUserAgent, cookieHeader: cookie,
             additionalHeaders: ["Origin": "https://space.bilibili.com"],
-            cachePolicy: .reloadIgnoringLocalCacheData,
+            cachePolicy: .useProtocolCachePolicy,
             responseCachePolicy: .short)
         return try response.unwrap().asPageResult()
     }

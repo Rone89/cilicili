@@ -529,12 +529,12 @@ nonisolated final class BiliAPIClient: @unchecked Sendable {
         let settings = libraryStore.threadSafeRequestSettings()
         let preferred = settings.preferredVideoQuality
         let cellular = settings.cellularPreferredVideoQuality
-        let account = sessionStore.threadSafeCredentialSnapshot(
-            for: purpose, multiAccountEnabled: settings.multiAccountEnabled)
+        let (account, recommendIdentityKey) = sessionStore.threadSafeRequestCredentials(
+            for: purpose, multiAccountEnabled: settings.multiAccountEnabled,
+            guestModeEnabled: settings.guestModeEnabled)
         return RequestSnapshot(
             cookieHeader: account.cookieHeader, anonymousCookieHeader: account.anonymousCookieHeader,
-            appAccessKey: account.accessKey, homeRecommendIdentityKey: sessionStore.threadSafeRecommendCacheIdentityKey(
-                guestModeEnabled: settings.guestModeEnabled),
+            appAccessKey: account.accessKey, homeRecommendIdentityKey: recommendIdentityKey,
             isLoggedIn: account.isLoggedIn, csrfToken: account.csrfToken, currentUserMID: account.accountMID,
             preferredVideoQuality: preferred, cellularPreferredVideoQuality: cellular,
             playbackStreamSourcePreference: settings.playbackStreamSourcePreference,
@@ -827,7 +827,9 @@ nonisolated extension BiliAPIClient {
         request.networkServiceType = priority >= URLSessionTask.highPriority ? .responsiveData : .default
         if let timeoutInterval { request.timeoutInterval = timeoutInterval }
         let bypassesLocalCache = cachePolicy == .reloadIgnoringLocalCacheData
-        let responseCacheKey = responseCachePolicy.flatMap { _ in Self.responseCacheKey(for: request) }
+        let responseCacheKey = (!bypassesLocalCache ? responseCachePolicy : nil).flatMap { _ in
+            Self.responseCacheKey(for: request)
+        }
         let cacheEpoch = BiliAPIResponseCacheEpoch.current
         if let responseCachePolicy, !bypassesLocalCache, let responseCacheKey {
             if let freshObject = BiliAPIDecodedObjectCache.shared.freshValue(for: responseCacheKey, as: T.self) {
@@ -1181,6 +1183,15 @@ nonisolated extension BiliAPIClient {
             return data
         }
     }
+    @inline(__always) private static func isVolatileCacheQueryName(_ name: Substring) -> Bool {
+        switch name {
+        case "wts", "w_rid", "dm_img_str", "dm_cover_img_str", "ts", "sign": true
+        default: false
+        }
+    }
+    private static let volatileCacheQueryNames: Set<String> = [
+        "wts", "w_rid", "dm_img_str", "dm_cover_img_str", "ts", "sign",
+    ]
     static func canonicalCacheURLString(for url: URL) -> String {
         let absolute = url.absoluteString
         guard let qIndex = absolute.firstIndex(of: "?") else { return absolute }
@@ -1188,7 +1199,10 @@ nonisolated extension BiliAPIClient {
         let hashIndex = absolute[queryStart...].firstIndex(of: "#")
         let queryEnd = hashIndex ?? absolute.endIndex
         let rawQuery = absolute[queryStart..<queryEnd]
-        guard rawQuery.contains("wts=") || rawQuery.contains("w_rid=") else { return absolute }
+        guard rawQuery.contains("wts=") || rawQuery.contains("w_rid=")
+            || rawQuery.contains("dm_img_str=") || rawQuery.contains("dm_cover_img_str=")
+            || rawQuery.contains("ts=") || rawQuery.contains("sign=")
+        else { return absolute }
         // Pure-Swift fast path when query contains no percent-encoding ('%') or '+'
         if !rawQuery.utf8.contains(where: { $0 == 0x25 || $0 == 0x2B }) {
             var pairs: [(name: Substring, value: Substring, raw: Substring)] = []
@@ -1207,7 +1221,7 @@ nonisolated extension BiliAPIClient {
                         name = item
                         value = ""
                     }
-                    if name != "wts" && name != "w_rid" {
+                    if !isVolatileCacheQueryName(name) {
                         pairs.append((name, value, item))
                     }
                 }
@@ -1231,7 +1245,7 @@ nonisolated extension BiliAPIClient {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
             let items = components.queryItems
         else { return absolute }
-        let filtered = items.filter { $0.name != "wts" && $0.name != "w_rid" }.sorted {
+        let filtered = items.filter { !Self.volatileCacheQueryNames.contains($0.name) }.sorted {
             $0.name != $1.name ? $0.name < $1.name : ($0.value ?? "") < ($1.value ?? "")
         }
         components.queryItems = filtered.isEmpty ? nil : filtered
@@ -1250,6 +1264,9 @@ nonisolated extension BiliAPIClient {
             }
         }
     }
+    private static let volatileCoalescingHeaderNames: Set<String> = [
+        "x-bili-trace-id",
+    ]
     static func readRequestCoalescingKey(for request: URLRequest) -> String? {
         guard let url = request.url else { return nil }
         if let method = request.httpMethod, method != "GET", method.caseInsensitiveCompare("GET") != .orderedSame {
@@ -1261,7 +1278,11 @@ nonisolated extension BiliAPIClient {
         if let rawHeaders = request.allHTTPHeaderFields, !rawHeaders.isEmpty {
             var sortedHeaders = [(String, String)]()
             sortedHeaders.reserveCapacity(rawHeaders.count)
-            for (k, v) in rawHeaders { sortedHeaders.append((k.lowercased(), v)) }
+            for (k, v) in rawHeaders {
+                let lower = k.lowercased()
+                if volatileCoalescingHeaderNames.contains(lower) { continue }
+                sortedHeaders.append((lower, v))
+            }
             if sortedHeaders.count > 1 { sortedHeaders.sort { $0.0 < $1.0 } }
             var newline: UInt8 = 0x0A
             var equals: UInt8 = 0x3D

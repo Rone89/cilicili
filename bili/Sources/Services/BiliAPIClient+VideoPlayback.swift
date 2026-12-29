@@ -193,7 +193,7 @@ extension BiliAPIClient {
             base: baseURL, path: "/x/web-interface/archive/related",
             query: [idParam.key: idParam.value, "pn": "1", "ps": "40"], userAgent: Self.webUserAgent,
             cookieHeader: context.guestModeCookieHeader ?? context.cookieHeader,
-            cachePolicy: .reloadIgnoringLocalCacheData,
+            cachePolicy: .useProtocolCachePolicy,
             responseCachePolicy: .short)
         try response.checkCode()
         return response.payload ?? []

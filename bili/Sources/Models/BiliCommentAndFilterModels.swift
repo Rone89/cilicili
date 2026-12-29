@@ -476,6 +476,29 @@ nonisolated extension CommentLevelInfo: Decodable {
 
 private nonisolated struct CommentWebRichText: Decodable, Sendable { let note: CommentRichNote? }
 
+private nonisolated struct CommentContentDynamicKey: CodingKey {
+    let stringValue: String
+    let intValue: Int?
+    init?(stringValue: String) {
+        self.stringValue = stringValue
+        self.intValue = nil
+    }
+    init?(intValue: Int) {
+        self.stringValue = String(intValue)
+        self.intValue = intValue
+    }
+}
+
+private nonisolated let commentContentKnownStructuredKeys: Set<String> = [
+    "message", "emote", "emotes", "pictures", "pics", "images", "jump_url", "jump_urls", "urls",
+    "topics", "vote", "rich_text", "max_line", "plat", "device",
+]
+
+private nonisolated let commentContentMentionKeys: Set<String> = [
+    "at_name_to_mid", "atNameToMid", "at_name_to_mid_map", "atNameToMidMap",
+    "members", "member", "at_members", "atMembers", "users", "user",
+]
+
 nonisolated struct CommentContent: Decodable, Hashable, Sendable {
     let message: String?
     let emotes: [String: CommentEmote]
@@ -507,18 +530,55 @@ nonisolated struct CommentContent: Decodable, Hashable, Sendable {
         self.hasLotteryMetadata = hasLotteryMetadata
     }
     init(from decoder: Decoder) throws {
-        let raw = try? DynamicJSONValue(from: decoder)
         let c = try decoder.container(keyedBy: CodingKeys.self)
         message = c.lossyStr(.message)
         emotes = try c.firstOpt(.emote, .emotes) ?? [:]
         jumpURLs = c.soft(.jumpURL, .jumpURLs, .urls)
         pictures = c.soft(.pictures, .pics, .images) ?? []
-        mentions = BiliMentionExtractor.commentMentions(raw: raw, message: message, jumpURLs: jumpURLs)
         topics = c.soft(.topics) ?? [:]
         vote = c.soft(.vote)
         richNote = (c.soft(.richText) as CommentWebRichText?)?.note
-        hasGoodsMetadata = raw?.containsGoodsMetadata == true
-        hasLotteryMetadata = raw?.containsLotteryMetadata == true
+
+        var mentionObject: [String: DynamicJSONValue]?
+        var extraGoods = false
+        var extraLottery = message.map(BiliContentFilter.isLotteryMetadataText) == true
+            || richNote?.summary.map(BiliContentFilter.isLotteryMetadataText) == true
+            || richNote?.clickURL.map(BiliContentFilter.isLotteryMetadataText) == true
+            || vote?.title.map(BiliContentFilter.isLotteryMetadataText) == true
+        if !extraGoods {
+            extraGoods = richNote?.summary.map(BiliContentFilter.isGoodsText) == true
+                || richNote?.clickURL.map(BiliContentFilter.isGoodsText) == true
+                || vote?.title.map(BiliContentFilter.isGoodsText) == true
+        }
+        if let dyn = try? decoder.container(keyedBy: CommentContentDynamicKey.self) {
+            for key in dyn.allKeys {
+                let name = key.stringValue
+                if commentContentKnownStructuredKeys.contains(name) { continue }
+                let isMentionKey = commentContentMentionKeys.contains(name) || name.trimmedNil?.hasPrefix("@") == true
+                if isMentionKey {
+                    if let val = try? dyn.decode(DynamicJSONValue.self, forKey: key) {
+                        if mentionObject == nil { mentionObject = [:] }
+                        mentionObject?[name] = val
+                        if !extraGoods, val.containsGoodsMetadata { extraGoods = true }
+                        if !extraLottery, val.containsLotteryMetadata { extraLottery = true }
+                    }
+                } else {
+                    if !extraGoods && BiliContentFilter.isGoodsText(name) { extraGoods = true }
+                    if !extraLottery && BiliContentFilter.isLotteryMetadataText(name) { extraLottery = true }
+                    if !extraGoods || !extraLottery,
+                        let val = try? dyn.decode(DynamicJSONValue.self, forKey: key)
+                    {
+                        let wrapped = DynamicJSONValue.object([name: val])
+                        if !extraGoods, wrapped.containsGoodsMetadata { extraGoods = true }
+                        if !extraLottery, wrapped.containsLotteryMetadata { extraLottery = true }
+                    }
+                }
+            }
+        }
+        mentions = BiliMentionExtractor.commentMentions(
+            raw: mentionObject.map(DynamicJSONValue.object), message: message, jumpURLs: jumpURLs)
+        hasGoodsMetadata = extraGoods
+        hasLotteryMetadata = extraLottery
     }
     func emote(for text: String) -> CommentEmote? { emotes[text] ?? emotes.values.first { $0.text == text } }
     var containsGoodsPromotion: Bool {

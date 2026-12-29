@@ -383,6 +383,93 @@ nonisolated struct UploaderSpaceRequestIdentity: Hashable, Sendable {
     }
 }
 
+private nonisolated struct UploaderSpaceImagesPayload: Decodable, Sendable {
+    let imgURL, nightImgURL: String?
+    enum CodingKeys: String, CodingKey { case imgURL = "imgUrl", nightImgURL = "night_imgurl" }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        imgURL = c.lossyStr(.imgURL)
+        nightImgURL = c.lossyStr(.nightImgURL)
+    }
+}
+
+private nonisolated struct UploaderSpaceTabItemPayload: Decodable, Sendable {
+    let param: String?
+    enum CodingKeys: String, CodingKey { case param }
+    init(from decoder: Decoder) throws {
+        param = (try? decoder.container(keyedBy: CodingKeys.self))?.lossyStr(.param)
+    }
+}
+
+private nonisolated struct UploaderSpaceCardExtraPayload: Decodable, Sendable {
+    struct Relation: Decodable, Sendable {
+        let isFollow: Int?
+        enum CodingKeys: String, CodingKey { case isFollow = "is_follow" }
+        init(from decoder: Decoder) throws {
+            isFollow = (try? decoder.container(keyedBy: CodingKeys.self))?.lossyInt(.isFollow)
+        }
+    }
+    struct LevelInfo: Decodable, Sendable {
+        let currentLevel: Int?
+        enum CodingKeys: String, CodingKey { case currentLevel = "current_level" }
+        init(from decoder: Decoder) throws {
+            currentLevel = (try? decoder.container(keyedBy: CodingKeys.self))?.lossyInt(.currentLevel)
+        }
+    }
+    struct VIP: Decodable, Sendable {
+        struct Label: Decodable, Sendable {
+            let text: String?
+            enum CodingKeys: String, CodingKey { case text }
+            init(from decoder: Decoder) throws {
+                text = (try? decoder.container(keyedBy: CodingKeys.self))?.lossyStr(.text)
+            }
+        }
+        let status: Int?
+        let label: Label?
+        enum CodingKeys: String, CodingKey { case status, label }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            status = c.lossyInt(.status)
+            label = c.soft(.label)
+        }
+    }
+    struct OfficialVerify: Decodable, Sendable {
+        let type: Int?
+        let desc: String?
+        enum CodingKeys: String, CodingKey { case type, desc }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            type = c.lossyInt(.type)
+            desc = c.lossyStr(.desc)
+        }
+    }
+    struct SpaceTag: Decodable, Sendable {
+        let type, title: String?
+        enum CodingKeys: String, CodingKey { case type, title }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            type = c.lossyStr(.type)
+            title = c.lossyStr(.title)
+        }
+    }
+    let relation: Relation?
+    let levelInfo: LevelInfo?
+    let vip: VIP?
+    let officialVerify: OfficialVerify?
+    let spaceTag: [SpaceTag]?
+    enum CodingKeys: String, CodingKey {
+        case relation, vip, levelInfo = "level_info", officialVerify = "official_verify", spaceTag = "space_tag"
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        relation = c.soft(.relation)
+        levelInfo = c.soft(.levelInfo)
+        vip = c.soft(.vip)
+        officialVerify = c.soft(.officialVerify)
+        spaceTag = c.soft(.spaceTag)
+    }
+}
+
 nonisolated struct UploaderSpaceOverview: Decodable, Hashable, Sendable {
     let profile: UploaderProfile
     let backgroundURL, nightBackgroundURL: String?
@@ -395,15 +482,15 @@ nonisolated struct UploaderSpaceOverview: Decodable, Hashable, Sendable {
     let favoritesDecodingFailed, bangumiDecodingFailed: Bool
     let privacy: UploaderSpacePrivacy?
     enum CodingKeys: String, CodingKey {
-        case archive, season, setting, card, likes = "like_archive", coins = "coin_archive", favorites = "favourite2"
+        case archive, season, setting, card, relation, images, tab2
+        case likes = "like_archive", coins = "coin_archive", favorites = "favourite2"
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let decodedProfile = try (try? UploaderProfile(from: decoder)) ?? UploaderProfile(from: c.req(.card))
-        let root = try DynamicJSONValue(from: decoder).objectValueForDynamicParsing ?? [:]
-        let card = root["card"]?.objectValueForDynamicParsing ?? [:]
-        let rootRelation = root["relation"]?.intValueForDynamicParsing
-        let isFollow = card["relation"]?.objectValueForDynamicParsing?["is_follow"]?.intValueForDynamicParsing
+        let cardExtra: UploaderSpaceCardExtraPayload? = c.soft(.card)
+        let rootRelation = c.lossyInt(.relation)
+        let isFollow = cardExtra?.relation?.isFollow
         let following: Bool? =
             if rootRelation == -1 || rootRelation == 128 { false }
             else if isFollow == 0 || isFollow == 1 { isFollow == 1 }
@@ -411,23 +498,15 @@ nonisolated struct UploaderSpaceOverview: Decodable, Hashable, Sendable {
             else { nil }
         profile = UploaderProfile(card: decodedProfile.card, follower: decodedProfile.follower, following: following,
             likeNum: decodedProfile.likeNum, archiveCount: decodedProfile.archiveCount)
-        let images = root["images"]?.objectValueForDynamicParsing ?? [:]
-        backgroundURL = images["imgUrl"]?.textValueForDynamicParsing
-        nightBackgroundURL = images["night_imgurl"]?.textValueForDynamicParsing
-        level = card["level_info"]?.objectValueForDynamicParsing?["current_level"]?.intValueForDynamicParsing
-        let vip = card["vip"]?.objectValueForDynamicParsing
-        vipLabel = vip?["status"]?.intValueForDynamicParsing == 1
-            ? vip?["label"]?.objectValueForDynamicParsing?["text"]?.textValueForDynamicParsing : nil
-        let official = card["official_verify"]?.objectValueForDynamicParsing
-        verification = (official?["type"]?.intValueForDynamicParsing ?? -1) >= 0
-            ? official?["desc"]?.textValueForDynamicParsing : nil
-        if case .array(let tags) = card["space_tag"] {
-            location = tags.compactMap(\.objectValueForDynamicParsing)
-                .first { $0["type"]?.textValueForDynamicParsing == "location" }?["title"]?.textValueForDynamicParsing
-        } else { location = nil }
-        if case .array(let tabs) = root["tab2"] {
-            availableTabIDs = tabs.compactMap { $0.objectValueForDynamicParsing?["param"]?.textValueForDynamicParsing }
-        } else { availableTabIDs = [] }
+        let images: UploaderSpaceImagesPayload? = c.soft(.images)
+        backgroundURL = images?.imgURL
+        nightBackgroundURL = images?.nightImgURL
+        level = cardExtra?.levelInfo?.currentLevel
+        vipLabel = cardExtra?.vip?.status == 1 ? cardExtra?.vip?.label?.text : nil
+        verification = (cardExtra?.officialVerify?.type ?? -1) >= 0 ? cardExtra?.officialVerify?.desc : nil
+        location = cardExtra?.spaceTag?.first(where: { $0.type == "location" })?.title
+        let tabs: [UploaderSpaceTabItemPayload]? = c.soft(.tab2)
+        availableTabIDs = tabs?.compactMap(\.param) ?? []
         archive = c.soft(.archive)
         likes = c.soft(.likes)
         coins = c.soft(.coins)

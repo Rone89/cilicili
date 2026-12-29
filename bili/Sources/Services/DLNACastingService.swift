@@ -750,6 +750,161 @@ private nonisolated final class DLNASOAPClient: Sendable {
 // MARK: - Local LAN HTTP Range Proxy (for Bilibili Referer/User-Agent headers)
 
 private nonisolated final class DLNALocalMediaProxyServer: @unchecked Sendable {
+    private nonisolated final class StreamRelayState: @unchecked Sendable {
+        static let maxBufferedBytes = 512 * 1024
+        static let resumeThresholdBytes = 256 * 1024
+        let connection: NWConnection
+        let method: String
+        let mimeType: String
+        weak var task: URLSessionDataTask?
+        private struct Counters: Sendable {
+            var pendingBytes = 0
+            var isSuspended = false
+            var isFinished = false
+            var isCancelled = false
+        }
+        private let counters = OSAllocatedUnfairLock(initialState: Counters())
+
+        init(connection: NWConnection, method: String, mimeType: String, task: URLSessionDataTask) {
+            self.connection = connection
+            self.method = method
+            self.mimeType = mimeType
+            self.task = task
+        }
+
+        func markCancelled() {
+            let taskToCancel = counters.withLock { c -> URLSessionDataTask? in
+                guard !c.isCancelled else { return nil }
+                c.isCancelled = true
+                c.isSuspended = false
+                return task
+            }
+            taskToCancel?.cancel()
+            connection.cancel()
+        }
+
+        func enqueueChunk(_ data: Data) {
+            guard !data.isEmpty else { return }
+            let action = counters.withLock { c -> (shouldSend: Bool, shouldSuspend: Bool) in
+                guard !c.isCancelled else { return (false, false) }
+                c.pendingBytes += data.count
+                let shouldSuspend = !c.isSuspended && c.pendingBytes >= Self.maxBufferedBytes
+                if shouldSuspend { c.isSuspended = true }
+                return (true, shouldSuspend)
+            }
+            guard action.shouldSend else { return }
+            if action.shouldSuspend { task?.suspend() }
+            let byteCount = data.count
+            connection.send(content: data, completion: .contentProcessed { [weak self] error in
+                self?.didProcessChunk(byteCount: byteCount, error: error)
+            })
+        }
+
+        private func didProcessChunk(byteCount: Int, error: NWError?) {
+            if error != nil {
+                markCancelled()
+                return
+            }
+            let action = counters.withLock { c -> (shouldResume: Bool, shouldClose: Bool) in
+                guard !c.isCancelled else { return (false, false) }
+                c.pendingBytes = max(0, c.pendingBytes - byteCount)
+                let shouldResume = c.isSuspended && c.pendingBytes <= Self.resumeThresholdBytes
+                if shouldResume { c.isSuspended = false }
+                let shouldClose = c.isFinished && c.pendingBytes == 0
+                return (shouldResume, shouldClose)
+            }
+            if action.shouldResume { task?.resume() }
+            if action.shouldClose { connection.cancel() }
+        }
+
+        func markUpstreamCompleted(error: Error?) {
+            let shouldCloseNow = counters.withLock { c -> Bool in
+                if c.isCancelled { return false }
+                c.isFinished = true
+                return error != nil || c.pendingBytes == 0
+            }
+            if shouldCloseNow { connection.cancel() }
+        }
+    }
+
+    private nonisolated final class ProxySessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private let relays = OSAllocatedUnfairLock(initialState: [Int: StreamRelayState]())
+
+        func register(_ relay: StreamRelayState, for taskIdentifier: Int) {
+            relays.withLock { $0[taskIdentifier] = relay }
+        }
+
+        func cancelAndRemove(taskIdentifier: Int) {
+            let relay = relays.withLock { $0.removeValue(forKey: taskIdentifier) }
+            relay?.markCancelled()
+        }
+
+        func cancelAll() {
+            let all = relays.withLock { map -> [StreamRelayState] in
+                let values = Array(map.values)
+                map.removeAll()
+                return values
+            }
+            all.forEach { $0.markCancelled() }
+        }
+
+        func urlSession(
+            _: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+            completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+        ) {
+            guard let relay = relays.withLock({ $0[dataTask.taskIdentifier] }) else {
+                completionHandler(.cancel)
+                return
+            }
+            guard let http = response as? HTTPURLResponse else {
+                let badGateway = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                relay.connection.send(content: Data(badGateway.utf8), completion: .contentProcessed { _ in
+                    relay.connection.cancel()
+                })
+                _ = relays.withLock { $0.removeValue(forKey: dataTask.taskIdentifier) }
+                completionHandler(.cancel)
+                return
+            }
+            let statusPhrase = HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
+            var headerLines = [
+                "HTTP/1.1 \(http.statusCode) \(statusPhrase)",
+                "Content-Type: \(http.value(forHTTPHeaderField: "Content-Type") ?? relay.mimeType)",
+                "Accept-Ranges: bytes",
+                "Connection: close",
+            ]
+            if let length = http.value(forHTTPHeaderField: "Content-Length") {
+                headerLines.append("Content-Length: \(length)")
+            }
+            if let contentRange = http.value(forHTTPHeaderField: "Content-Range") {
+                headerLines.append("Content-Range: \(contentRange)")
+            }
+            let headerPayload = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
+            if relay.method == "HEAD" {
+                _ = relays.withLock { $0.removeValue(forKey: dataTask.taskIdentifier) }
+                relay.connection.send(content: headerPayload, completion: .contentProcessed { _ in
+                    relay.connection.cancel()
+                })
+                completionHandler(.cancel)
+                return
+            }
+            relay.enqueueChunk(headerPayload)
+            completionHandler(.allow)
+        }
+
+        func urlSession(_: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            guard let relay = relays.withLock({ $0[dataTask.taskIdentifier] }) else {
+                dataTask.cancel()
+                return
+            }
+            relay.enqueueChunk(data)
+        }
+
+        func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            guard let relay = relays.withLock({ $0.removeValue(forKey: task.taskIdentifier) }) else { return }
+            relay.markUpstreamCompleted(error: error)
+        }
+    }
+
     private let queue = DispatchQueue(label: "cc.bili.dlna.lan-proxy", qos: .userInitiated)
     private let upstreamURL: URL
     private let headers: [String: String]
@@ -758,7 +913,8 @@ private nonisolated final class DLNALocalMediaProxyServer: @unchecked Sendable {
     private let filename: String
     private var listener: NWListener?
     private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
-    private var activeTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
+    private var activeStreamTaskIDs: [ObjectIdentifier: Int] = [:]
+    private let sessionDelegate: ProxySessionDelegate
     private let urlSession: URLSession
     private var isStopped = false
 
@@ -770,7 +926,13 @@ private nonisolated final class DLNALocalMediaProxyServer: @unchecked Sendable {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 20
         config.timeoutIntervalForResource = 0
-        self.urlSession = URLSession(configuration: config)
+        let delegate = ProxySessionDelegate()
+        let delegateQueue = OperationQueue()
+        delegateQueue.name = "cc.bili.dlna.lan-proxy.delegate"
+        delegateQueue.maxConcurrentOperationCount = 1
+        delegateQueue.qualityOfService = .userInitiated
+        self.sessionDelegate = delegate
+        self.urlSession = URLSession(configuration: config, delegate: delegate, delegateQueue: delegateQueue)
     }
 
     deinit {
@@ -836,8 +998,8 @@ private nonisolated final class DLNALocalMediaProxyServer: @unchecked Sendable {
             self.isStopped = true
             self.listener?.cancel()
             self.listener = nil
-            self.activeTasks.values.forEach { $0.cancel() }
-            self.activeTasks.removeAll()
+            self.activeStreamTaskIDs.removeAll()
+            self.sessionDelegate.cancelAll()
             self.activeConnections.values.forEach { $0.cancel() }
             self.activeConnections.removeAll()
             self.urlSession.invalidateAndCancel()
@@ -864,8 +1026,11 @@ private nonisolated final class DLNALocalMediaProxyServer: @unchecked Sendable {
 
     nonisolated private func cleanupConnection(_ id: ObjectIdentifier) {
         queue.async { [weak self] in
-            self?.activeTasks.removeValue(forKey: id)?.cancel()
-            self?.activeConnections.removeValue(forKey: id)
+            guard let self else { return }
+            if let taskID = self.activeStreamTaskIDs.removeValue(forKey: id) {
+                self.sessionDelegate.cancelAndRemove(taskIdentifier: taskID)
+            }
+            self.activeConnections.removeValue(forKey: id)
         }
     }
 
@@ -923,11 +1088,7 @@ private nonisolated final class DLNALocalMediaProxyServer: @unchecked Sendable {
                 }
             }
         }
-        let task = Task { [weak self] in
-            guard let self else { return }
-            await self.streamUpstream(method: method, rangeHeader: rangeHeader, to: connection)
-        }
-        activeTasks[id] = task
+        streamUpstream(method: method, rangeHeader: rangeHeader, to: connection, connectionID: id)
     }
 
     nonisolated private func sendSimpleStatus(_ status: String, on connection: NWConnection) {
@@ -937,7 +1098,9 @@ private nonisolated final class DLNALocalMediaProxyServer: @unchecked Sendable {
         })
     }
 
-    nonisolated private func streamUpstream(method: String, rangeHeader: String?, to connection: NWConnection) async {
+    nonisolated private func streamUpstream(
+        method: String, rangeHeader: String?, to connection: NWConnection, connectionID: ObjectIdentifier
+    ) {
         var request = URLRequest(url: upstreamURL)
         request.httpMethod = method
         for (key, value) in headers {
@@ -946,60 +1109,11 @@ private nonisolated final class DLNALocalMediaProxyServer: @unchecked Sendable {
         if let rangeHeader, !rangeHeader.isEmpty {
             request.setValue(rangeHeader, forHTTPHeaderField: "Range")
         }
-        do {
-            let (bytes, response) = try await urlSession.bytes(for: request)
-            guard let http = response as? HTTPURLResponse else {
-                sendSimpleStatus("502 Bad Gateway", on: connection)
-                return
-            }
-            let statusPhrase = HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
-            var headerLines = [
-                "HTTP/1.1 \(http.statusCode) \(statusPhrase)",
-                "Content-Type: \(http.value(forHTTPHeaderField: "Content-Type") ?? mimeType)",
-                "Accept-Ranges: bytes",
-                "Connection: close",
-            ]
-            if let length = http.value(forHTTPHeaderField: "Content-Length") {
-                headerLines.append("Content-Length: \(length)")
-            }
-            if let contentRange = http.value(forHTTPHeaderField: "Content-Range") {
-                headerLines.append("Content-Range: \(contentRange)")
-            }
-            let headerPayload = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
-            try await sendChunk(headerPayload, on: connection)
-            if method == "HEAD" {
-                connection.cancel()
-                return
-            }
-            var chunk = Data()
-            chunk.reserveCapacity(64 * 1024)
-            for try await byte in bytes {
-                if Task.isCancelled { break }
-                chunk.append(byte)
-                if chunk.count >= 64 * 1024 {
-                    try await sendChunk(chunk, on: connection)
-                    chunk.removeAll(keepingCapacity: true)
-                }
-            }
-            if !chunk.isEmpty, !Task.isCancelled {
-                try await sendChunk(chunk, on: connection)
-            }
-            connection.cancel()
-        } catch {
-            connection.cancel()
-        }
-    }
-
-    nonisolated private func sendChunk(_ data: Data, on connection: NWConnection) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            connection.send(content: data, completion: .contentProcessed { error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume()
-                }
-            })
-        }
+        let dataTask = urlSession.dataTask(with: request)
+        let relay = StreamRelayState(connection: connection, method: method, mimeType: mimeType, task: dataTask)
+        sessionDelegate.register(relay, for: dataTask.taskIdentifier)
+        activeStreamTaskIDs[connectionID] = dataTask.taskIdentifier
+        dataTask.resume()
     }
 }
 

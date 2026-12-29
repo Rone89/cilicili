@@ -119,6 +119,8 @@ nonisolated struct RecommendFeedItem: Identifiable, Decodable, Hashable, Sendabl
     let stat: VideoStat?
     let dimension: VideoDimension?
     let threePointV2: [RecommendationThreePoint]?
+    let staff: [VideoStaffMember]?
+    let isCooperation: Bool
     let isChargingExclusive: Bool
     nonisolated var resolvedCardKind: String { goto ?? cardGoto ?? "-" }
     nonisolated var isVideoCard: Bool {
@@ -127,7 +129,8 @@ nonisolated struct RecommendFeedItem: Identifiable, Decodable, Hashable, Sendabl
     }
     enum CodingKeys: String, CodingKey {
         case aid, bvid, cid, title, pic, cover, uri, param, goto, idx, duration, pubdate, ctime, owner, args, desc
-        case stat, dimension, badge, threePointV2 = "three_point_v2", idValue = "id", cardGoto = "card_goto"
+        case stat, dimension, badge, staff, rights, threePointV2 = "three_point_v2", idValue = "id"
+        case cardGoto = "card_goto", isCooperation = "is_cooperation"
         case ownerInfo = "owner_info", descButton = "desc_button", recommendReason = "rcmd_reason"
         case bottomRecommendReason = "bottom_rcmd_reason", topRecommendReason = "top_rcmd_reason"
         case recommendReasonStyle = "rcmd_reason_style", bottomRecommendReasonStyle = "bottom_rcmd_reason_style"
@@ -179,6 +182,10 @@ nonisolated struct RecommendFeedItem: Identifiable, Decodable, Hashable, Sendabl
                 favorite: stats?.favorite) : nil
         dimension = try c.opt(.dimension)
         threePointV2 = try c.opt(.threePointV2)
+        staff = try c.opt(.staff)
+        let rights: StoryFeedRights? = c.soft(.rights)
+        isCooperation = (rights?.isCooperation == true) || (c.lossyBool(.isCooperation) == true)
+            || ((staff?.count ?? 0) >= 2)
         let badgeStyle: RecommendFeedReason? = c.soft(.badgeStyle)
         let badgeTexts: [String?] = [c.lossyStr(.badge), badgeStyle?.content, c.lossyStr(.coverBadge),
             c.lossyStr(.coverLeftBadge), c.lossyStr(.coverRightBadge), recommendReason?.content,
@@ -212,10 +219,18 @@ nonisolated struct RecommendFeedItem: Identifiable, Decodable, Hashable, Sendabl
             recommendReason?.content, bottomRecommendReason?.content, topRecommendReason?.content,
             recommendReasonStyle?.content, bottomRecommendReasonStyle?.content, topRecommendReasonStyle?.content,
         ].compactMap { $0?.trimmedNil }.first { $0 != "已关注" && $0 != "新关注" }
+        let resolvedStaff: [VideoStaffMember]?
+        if let staff, !staff.isEmpty {
+            resolvedStaff = staff
+        } else if isCooperation {
+            resolvedStaff = nil
+        } else {
+            resolvedStaff = []
+        }
         return VideoItem(bvid: resolvedBVID, aid: idValue ?? aid, title: title,
             pic: (pic ?? cover)?.normalizedBiliURL(), desc: nil, duration: duration, pubdate: pubdate,
             owner: mergedOwner, stat: stat, cid: cid, pages: nil, dimension: dimension, recommendReason: reason,
-            recommendationFeedback: feedback, isChargingExclusive: isChargingExclusive)
+            recommendationFeedback: feedback, isChargingExclusive: isChargingExclusive, staff: resolvedStaff)
     }
 }
 
@@ -254,19 +269,31 @@ nonisolated struct StoryFeedPlayerArgs: Decodable, Hashable, Sendable {
     }
 }
 
+nonisolated struct StoryFeedRights: Decodable, Hashable, Sendable {
+    let isCooperation: Bool?
+    enum CodingKeys: String, CodingKey { case isCooperation = "is_cooperation" }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        isCooperation = c.lossyBool(.isCooperation)
+    }
+}
+
 nonisolated struct StoryFeedItem: Decodable, Hashable, Sendable {
     let bvid, param, goto, cardGoto, title, cover, desc: String?
     let duration, pubdate, idx, displayID: Int?
     let owner: VideoOwner?
+    let staff: [VideoStaffMember]?
     let stat: VideoStat?
     let dimension: VideoDimension?
     let playerArgs: StoryFeedPlayerArgs?
     let hasAdInfo: Bool
+    let isCooperation: Bool
     let isChargingExclusive: Bool
 
     enum CodingKeys: String, CodingKey {
-        case bvid, param, goto, title, cover, desc, duration, pubdate, idx, owner, stat, dimension
+        case bvid, param, goto, title, cover, desc, duration, pubdate, idx, owner, staff, rights, stat, dimension
         case cardGoto = "card_goto", displayID = "display_id", playerArgs = "player_args", adInfo = "ad_info"
+        case isCooperation = "is_cooperation"
         case isUpowerExclusive = "is_upower_exclusive", isUpowerPlay = "is_upower_play"
         case isUpowerPreview = "is_upower_preview", isChargeVideo = "is_charge_video"
         case isChargingArc = "is_charging_arc", chargingPay = "charging_pay", elecArcType = "elec_arc_type"
@@ -286,6 +313,7 @@ nonisolated struct StoryFeedItem: Decodable, Hashable, Sendable {
         idx = c.lossyInt(.idx)
         displayID = c.lossyInt(.displayID)
         owner = try c.opt(.owner)
+        staff = try c.opt(.staff)
         stat = try c.opt(.stat)
         dimension = try c.opt(.dimension)
         playerArgs = try c.opt(.playerArgs)
@@ -294,6 +322,9 @@ nonisolated struct StoryFeedItem: Decodable, Hashable, Sendable {
         } else {
             hasAdInfo = false
         }
+        let rights: StoryFeedRights? = c.soft(.rights)
+        isCooperation = (rights?.isCooperation == true) || (c.lossyBool(.isCooperation) == true)
+            || ((staff?.count ?? 0) >= 2)
         isChargingExclusive = c.anyTruthy(
             .isUpowerExclusive, .isUpowerPlay, .isUpowerPreview, .isChargeVideo, .isChargingArc, .chargingPay)
             || (c.lossyInt(.elecArcType) ?? 0) > 0
@@ -326,10 +357,19 @@ nonisolated struct StoryFeedItem: Decodable, Hashable, Sendable {
         else { return nil }
         let bvid = BiliVideoID.canonicalPlayableID(rawBVID)
         let resolvedAID = playerArgs?.aid ?? param.flatMap { Int($0) }
+        let resolvedStaff: [VideoStaffMember]?
+        if let staff, !staff.isEmpty {
+            resolvedStaff = staff
+        } else if isCooperation {
+            resolvedStaff = nil
+        } else {
+            resolvedStaff = []
+        }
         return VideoItem(
             bvid: bvid, aid: resolvedAID, title: title, pic: cover?.trimmedNil?.normalizedBiliURL(),
             desc: desc?.trimmedNil, duration: duration, pubdate: pubdate, owner: owner, stat: stat,
-            cid: playerArgs?.cid, pages: nil, dimension: dimension, isChargingExclusive: isChargingExclusive)
+            cid: playerArgs?.cid, pages: nil, dimension: dimension, isChargingExclusive: isChargingExclusive,
+            staff: resolvedStaff)
     }
 }
 
