@@ -21,7 +21,9 @@ import os
             try requireLoggedIn()
             let data = try await request(base: apiBaseURL, path: "/x/msgfeed/unread",
                 query: ["build": "0", "mobi_app": "web", "platform": "web"])
-            return try AccountMessagePayloadDecoder.unreadSummary(from: data)
+            return try await AccountMessagePayloadDecoder.decodeOffMain(data) {
+                try AccountMessagePayloadDecoder.unreadSummary(from: $0)
+            }
         }
     }
     func fetchAccountMessageInlineEmotes() async throws -> [String: BiliInlineEmote] {
@@ -29,7 +31,9 @@ import os
             try requireLoggedIn()
             let data = try await request(base: apiBaseURL, path: "/x/emote/user/panel/web",
                 query: ["business": "reply", "web_location": "333.1245"])
-            return try AccountMessagePayloadDecoder.accountMessageInlineEmotes(from: data)
+            return try await AccountMessagePayloadDecoder.decodeOffMain(data) {
+                try AccountMessagePayloadDecoder.accountMessageInlineEmotes(from: $0)
+            }
         }
     }
     func fetchPrivateMessageUnreadCount() async throws -> Int {
@@ -40,7 +44,9 @@ import os
                 "mobi_app": "web", ])
             let data = try await request(base: privateMessageBaseURL, path: "/session_svr/v1/session_svr/get_sessions",
                 query: query, referer: "https://message.bilibili.com/")
-            return try AccountMessagePayloadDecoder.privateMessageUnreadCount(from: data)
+            return try await AccountMessagePayloadDecoder.decodeOffMain(data) {
+                try AccountMessagePayloadDecoder.privateMessageUnreadCount(from: $0)
+            }
         }
     }
     func fetchPage(category: AccountMessageCategory, cursor: AccountMessageCursor? = nil, pageSize: Int = 20)
@@ -56,18 +62,21 @@ import os
                 if let cursorID = cursor?.id { query["cursor"] = String(cursorID) }
                 let data = try await request(base: messageBaseURL, path: "/x/sys-msg/query_notify_list", query: query,
                     referer: "https://message.bilibili.com")
-                let page = try AccountMessagePayloadDecoder.page(category: category, from: data, pageSize: pageSize)
-                if cursor == nil, let newestCursor = AccountMessagePayloadDecoder.newestSystemCursor(from: data),
-                    newestCursor > 0 {
+                let decoded = try await AccountMessagePayloadDecoder.decodeOffMain(data) {
+                    try AccountMessagePayloadDecoder.systemPageWithNewestCursor(from: $0, pageSize: pageSize)
+                }
+                if cursor == nil, let newestCursor = decoded.newestCursor, newestCursor > 0 {
                     if let csrf = try? requireCSRF() {
                         if let ack = try? await request(base: messageBaseURL, path: "/x/sys-msg/update_cursor",
                             query: ["csrf": csrf, "cursor": String(newestCursor)],
                             referer: "https://message.bilibili.com") {
-                            try? AccountMessagePayloadDecoder.validateAcknowledgement(from: ack)
+                            try? await AccountMessagePayloadDecoder.decodeOffMain(ack) {
+                                try AccountMessagePayloadDecoder.validateAcknowledgement(from: $0)
+                            }
                         }
                     }
                 }
-                return page
+                return decoded.page
             }
             let (path, timeKey): (String, String) =
                 switch category {
@@ -79,7 +88,9 @@ import os
             if let id = cursor?.id { query["id"] = String(id) }
             if let timestamp = cursor?.timestamp { query[timeKey] = String(timestamp) }
             let data = try await request(base: apiBaseURL, path: path, query: query)
-            return try AccountMessagePayloadDecoder.page(category: category, from: data, pageSize: pageSize)
+            return try await AccountMessagePayloadDecoder.decodeOffMain(data) {
+                try AccountMessagePayloadDecoder.page(category: category, from: $0, pageSize: pageSize)
+            }
         }
     }
     func fetchLikeDetail(cardID: Int, page: Int, lastMID: Int?) async throws -> AccountMessageLikeDetailPage {
@@ -89,38 +100,48 @@ import os
         query["pn"] = String(max(1, page))
         if let lastMID, lastMID > 0 { query["last_mid"] = String(lastMID) }
         let data = try await request(base: apiBaseURL, path: "/x/msgfeed/like_detail", query: query)
-        return try AccountMessagePayloadDecoder.likeDetail(from: data)
+        return try await AccountMessagePayloadDecoder.decodeOffMain(data) {
+            try AccountMessagePayloadDecoder.likeDetail(from: $0)
+        }
     }
     func fetchFollowers(page: Int, pageSize: Int = 20) async throws -> AccountMessageFollowerPage {
         try requireLoggedIn()
         let mid = try requireSenderMID()
+        let resolvedPage = max(1, page)
         let size = max(1, min(pageSize, 50))
         let data = try await request(
             base: apiBaseURL, path: "/x/relation/fans", query: [
-                "vmid": String(mid), "pn": String(max(1, page)), "ps": String(size), "order": "desc",
+                "vmid": String(mid), "pn": String(resolvedPage), "ps": String(size), "order": "desc",
                 "order_type": "attention", ])
-        return try AccountMessagePayloadDecoder.followers(from: data, page: max(1, page), pageSize: size)
+        return try await AccountMessagePayloadDecoder.decodeOffMain(data) {
+            try AccountMessagePayloadDecoder.followers(from: $0, page: resolvedPage, pageSize: size)
+        }
     }
     func fetchPrivateMessageSessions() async throws -> [AccountPrivateMessageSession] {
         try await diagnosed(operation: "private_sessions", successDetails: { ["sessions": String($0.count)] }) {
             try requireLoggedIn()
+            let currentMID = currentUserMID()
             let query = try await api.signedWBIQuery([
                 "session_type": "1", "group_fold": "1", "unfollow_fold": "0", "sort_rule": "2", "build": "0",
                 "mobi_app": "web", ])
             let data = try await request(base: privateMessageBaseURL, path: "/session_svr/v1/session_svr/get_sessions",
                 query: query, referer: "https://message.bilibili.com/")
-            let talkerIDs = try AccountMessagePayloadDecoder.privateMessageTalkerIDs(from: data)
+            let prepared = try await AccountMessagePayloadDecoder.decodeOffMain(data) {
+                try AccountMessagePayloadDecoder.preparePrivateMessageSessions(from: $0, currentUserMID: currentMID)
+            }
             var actors: [Int: AccountMessageActor] = [:]
-            if !talkerIDs.isEmpty {
+            if !prepared.talkerIDs.isEmpty {
                 let userQuery = try await api.signedWBIQuery([
-                    "uids": talkerIDs.map(String.init).joined(separator: ","), "build": "0", "mobi_app": "web", ])
+                    "uids": prepared.talkerIDs.map(String.init).joined(separator: ","), "build": "0",
+                    "mobi_app": "web", ])
                 if let userData = try? await request(base: privateMessageBaseURL, path: "/account/v1/user/cards",
                     query: userQuery, referer: "https://message.bilibili.com/") {
-                    actors = (try? AccountMessagePayloadDecoder.privateMessageActors(from: userData)) ?? [:]
+                    actors = (try? await AccountMessagePayloadDecoder.decodeOffMain(userData) {
+                        try AccountMessagePayloadDecoder.privateMessageActors(from: $0)
+                    }) ?? [:]
                 }
             }
-            return try AccountMessagePayloadDecoder.privateMessageSessions(
-                from: data, actors: actors, currentUserMID: currentUserMID())
+            return prepared.applyingActors(actors)
         }
     }
     func fetchPrivateMessages(talkerID: Int, endSequence: Int? = nil, pageSize: Int = 20) async throws
@@ -131,6 +152,7 @@ import os
         ) {
             try requireLoggedIn()
             try requireValidTalker(talkerID)
+            let currentMID = currentUserMID()
             var query = ["talker_id": String(talkerID), "session_type": "1", "size": String(max(1, min(pageSize, 50))),
                 "sender_device_id": "1", "build": "0", "mobi_app": "web", "web_location": "333.1296"]
             if let endSequence, endSequence > 0 {
@@ -140,7 +162,9 @@ import os
             let signedQuery = try await api.signedWBIQuery(query)
             let data = try await request(base: privateMessageBaseURL, path: "/svr_sync/v1/svr_sync/fetch_session_msgs",
                 query: signedQuery, referer: "https://message.bilibili.com/")
-            return try AccountMessagePayloadDecoder.privateMessages(from: data, currentUserMID: currentUserMID())
+            return try await AccountMessagePayloadDecoder.decodeOffMain(data) {
+                try AccountMessagePayloadDecoder.privateMessages(from: $0, currentUserMID: currentMID)
+            }
         }
     }
     func markPrivateMessageSessionRead(talkerID: Int, ackSequence: Int) async throws {
@@ -153,7 +177,9 @@ import os
                 "mobi_app": "web", "csrf_token": csrf, "csrf": csrf, ])
             let data = try await request(base: privateMessageBaseURL, path: "/session_svr/v1/session_svr/update_ack",
                 query: query, referer: "https://message.bilibili.com/")
-            try AccountMessagePayloadDecoder.validateAcknowledgement(from: data)
+            try await AccountMessagePayloadDecoder.decodeOffMain(data) {
+                try AccountMessagePayloadDecoder.validateAcknowledgement(from: $0)
+            }
         }
     }
     func sendPrivateTextMessage(talkerID: Int, text: String) async throws {
@@ -206,7 +232,9 @@ import os
                     "comment": try encodedJSONString(PrivateMessageReportCommentBody(msgKey: String(messageKey))),
                     "extra": try encodedJSONString(PrivateMessageReportExtraBody(msgKeys: [])), "csrf": csrf,
                 ], referer: "https://message.bilibili.com/")
-            try AccountMessagePayloadDecoder.validateAcknowledgement(from: data)
+            try await AccountMessagePayloadDecoder.decodeOffMain(data) {
+                try AccountMessagePayloadDecoder.validateAcknowledgement(from: $0)
+            }
         }
     }
     func setPrivateMessageSessionPinned(talkerID: Int, pinned: Bool) async throws {
@@ -219,7 +247,9 @@ import os
                 "mobi_app": "web", "csrf_token": csrf, "csrf": csrf, ])
             let data = try await postForm(base: privateMessageBaseURL, path: "/session_svr/v1/session_svr/set_top",
                 body: body, referer: "https://message.bilibili.com/")
-            try AccountMessagePayloadDecoder.validateAcknowledgement(from: data)
+            try await AccountMessagePayloadDecoder.decodeOffMain(data) {
+                try AccountMessagePayloadDecoder.validateAcknowledgement(from: $0)
+            }
         }
     }
     func setPrivateMessageSessionMuted(talkerID: Int, muted: Bool) async throws {
@@ -233,7 +263,9 @@ import os
                     "uid": String(currentMID), "setting": muted ? "1" : "0", "dnd_uid": String(talkerID),
                     "build": "0", "mobi_app": "web", "csrf_token": csrf, "csrf": csrf,
                 ], referer: "https://message.bilibili.com/")
-            try AccountMessagePayloadDecoder.validateAcknowledgement(from: data)
+            try await AccountMessagePayloadDecoder.decodeOffMain(data) {
+                try AccountMessagePayloadDecoder.validateAcknowledgement(from: $0)
+            }
         }
     }
     func removePrivateMessageSession(talkerID: Int) async throws {
@@ -247,7 +279,9 @@ import os
             let data = try await postForm(
                 base: privateMessageBaseURL, path: "/session_svr/v1/session_svr/remove_session", body: body,
                 referer: "https://message.bilibili.com/")
-            try AccountMessagePayloadDecoder.validateAcknowledgement(from: data)
+            try await AccountMessagePayloadDecoder.decodeOffMain(data) {
+                try AccountMessagePayloadDecoder.validateAcknowledgement(from: $0)
+            }
         }
     }
     func resolveRoute(for item: AccountMessageItem) async -> AccountMessageRouteResolution {
@@ -340,11 +374,22 @@ import os
     }
     func markAllNotificationsRead() async throws {
         try await diagnosed(operation: "mark_all_read") {
-            var firstError: Error?
-            for category in AccountMessageCategory.allCases {
-                do { _ = try await fetchPage(category: category) } catch { firstError = firstError ?? error }
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for category in AccountMessageCategory.allCases {
+                    group.addTask {
+                        _ = try await self.fetchPage(category: category)
+                    }
+                }
+                var firstError: Error?
+                while !group.isEmpty {
+                    do {
+                        try await group.next()
+                    } catch {
+                        firstError = firstError ?? error
+                    }
+                }
+                if let firstError { throw firstError }
             }
-            if let firstError { throw firstError }
         }
     }
     func delete(_ item: AccountMessageItem) async throws {
@@ -357,7 +402,9 @@ import os
                 body: DeleteSystemNotificationBody(
                     csrf: csrf, ids: [serverID], stationIDs: [], type: 4, mobiApp: "android"),
                 referer: "https://message.bilibili.com")
-            try AccountMessagePayloadDecoder.validateAcknowledgement(from: data)
+            try await AccountMessagePayloadDecoder.decodeOffMain(data) {
+                try AccountMessagePayloadDecoder.validateAcknowledgement(from: $0)
+            }
             return
         }
         let type: Int =
@@ -370,7 +417,9 @@ import os
             base: apiBaseURL, path: "/x/msgfeed/del", body: [
                 "tp": String(type), "id": String(serverID), "build": "0", "mobi_app": "web", "csrf_token": csrf,
                 "csrf": csrf, ])
-        try AccountMessagePayloadDecoder.validateAcknowledgement(from: data)
+        try await AccountMessagePayloadDecoder.decodeOffMain(data) {
+            try AccountMessagePayloadDecoder.validateAcknowledgement(from: $0)
+        }
     }
     func setLikeNotificationMuted(_ muted: Bool, for item: AccountMessageItem) async throws {
         try requireLoggedIn()
@@ -382,7 +431,9 @@ import os
             base: apiBaseURL, path: "/x/msgfeed/notice", body: [
                 "mobi_app": "web", "platform": "web", "tp": "0", "id": String(serverID),
                 "notice_state": muted ? "1" : "0", "build": "0", "csrf_token": csrf, "csrf": csrf, ])
-        try AccountMessagePayloadDecoder.validateAcknowledgement(from: data)
+        try await AccountMessagePayloadDecoder.decodeOffMain(data) {
+            try AccountMessagePayloadDecoder.validateAcknowledgement(from: $0)
+        }
     }
     private func validateOriginalContent(at url: URL) async throws {
         if let videoLink = BiliVideoLink(url: url) {
@@ -407,14 +458,18 @@ import os
             let dynamicID = components.last.flatMap(Int.init) {
             let data = try await request(base: apiBaseURL, path: "/x/polymer/web-dynamic/v1/detail",
                 query: ["id": String(dynamicID), "features": "itemOpusStyle,opusBigCover,onlyfansVote"])
-            try AccountMessagePayloadDecoder.validateGenericPayload(data, requiredNestedKey: "item")
+            try await AccountMessagePayloadDecoder.decodeOffMain(data) {
+                try AccountMessagePayloadDecoder.validateGenericPayload($0, requiredNestedKey: "item")
+            }
             return
         }
         if components.first?.lowercased() == "read", let articleComponent = components.dropFirst().first,
             let articleID = Int(articleComponent.lowercased().replacingOccurrences(of: "cv", with: "")) {
             let data = try await request(base: apiBaseURL, path: "/x/article/viewinfo",
                 query: ["id": String(articleID), "mobi_app": "pc", "from": "web"])
-            try AccountMessagePayloadDecoder.validateGenericPayload(data)
+            try await AccountMessagePayloadDecoder.decodeOffMain(data) {
+                try AccountMessagePayloadDecoder.validateGenericPayload($0)
+            }
         }
     }
     private func diagnosed<T>(
@@ -482,7 +537,10 @@ import os
             request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
             request.setValue(String(body.count), forHTTPHeaderField: "Content-Length")
             request.httpBody = body
-            return try AccountMessagePayloadDecoder.privateMessageImageUpload(from: try await execute(request))
+            let responseData = try await execute(request)
+            return try await AccountMessagePayloadDecoder.decodeOffMain(responseData) {
+                try AccountMessagePayloadDecoder.privateMessageImageUpload(from: $0)
+            }
         }
     }
     private func sendPrivateMessage(senderID: Int, talkerID: Int, messageType: Int, content: String) async throws {
@@ -497,7 +555,9 @@ import os
                 "msg[timestamp]": String(Int(Date().timeIntervalSince1970)), "msg[new_face_version]": "1",
                 "msg[content]": content, "from_firework": "0", "build": "0", "mobi_app": "web", "csrf_token": csrf,
                 "csrf": csrf, ], referer: "https://message.bilibili.com/")
-        try AccountMessagePayloadDecoder.validateAcknowledgement(from: data)
+        try await AccountMessagePayloadDecoder.decodeOffMain(data) {
+            try AccountMessagePayloadDecoder.validateAcknowledgement(from: $0)
+        }
     }
     private func encodedJSONString<T: Encodable>(_ value: T) throws -> String {
         String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
@@ -639,6 +699,33 @@ nonisolated private enum AccountMessageDateParsingCache {
 }
 
 nonisolated enum AccountMessagePayloadDecoder {
+    struct SystemPageDecodeResult: Sendable {
+        let page: AccountMessagePage
+        let newestCursor: Int?
+    }
+    struct PreparedPrivateMessageSessions: Sendable {
+        let talkerIDs: [Int]
+        let sessions: [AccountPrivateMessageSession]
+        func applyingActors(_ actors: [Int: AccountMessageActor]) -> [AccountPrivateMessageSession] {
+            guard !actors.isEmpty else { return sessions }
+            return sessions.map { session in
+                guard let actor = actors[session.talkerID] else { return session }
+                return AccountPrivateMessageSession(
+                    talkerID: session.talkerID, actor: actor, preview: session.preview, timestamp: session.timestamp,
+                    unreadCount: session.unreadCount, lastMessageSequence: session.lastMessageSequence,
+                    isPinned: session.isPinned, isMuted: session.isMuted)
+            }
+        }
+    }
+    static func decodeOffMain<T: Sendable>(
+        _ data: Data,
+        priority: TaskPriority = .userInitiated,
+        _ decode: @escaping @Sendable (Data) throws -> T
+    ) async throws -> T {
+        try await Task.detached(priority: priority) {
+            try decode(data)
+        }.value
+    }
     static func unreadSummary(from data: Data) throws -> AccountMessageUnreadSummary {
         let payload: UnreadPayload = try payload(from: data)
         return AccountMessageUnreadSummary(reply: payload.reply?.value ?? 0, mention: payload.at?.value ?? 0,
@@ -686,14 +773,18 @@ nonisolated enum AccountMessagePayloadDecoder {
                 hasMore: totalItems.isEmpty ? false : (cursor?.canLoadMore ?? false),
                 lastViewAt: date(unixTime: payload.latest?.lastViewAt?.value))
         case .system:
-            let items: [SystemPayload] = try payload(from: data)
-            let normalizedItems = items.map(systemItem)
-            let cursor = (items.last?.cursor?.value).map {
-                AccountMessageCursor(id: $0, timestamp: nil, isEnd: normalizedItems.count < pageSize)
-            }
-            return AccountMessagePage(items: normalizedItems, nextCursor: cursor,
-                hasMore: normalizedItems.count >= pageSize && cursor?.canLoadMore == true)
+            return try systemPageWithNewestCursor(from: data, pageSize: pageSize).page
         }
+    }
+    static func systemPageWithNewestCursor(from data: Data, pageSize: Int) throws -> SystemPageDecodeResult {
+        let items: [SystemPayload] = try payload(from: data)
+        let normalizedItems = items.map(systemItem)
+        let cursor = (items.last?.cursor?.value).map {
+            AccountMessageCursor(id: $0, timestamp: nil, isEnd: normalizedItems.count < pageSize)
+        }
+        let page = AccountMessagePage(items: normalizedItems, nextCursor: cursor,
+            hasMore: normalizedItems.count >= pageSize && cursor?.canLoadMore == true)
+        return SystemPageDecodeResult(page: page, newestCursor: items.first?.cursor?.value)
     }
     static func likeDetail(from data: Data) throws -> AccountMessageLikeDetailPage {
         let payload: LikeDetailPayload = try payload(from: data)
@@ -755,16 +846,19 @@ nonisolated enum AccountMessagePayloadDecoder {
             result[mid] = AccountMessageActor(mid: mid, name: name, avatarURLString: avatar)
         }
     }
-    static func privateMessageSessions(from data: Data, actors: [Int: AccountMessageActor], currentUserMID: Int?) throws
-        -> [AccountPrivateMessageSession] {
+    static func preparePrivateMessageSessions(from data: Data, currentUserMID: Int?) throws
+        -> PreparedPrivateMessageSessions {
         let payload: PrivateSessionListPayload = try payload(from: data)
-        return (payload.sessionList ?? []).compactMap { item in
+        var talkerIDs: [Int] = []
+        var seenTalkerIDs = Set<Int>()
+        let sessions: [AccountPrivateMessageSession] = (payload.sessionList ?? []).compactMap { item in
             guard let talkerID = item.talkerID?.value, talkerID > 0 else { return nil }
+            if seenTalkerIDs.insert(talkerID).inserted { talkerIDs.append(talkerID) }
             let embeddedActor = item.accountInfo.map {
                 AccountMessageActor(mid: talkerID, name: $0.name?.trimmedNil ?? "用户 \(talkerID)",
                     avatarURLString: normalizedImageURL($0.picURL))
             }
-            let actor = actors[talkerID] ?? embeddedActor
+            let actor = embeddedActor
                 ?? AccountMessageActor(mid: talkerID, name: "用户 \(talkerID)", avatarURLString: nil)
             let content = PrivateMessageContent(
                 rawValue: item.lastMessage?.content, type: item.lastMessage?.msgType?.value)
@@ -775,6 +869,11 @@ nonisolated enum AccountMessagePayloadDecoder {
                 lastMessageSequence: item.lastMessage?.sequence?.value, isPinned: (item.topTimestamp?.value ?? 0) > 0,
                 isMuted: (item.isDND?.value ?? 0) == 1)
         }
+        return PreparedPrivateMessageSessions(talkerIDs: talkerIDs, sessions: sessions)
+    }
+    static func privateMessageSessions(from data: Data, actors: [Int: AccountMessageActor], currentUserMID: Int?) throws
+        -> [AccountPrivateMessageSession] {
+        try preparePrivateMessageSessions(from: data, currentUserMID: currentUserMID).applyingActors(actors)
     }
     static func privateMessages(from data: Data, currentUserMID: Int?) throws -> AccountPrivateMessagePage {
         let payload: PrivateMessagePagePayload = try payload(from: data)

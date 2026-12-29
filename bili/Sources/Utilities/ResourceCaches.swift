@@ -210,6 +210,7 @@ nonisolated final class BiliAPIResponseDiskCache: Sendable {
     static func shouldPersist(policy: BiliAPIResponseCachePolicy) -> Bool {
         policy.freshTTL >= minimumPersistableFreshTTL && policy.staleTTL >= 300
     }
+    /// Synchronous read retained for legacy synchronous/test callers; production async code should use `loadAsync`.
     func load(for key: String, allowingStale: Bool, now: Date = Date()) -> BiliAPIResponseCacheHit? {
         let fileKey = Self.fileKey(for: key)
         let lookup = state.withLock { $0.touch(fileKey) }
@@ -235,21 +236,33 @@ nonisolated final class BiliAPIResponseDiskCache: Sendable {
         return BiliAPIResponseCacheHit(data: raw.subdata(in: Self.headerSize..<raw.count),
             freshUntil: freshUntil, staleUntil: staleUntil, isFresh: isFresh)
     }
+    func loadAsync(for key: String, allowingStale: Bool, now: Date = Date()) async -> BiliAPIResponseCacheHit? {
+        await withCheckedContinuation { continuation in
+            ioQueue.async { [weak self] in
+                guard let self else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let hit = self.loadOnIOQueue(for: key, allowingStale: allowingStale, now: now)
+                continuation.resume(returning: hit)
+            }
+        }
+    }
     func store(
         _ data: Data, for key: String, policy: BiliAPIResponseCachePolicy, now: Date = Date(),
         expectedEpoch: UInt64? = nil
     ) {
         guard Self.shouldPersist(policy: policy), !data.isEmpty, data.count <= 2 * 1024 * 1024 else { return }
         if let expectedEpoch, self === Self.shared, expectedEpoch != BiliAPIResponseCacheEpoch.current { return }
-        let fileKey = Self.fileKey(for: key)
-        var payload = Data(capacity: Self.headerSize + data.count)
-        Self.appendDouble(now.addingTimeInterval(policy.freshTTL).timeIntervalSinceReferenceDate, to: &payload)
-        Self.appendDouble(now.addingTimeInterval(policy.staleTTL).timeIntervalSinceReferenceDate, to: &payload)
-        payload.append(data)
-        let byteCount = payload.count
-        ioQueue.async { [weak self, payload] in
+        ioQueue.async { [weak self] in
             guard let self else { return }
             if let expectedEpoch, self === Self.shared, expectedEpoch != BiliAPIResponseCacheEpoch.current { return }
+            let fileKey = Self.fileKey(for: key)
+            var payload = Data(capacity: Self.headerSize + data.count)
+            Self.appendDouble(now.addingTimeInterval(policy.freshTTL).timeIntervalSinceReferenceDate, to: &payload)
+            Self.appendDouble(now.addingTimeInterval(policy.staleTTL).timeIntervalSinceReferenceDate, to: &payload)
+            payload.append(data)
+            let byteCount = payload.count
             do {
                 try self.directory.write(payload, to: self.directoryURL.appending(path: fileKey)) {
                     self.state.withLock { $0.clear() }
@@ -262,12 +275,50 @@ nonisolated final class BiliAPIResponseDiskCache: Sendable {
             } catch {}
         }
     }
-    func clearSync() {
-        ioQueue.sync {
-            try? FileManager.default.removeItem(at: directoryURL)
-            directory.reset()
-            state.withLock { $0.clear() }
+    func clear() async {
+        await withCheckedContinuation { continuation in
+            ioQueue.async { [weak self] in
+                self?.clearOnIOQueue()
+                continuation.resume()
+            }
         }
+    }
+    func clearSync() {
+        ioQueue.sync { clearOnIOQueue() }
+    }
+    private func clearOnIOQueue() {
+        try? FileManager.default.removeItem(at: directoryURL)
+        directory.reset()
+        state.withLock { $0.clear() }
+    }
+    private func loadOnIOQueue(for key: String, allowingStale: Bool, now: Date) -> BiliAPIResponseCacheHit? {
+        let fileKey = Self.fileKey(for: key)
+        let lookup = state.withLock { $0.touch(fileKey) }
+        if lookup.indexed && !lookup.found { return nil }
+        let fileURL = directoryURL.appending(path: fileKey)
+        guard let raw = try? Data(contentsOf: fileURL, options: .mappedIfSafe), raw.count > Self.headerSize else {
+            if lookup.found {
+                try? FileManager.default.removeItem(at: fileURL)
+                state.withLock { $0.remove(fileKey) }
+            }
+            return nil
+        }
+        if !lookup.found {
+            state.withLock { index in
+                if !index.isIndexed, !index.touch(fileKey).found { index.record(fileKey, bytes: raw.count) }
+            }
+        }
+        let freshUntil = Date(timeIntervalSinceReferenceDate: Self.readDouble(from: raw, offset: 0))
+        let staleUntil = Date(timeIntervalSinceReferenceDate: Self.readDouble(from: raw, offset: 8))
+        guard staleUntil >= now else {
+            try? FileManager.default.removeItem(at: fileURL)
+            state.withLock { $0.remove(fileKey) }
+            return nil
+        }
+        let isFresh = freshUntil >= now
+        guard isFresh || allowingStale else { return nil }
+        return BiliAPIResponseCacheHit(data: raw.subdata(in: Self.headerSize..<raw.count),
+            freshUntil: freshUntil, staleUntil: staleUntil, isFresh: isFresh)
     }
     func waitForPendingWrites() async {
         await withCheckedContinuation { continuation in ioQueue.async { continuation.resume() } }
@@ -358,7 +409,7 @@ actor BiliAPIResponseMemoryCache {
             BiliCommentFirstPageCache.shared.clear()
         }
     }
-    func clear() {
+    func clear() async {
         if self === Self.shared { BiliAPIResponseCacheEpoch.advance() }
         entries.removeAll()
         estimatedBytes = 0
@@ -369,8 +420,8 @@ actor BiliAPIResponseMemoryCache {
         evictions = 0
         if self === Self.shared {
             BiliAPIDecodedObjectCache.shared.clear()
-            BiliAPIResponseDiskCache.shared.clearSync()
             BiliCommentFirstPageCache.shared.clear()
+            await BiliAPIResponseDiskCache.shared.clear()
         }
     }
     func invalidate(bvid: String) {

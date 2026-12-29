@@ -460,4 +460,124 @@ final class BiliReplyMainListCodecTests: XCTestCase {
                 loadMoreState: .loaded, hasMoreComments: false, foldCard: nil, isLoadingFoldedComments: false),
             .noMore)
     }
+
+    @MainActor
+    func testDecodeCommentsGrpcResponseUnframesAndDecodesOffMainActor() async throws {
+        var main = BiliProtoWriter()
+        main.appendMessage(field: 2) { reply in
+            reply.appendVarint(field: 2, value: 4242)
+            reply.appendMessage(field: 12) { $0.appendString(field: 1, value: "后台解码主列表评论") }
+        }
+        let framedMain = BiliListenerPlaylistCodec.frame(main.data)
+        let mainResult: (page: CommentPage, wasMainThread: Bool) = try await BiliAPIClient.decodeCommentsGrpcResponse(
+            framedMain
+        ) { payload in
+            (try BiliReplyMainListCodec.decodePage(payload), Thread.isMainThread)
+        }
+        XCTAssertFalse(mainResult.wasMainThread)
+        XCTAssertEqual(mainResult.page.replies?.first?.rpid, 4242)
+        XCTAssertEqual(mainResult.page.replies?.first?.content?.message, "后台解码主列表评论")
+
+        var translate = BiliProtoWriter()
+        translate.appendMessage(field: 1) { entry in
+            entry.appendVarint(field: 1, value: 4242)
+            entry.appendMessage(field: 2) { reply in
+                reply.appendMessage(field: 17) { $0.appendString(field: 1, value: "Translated off main") }
+            }
+        }
+        let framedTranslate = BiliListenerPlaylistCodec.frame(translate.data)
+        let translateResult: (map: [Int: CommentContent], wasMainThread: Bool) =
+            try await BiliAPIClient.decodeCommentsGrpcResponse(framedTranslate) { payload in
+                (try BiliReplyTranslateCodec.decodeResponse(payload), Thread.isMainThread)
+            }
+        XCTAssertFalse(translateResult.wasMainThread)
+        XCTAssertEqual(translateResult.map[4242]?.message, "Translated off main")
+    }
+
+    @MainActor
+    func testDiskCacheAsyncLoadStoreAndClearOffMainActor() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("api-disk-async-tests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let cache = BiliAPIResponseDiskCache(directoryURL: directory, capacityBytes: 8 * 1024 * 1024)
+        let start = Date(timeIntervalSince1970: 5_000)
+        let payload = Data(#"{"code":0,"data":{"bvid":"BV1async"}}"#.utf8)
+
+        cache.store(payload, for: "brief-key", policy: .brief, now: start)
+        cache.store(payload, for: "detail-key", policy: .detail, now: start)
+
+        // Serial ioQueue guarantees loadAsync observes the preceding store without waitForPendingWrites().
+        let briefHit = await cache.loadAsync(for: "brief-key", allowingStale: true, now: start)
+        XCTAssertNil(briefHit)
+
+        let freshHit = try XCTUnwrap(
+            await cache.loadAsync(for: "detail-key", allowingStale: false, now: start.addingTimeInterval(60)))
+        XCTAssertEqual(freshHit.data, payload)
+        XCTAssertTrue(freshHit.isFresh)
+
+        let staleRejected = await cache.loadAsync(
+            for: "detail-key", allowingStale: false, now: start.addingTimeInterval(400))
+        XCTAssertNil(staleRejected)
+
+        let staleHit = try XCTUnwrap(
+            await cache.loadAsync(for: "detail-key", allowingStale: true, now: start.addingTimeInterval(400)))
+        XCTAssertEqual(staleHit.data, payload)
+        XCTAssertFalse(staleHit.isFresh)
+
+        let expiredHit = await cache.loadAsync(
+            for: "detail-key", allowingStale: true, now: start.addingTimeInterval(4_000))
+        XCTAssertNil(expiredHit)
+        XCTAssertEqual(cache.currentDiskUsage, 0)
+
+        cache.store(payload, for: "clear-key", policy: .detail, now: start)
+        let reloaded = await Task.detached(priority: .userInitiated) {
+            await cache.loadAsync(for: "clear-key", allowingStale: false, now: start.addingTimeInterval(10))
+        }.value
+        XCTAssertEqual(reloaded?.data, payload)
+
+        await cache.clear()
+        XCTAssertEqual(cache.currentDiskUsage, 0)
+        let afterClear = await cache.loadAsync(for: "clear-key", allowingStale: true, now: start)
+        XCTAssertNil(afterClear)
+    }
+
+    @MainActor
+    func testAccountMessagePayloadDecoderSinglePassAndOffMain() async throws {
+        let systemJSON = Data(
+            #"{"code":0,"data":[{"id":11,"cursor":9001,"title":"系统通知","content":"{\"content\":\"测试内容\"}","time_at":"2026-11-25 12:34:56"},{"id":10,"cursor":9000,"title":"旧通知","content":"普通文本","time_at":"2026-11-25 12:00:00"}]}"#
+                .utf8)
+        let systemResult: (decoded: AccountMessagePayloadDecoder.SystemPageDecodeResult, wasMainThread: Bool) =
+            try await AccountMessagePayloadDecoder.decodeOffMain(systemJSON) { data in
+                (try AccountMessagePayloadDecoder.systemPageWithNewestCursor(from: data, pageSize: 20), Thread.isMainThread)
+            }
+        XCTAssertFalse(systemResult.wasMainThread)
+        XCTAssertEqual(systemResult.decoded.newestCursor, 9001)
+        XCTAssertEqual(systemResult.decoded.page.items.count, 2)
+        XCTAssertEqual(systemResult.decoded.page.items.first?.body, "测试内容")
+        XCTAssertEqual(systemResult.decoded.page.nextCursor?.id, 9000)
+
+        let sessionJSON = Data(
+            #"{"code":0,"data":{"session_list":[{"talker_id":123,"unread_count":2,"top_ts":10,"is_dnd":1,"session_ts":1700000000,"last_msg":{"sender_uid":123,"msg_type":1,"msg_seqno":55,"timestamp":1700000000,"content":"{\"content\":\"你好\"}"}},{"talker_id":456,"unread_count":0,"account_info":{"name":"内置昵称","pic_url":"https://i0.hdslb.com/a.jpg"},"last_msg":{"sender_uid":999,"msg_type":1,"msg_seqno":66,"timestamp":1700000100,"content":"{\"content\":\"收到\"}"}}]}}"#
+                .utf8)
+        let preparedResult: (prepared: AccountMessagePayloadDecoder.PreparedPrivateMessageSessions, wasMainThread: Bool) =
+            try await AccountMessagePayloadDecoder.decodeOffMain(sessionJSON) { data in
+                (
+                    try AccountMessagePayloadDecoder.preparePrivateMessageSessions(from: data, currentUserMID: 999),
+                    Thread.isMainThread
+                )
+            }
+        XCTAssertFalse(preparedResult.wasMainThread)
+        XCTAssertEqual(preparedResult.prepared.talkerIDs, [123, 456])
+        let hydrated = preparedResult.prepared.applyingActors([
+            123: AccountMessageActor(mid: 123, name: "远端卡片", avatarURLString: "https://i0.hdslb.com/b.jpg"),
+        ])
+        XCTAssertEqual(hydrated.count, 2)
+        XCTAssertEqual(hydrated[0].actor.name, "远端卡片")
+        XCTAssertEqual(hydrated[0].preview, "你好")
+        XCTAssertTrue(hydrated[0].isPinned)
+        XCTAssertTrue(hydrated[0].isMuted)
+        XCTAssertEqual(hydrated[1].actor.name, "内置昵称")
+        XCTAssertEqual(hydrated[1].preview, "我：收到")
+    }
 }

@@ -859,7 +859,7 @@ nonisolated extension BiliAPIClient {
                 return decoded
             }
             if usesPersistentDiskCache, BiliAPIResponseDiskCache.shouldPersist(policy: responseCachePolicy),
-                let diskEntry = BiliAPIResponseDiskCache.shared.load(for: responseCacheKey, allowingStale: true),
+                let diskEntry = await BiliAPIResponseDiskCache.shared.loadAsync(for: responseCacheKey, allowingStale: true),
                 let decoded: T = try? await Self.decode(diskEntry.data, priority: priority) {
                 let now = Date()
                 let remaining = diskEntry.remainingPolicy(cappedBy: responseCachePolicy, at: now)
@@ -903,7 +903,7 @@ nonisolated extension BiliAPIClient {
                     let decoded: T = try? await Self.decode(staleData, priority: priority)
                 { return decoded }
                 if usesPersistentDiskCache, BiliAPIResponseDiskCache.shouldPersist(policy: responseCachePolicy),
-                    let diskEntry = BiliAPIResponseDiskCache.shared.load(for: responseCacheKey, allowingStale: true),
+                    let diskEntry = await BiliAPIResponseDiskCache.shared.loadAsync(for: responseCacheKey, allowingStale: true),
                     let decoded: T = try? await Self.decode(diskEntry.data, priority: priority)
                 { return decoded }
             }
