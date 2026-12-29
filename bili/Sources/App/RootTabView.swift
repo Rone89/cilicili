@@ -307,6 +307,8 @@ struct RootTabView: View {
             ).environment(
                 \.defaultHomePageOption, rootSettings.defaultHomePageOption
             ).environment(
+                \.homePageSwipeSwitchEnabled, rootSettings.homePageSwipeSwitchEnabled
+            ).environment(
                 \.homeTopBarActions, resolvedHomeTopBarActions
             ).environment(
                 \.portraitFeedHomeSwitcherActions,

@@ -120,6 +120,7 @@ extension LibraryStore {
     static let visibleRootTabsKey = "cc.bili.display.visibleRootTabs.v1"
     static let visibleHomePageOptionsKey = "cc.bili.home.visiblePageOptions.v1"
     static let defaultHomePageOptionKey = "cc.bili.home.defaultPageOption.v1"
+    nonisolated static let homePageSwipeSwitchEnabledKey = "cc.bili.home.pageSwipeSwitchEnabled.v1"
     static let dailyPicksPerRegionCountKey = "cc.bili.dailyPicks.itemsPerRegion.v1"
     static let dailyPicksRecommendationStyleKey = "cc.bili.dailyPicks.recommendationStyle.v1"
     static let visibleDynamicFeedKindsKey = "cc.bili.display.visibleDynamicFeedKinds.v1"
@@ -291,6 +292,7 @@ extension LibraryStore {
     nonisolated static let defaultPortraitFeedStreamSourcePreference: PortraitFeedStreamSourcePreference = .story
     nonisolated static let defaultDynamicFeedLayoutMode: DynamicFeedLayoutMode = .uniformGrid
     nonisolated static let defaultHomeFeedLayout: HomeFeedLayout = .doubleColumn
+    nonisolated static let defaultHomePageSwipeSwitchEnabled = true
     nonisolated static let defaultHomeVideoPlaybackMode: HomeVideoPlaybackMode = .automatic
     nonisolated static let defaultNativePullRefreshSensitivity: NativePullRefreshSensitivity = .defaultValue
     nonisolated static let defaultPortraitFeedControlsPinned = true

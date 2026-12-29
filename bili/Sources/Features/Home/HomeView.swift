@@ -1,5 +1,8 @@
+import Combine
+import CoreGraphics
 import Foundation
 import SwiftUI
+import UIKit
 
 /// Customizable options shown in the Home top-left switcher menu and selectable as the default launch page.
 nonisolated enum HomePageOption: String, CaseIterable, Hashable, Identifiable, Codable, Sendable {
@@ -242,6 +245,465 @@ nonisolated enum HomeTopBannerPresentationPolicy {
     }
 }
 
+nonisolated enum HomePageSwipeNavigationPolicy {
+    static let horizontalAxisBias: CGFloat = 1.35
+    static let dragDampingFactor: CGFloat = 0.42
+    static let maxInteractiveDragOffset: CGFloat = 128
+    static let commitDistanceFraction: CGFloat = 0.20
+    static let minimumCommitDistance: CGFloat = 56
+    static let commitVelocityThreshold: CGFloat = 360
+    static let minimumFlickTranslation: CGFloat = 18
+    static let cancelOppositeVelocityThreshold: CGFloat = 180
+    static let incomingSlideOffset: CGFloat = 44
+    static let duoVerticalRailTouchClearance: CGFloat = 76
+
+    /// Ordered inline Home tab pages matching the user's configured order in `首页自定义` (excluding modal `视频流`).
+    static func orderedPages(from visibleOptions: [HomePageOption]) -> [HomePageSelection] {
+        HomePageOption.normalizedVisibleOptions(visibleOptions.map(\.rawValue)).compactMap(\.asPageSelection)
+    }
+
+    static func isSwipeActive(
+        isEnabled: Bool,
+        isDetailPathEmpty: Bool,
+        orderedPages: [HomePageSelection]
+    ) -> Bool {
+        isEnabled && isDetailPathEmpty && orderedPages.count > 1
+    }
+
+    static func targetPage(
+        from current: HomePageSelection,
+        in orderedPages: [HomePageSelection],
+        velocity: CGPoint,
+        translation: CGPoint
+    ) -> HomePageSelection? {
+        let useVelocity = abs(velocity.x) > 1 || abs(velocity.y) > 1
+        let dx = useVelocity ? velocity.x : translation.x
+        let dy = useVelocity ? velocity.y : translation.y
+        guard abs(dx) > abs(dy) * horizontalAxisBias,
+            let index = orderedPages.firstIndex(of: current)
+        else { return nil }
+        if dx < 0 {
+            return index + 1 < orderedPages.count ? orderedPages[index + 1] : nil
+        }
+        if dx > 0 {
+            return index > 0 ? orderedPages[index - 1] : nil
+        }
+        return nil
+    }
+
+    static func isMovingToNext(
+        from current: HomePageSelection,
+        to target: HomePageSelection,
+        in orderedPages: [HomePageSelection]
+    ) -> Bool {
+        guard let currentIndex = orderedPages.firstIndex(of: current),
+            let targetIndex = orderedPages.firstIndex(of: target)
+        else { return true }
+        return targetIndex > currentIndex
+    }
+
+    static func interactiveDragOffset(
+        for rawTranslationX: CGFloat,
+        movingToNext: Bool,
+        containerWidth: CGFloat
+    ) -> CGFloat {
+        let directional = movingToNext ? min(0, rawTranslationX) : max(0, rawTranslationX)
+        let maxTravel = min(max(containerWidth, 1) * 0.34, maxInteractiveDragOffset)
+        let damped = directional * dragDampingFactor
+        return min(max(damped, -maxTravel), maxTravel)
+    }
+
+    static func shouldCommitSwitch(
+        movingToNext: Bool,
+        translationX: CGFloat,
+        velocityX: CGFloat,
+        containerWidth: CGFloat
+    ) -> Bool {
+        let distanceThreshold = max(minimumCommitDistance, max(containerWidth, 1) * commitDistanceFraction)
+        if movingToNext {
+            if velocityX >= cancelOppositeVelocityThreshold { return false }
+            if velocityX <= -commitVelocityThreshold, translationX <= -minimumFlickTranslation { return true }
+            return translationX <= -distanceThreshold
+        }
+        if velocityX <= -cancelOppositeVelocityThreshold { return false }
+        if velocityX >= commitVelocityThreshold, translationX >= minimumFlickTranslation { return true }
+        return translationX >= distanceThreshold
+    }
+}
+
+@MainActor final class HomePageSwipeDriver: ObservableObject {
+    @Published private(set) var offsetX: CGFloat = 0
+    @Published private(set) var contentOpacity: Double = 1
+    private(set) var pendingCommittedSelection: HomePageSelection?
+
+    func resolvedCurrentSelection(reported: HomePageSelection) -> HomePageSelection {
+        if pendingCommittedSelection == reported {
+            pendingCommittedSelection = nil
+            return reported
+        }
+        return pendingCommittedSelection ?? reported
+    }
+
+    func syncReportedSelection(_ reported: HomePageSelection) {
+        if pendingCommittedSelection == reported {
+            pendingCommittedSelection = nil
+        }
+    }
+
+    func recordCommittedSelection(_ selection: HomePageSelection) {
+        pendingCommittedSelection = selection
+    }
+
+    func updateInteractiveDrag(offsetX nextOffset: CGFloat, reduceMotion: Bool) {
+        guard !reduceMotion else {
+            resetImmediately()
+            return
+        }
+        let nextOpacity = max(0.88, 1.0 - Double(abs(nextOffset)) / 900.0)
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            if offsetX != nextOffset { offsetX = nextOffset }
+            if abs(contentOpacity - nextOpacity) > 0.002 { contentOpacity = nextOpacity }
+        }
+    }
+
+    func cancelInteractiveDrag(reduceMotion: Bool) {
+        guard !reduceMotion else {
+            resetImmediately()
+            return
+        }
+        withAnimation(.spring(duration: 0.22, bounce: 0.0)) {
+            offsetX = 0
+            contentOpacity = 1
+        }
+    }
+
+    func commitSwitch(
+        to target: HomePageSelection,
+        movingToNext: Bool,
+        reduceMotion: Bool,
+        onSelect: (HomePageSelection) -> Void
+    ) {
+        pendingCommittedSelection = target
+        Haptics.light()
+        if reduceMotion {
+            resetImmediately()
+            onSelect(target)
+            return
+        }
+        let incomingStartOffset =
+            movingToNext
+            ? HomePageSwipeNavigationPolicy.incomingSlideOffset
+            : -HomePageSwipeNavigationPolicy.incomingSlideOffset
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            offsetX = incomingStartOffset
+            contentOpacity = 0.78
+        }
+        onSelect(target)
+        withAnimation(.spring(duration: 0.24, bounce: 0.0)) {
+            offsetX = 0
+            contentOpacity = 1
+        }
+    }
+
+    func resetImmediately() {
+        guard offsetX != 0 || contentOpacity != 1 else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            offsetX = 0
+            contentOpacity = 1
+        }
+    }
+}
+
+private struct HomePageSwipeModifier: ViewModifier {
+    @ObservedObject var driver: HomePageSwipeDriver
+    let isSwipeActive: Bool
+    let currentSelection: HomePageSelection
+    let orderedPages: [HomePageSelection]
+    let usesDuoVerticalBar: Bool
+    let reduceMotion: Bool
+    let onSelect: (HomePageSelection) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: driver.offsetX)
+            .opacity(driver.contentOpacity)
+            .background(
+                HomePageSwipeGestureInstaller(
+                    driver: driver,
+                    isSwipeActive: isSwipeActive,
+                    currentSelection: currentSelection,
+                    orderedPages: orderedPages,
+                    usesDuoVerticalBar: usesDuoVerticalBar,
+                    reduceMotion: reduceMotion,
+                    onSelect: onSelect)
+            )
+    }
+}
+
+private struct HomePageSwipeGestureInstaller: UIViewRepresentable {
+    let driver: HomePageSwipeDriver
+    let isSwipeActive: Bool
+    let currentSelection: HomePageSelection
+    let orderedPages: [HomePageSelection]
+    let usesDuoVerticalBar: Bool
+    let reduceMotion: Bool
+    let onSelect: (HomePageSelection) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.onWindowChange = { [weak coordinator = context.coordinator, weak view] in
+            guard let coordinator, let view else { return }
+            coordinator.attachOrDetachIfNeeded(from: view)
+        }
+        return view
+    }
+
+    func updateUIView(_ uiView: ProbeView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.driver.syncReportedSelection(currentSelection)
+        context.coordinator.attachOrDetachIfNeeded(from: uiView)
+        context.coordinator.syncEnabledState()
+    }
+
+    static func dismantleUIView(_ uiView: ProbeView, coordinator: Coordinator) {
+        uiView.onWindowChange = nil
+        coordinator.detach()
+    }
+
+    final class ProbeView: UIView {
+        var onWindowChange: (() -> Void)?
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+        }
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            onWindowChange?()
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        private struct DragSession {
+            let targetSelection: HomePageSelection
+            let movingToNext: Bool
+        }
+
+        var parent: HomePageSwipeGestureInstaller
+        var driver: HomePageSwipeDriver { parent.driver }
+        private weak var attachedHostView: UIView?
+        private weak var hostViewController: UIViewController?
+        private lazy var panGesture: UIPanGestureRecognizer = {
+            let gesture = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+            gesture.maximumNumberOfTouches = 1
+            gesture.cancelsTouchesInView = true
+            gesture.delegate = self
+            return gesture
+        }()
+        private var activeDragSession: DragSession?
+
+        init(parent: HomePageSwipeGestureInstaller) {
+            self.parent = parent
+            super.init()
+        }
+
+        func attachOrDetachIfNeeded(from probeView: UIView) {
+            guard probeView.window != nil,
+                let hostVC = Self.resolveNavigationChildViewController(from: probeView),
+                let hostView = hostVC.view
+            else {
+                detach()
+                return
+            }
+            hostViewController = hostVC
+            if attachedHostView !== hostView {
+                detach()
+                hostView.addGestureRecognizer(panGesture)
+                attachedHostView = hostView
+            }
+            syncEnabledState()
+        }
+
+        func syncEnabledState() {
+            panGesture.isEnabled = parent.isSwipeActive
+            if !parent.isSwipeActive {
+                activeDragSession = nil
+                driver.resetImmediately()
+            }
+        }
+
+        func detach() {
+            activeDragSession = nil
+            if let attachedHostView {
+                attachedHostView.removeGestureRecognizer(panGesture)
+            }
+            attachedHostView = nil
+            hostViewController = nil
+            driver.resetImmediately()
+        }
+
+        private var isHostTopAndUnpresented: Bool {
+            guard let hostVC = hostViewController else { return false }
+            if let nav = hostVC.navigationController, nav.topViewController !== hostVC {
+                return false
+            }
+            if hostVC.presentedViewController != nil
+                || hostVC.navigationController?.presentedViewController != nil
+                || hostVC.tabBarController?.presentedViewController != nil
+            {
+                return false
+            }
+            return true
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard parent.isSwipeActive, isHostTopAndUnpresented, let hostView = attachedHostView else {
+                return false
+            }
+            if parent.usesDuoVerticalBar {
+                let loc = touch.location(in: hostView)
+                if loc.x >= hostView.bounds.width - HomePageSwipeNavigationPolicy.duoVerticalRailTouchClearance {
+                    return false
+                }
+            }
+            var current: UIView? = touch.view
+            while let view = current, view !== hostView {
+                if view is UINavigationBar || view is UITabBar || view is UIToolbar {
+                    return false
+                }
+                if view is UISegmentedControl || view is UISlider || view is UISwitch
+                    || view is UITextField || view is UITextView
+                {
+                    return false
+                }
+                if let scrollView = view as? UIScrollView, scrollView.isScrollEnabled,
+                    scrollView.contentSize.width > scrollView.bounds.width + 2 || scrollView.alwaysBounceHorizontal
+                {
+                    return false
+                }
+                current = view.superview
+            }
+            return true
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard gestureRecognizer === panGesture,
+                parent.isSwipeActive,
+                isHostTopAndUnpresented,
+                let hostView = attachedHostView
+            else { return false }
+            let velocity = panGesture.velocity(in: hostView)
+            let translation = panGesture.translation(in: hostView)
+            let effectiveCurrent = driver.resolvedCurrentSelection(reported: parent.currentSelection)
+            return HomePageSwipeNavigationPolicy.targetPage(
+                from: effectiveCurrent,
+                in: parent.orderedPages,
+                velocity: velocity,
+                translation: translation) != nil
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            false
+        }
+
+        @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+            guard let hostView = attachedHostView else { return }
+            let containerWidth = max(hostView.bounds.width, 1)
+            let translation = gesture.translation(in: hostView)
+            let velocity = gesture.velocity(in: hostView)
+
+            switch gesture.state {
+            case .began:
+                let effectiveCurrent = driver.resolvedCurrentSelection(reported: parent.currentSelection)
+                guard
+                    let target = HomePageSwipeNavigationPolicy.targetPage(
+                        from: effectiveCurrent,
+                        in: parent.orderedPages,
+                        velocity: velocity,
+                        translation: translation)
+                else {
+                    activeDragSession = nil
+                    driver.resetImmediately()
+                    return
+                }
+                let movingToNext = HomePageSwipeNavigationPolicy.isMovingToNext(
+                    from: effectiveCurrent, to: target, in: parent.orderedPages)
+                activeDragSession = DragSession(targetSelection: target, movingToNext: movingToNext)
+                let offset = HomePageSwipeNavigationPolicy.interactiveDragOffset(
+                    for: translation.x, movingToNext: movingToNext, containerWidth: containerWidth)
+                driver.updateInteractiveDrag(offsetX: offset, reduceMotion: parent.reduceMotion)
+
+            case .changed:
+                guard let session = activeDragSession else { return }
+                let offset = HomePageSwipeNavigationPolicy.interactiveDragOffset(
+                    for: translation.x, movingToNext: session.movingToNext, containerWidth: containerWidth)
+                driver.updateInteractiveDrag(offsetX: offset, reduceMotion: parent.reduceMotion)
+
+            case .ended:
+                guard let session = activeDragSession else {
+                    driver.cancelInteractiveDrag(reduceMotion: parent.reduceMotion)
+                    return
+                }
+                activeDragSession = nil
+                let shouldCommit =
+                    parent.isSwipeActive
+                    && isHostTopAndUnpresented
+                    && parent.orderedPages.contains(session.targetSelection)
+                    && HomePageSwipeNavigationPolicy.shouldCommitSwitch(
+                        movingToNext: session.movingToNext,
+                        translationX: translation.x,
+                        velocityX: velocity.x,
+                        containerWidth: containerWidth)
+                if shouldCommit {
+                    driver.commitSwitch(
+                        to: session.targetSelection,
+                        movingToNext: session.movingToNext,
+                        reduceMotion: parent.reduceMotion,
+                        onSelect: parent.onSelect)
+                } else {
+                    driver.cancelInteractiveDrag(reduceMotion: parent.reduceMotion)
+                }
+
+            case .cancelled, .failed:
+                activeDragSession = nil
+                driver.cancelInteractiveDrag(reduceMotion: parent.reduceMotion)
+
+            default:
+                break
+            }
+        }
+
+        private static func resolveNavigationChildViewController(from startView: UIView) -> UIViewController? {
+            var responder: UIResponder? = startView
+            var firstVC: UIViewController?
+            while let current = responder {
+                if let vc = current as? UIViewController {
+                    if firstVC == nil { firstVC = vc }
+                    if vc.parent is UINavigationController {
+                        return vc
+                    }
+                }
+                responder = current.next
+            }
+            return firstVC
+        }
+    }
+}
+
 nonisolated enum HomeFeedMode: String, CaseIterable, Hashable, Identifiable, Sendable {
     case recommend, popular
     var id: String { rawValue }
@@ -299,11 +761,13 @@ struct HomeFeedLaunchConfiguration {
 }
 
 struct HomeView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.homeTopBarActions) private var topBarActions
     @Environment(\.visibleRootTabs) private var visibleRootTabs
     @Environment(\.hiddenRootMenuPages) private var hiddenRootMenuPages
     @Environment(\.visibleHomePageOptions) private var visibleHomePageOptions
     @Environment(\.defaultHomePageOption) private var defaultHomePageOption
+    @Environment(\.homePageSwipeSwitchEnabled) private var homePageSwipeSwitchEnabled
     @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
     @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
     let launchConfiguration: HomeFeedLaunchConfiguration
@@ -314,6 +778,7 @@ struct HomeView: View {
     @StateObject private var titleState = FeedChromeTitleState()
     @StateObject private var liveFeedHolder = LiveViewModelHolder()
     @StateObject private var dailyPicksHolder = DailyPicksViewModelHolder()
+    @StateObject private var pageSwipeDriver = HomePageSwipeDriver()
     init(
         viewModel: HomeViewModel, detailPath: Binding<NavigationPath>, pageSelection: Binding<HomePageSelection>,
         actionStore: HomeFeedScreenActionStore, launchConfiguration: HomeFeedLaunchConfiguration
@@ -336,6 +801,11 @@ struct HomeView: View {
             isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay, usesDuoVerticalBar: usesDuoVerticalBar)
         let duoOverlayMenuOptions = HomePageOption.homeMenuOptions(
             from: visibleHomePageOptions, allowsPortraitStream: launchConfiguration.onOpenPortraitStream != nil)
+        let orderedSwipePages = HomePageSwipeNavigationPolicy.orderedPages(from: visibleHomePageOptions)
+        let isPageSwipeActive = HomePageSwipeNavigationPolicy.isSwipeActive(
+            isEnabled: homePageSwipeSwitchEnabled,
+            isDetailPathEmpty: detailPath.isEmpty,
+            orderedPages: orderedSwipePages)
         Group {
             switch pageSelection {
             case .live:
@@ -349,7 +819,18 @@ struct HomeView: View {
                     viewModel: viewModel, detailPath: $detailPath, actionStore: actionStore,
                     launchConfiguration: launchConfiguration)
             }
-        }.environment(\.feedChromeTitleState, titleState).contentMargins(.top, 12, for: .scrollContent)
+        }
+        .modifier(
+            HomePageSwipeModifier(
+                driver: pageSwipeDriver,
+                isSwipeActive: isPageSwipeActive,
+                currentSelection: activeSelection,
+                orderedPages: orderedSwipePages,
+                usesDuoVerticalBar: usesDuoVerticalBar,
+                reduceMotion: reduceMotion,
+                onSelect: selectPage)
+        )
+        .environment(\.feedChromeTitleState, titleState).contentMargins(.top, 12, for: .scrollContent)
             .safeAreaPadding(
                 .top,
                 (usesDuoVerticalBar && !usesDuoVerticalInnerOverlay)
@@ -409,6 +890,7 @@ struct HomeView: View {
             }
     }
     private func selectPage(_ selection: HomePageSelection) {
+        pageSwipeDriver.recordCommittedSelection(selection)
         pageSelection = selection
         if case .feed(let mode) = selection {
             actionStore.mode.switchMode(

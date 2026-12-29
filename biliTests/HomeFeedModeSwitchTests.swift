@@ -282,4 +282,111 @@ final class HomeFeedModeSwitchTests: XCTestCase {
             RootDefaultPortraitStreamTabPolicy.homeMenuRootPages(hostTab: .home, hiddenPages: [.mine]),
             [.mine])
     }
+
+    @MainActor func testHomePageSwipeSwitchDefaultsToOnPersistsAndFollowsCustomOrder() {
+        let suiteName = "cc.bili.tests.homeSwipe.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = LibraryStore(userDefaults: defaults)
+        XCTAssertTrue(store.homePageSwipeSwitchEnabled)
+        XCTAssertTrue(SettingsBackupKeyFilter.isEligibleKey(LibraryStore.homePageSwipeSwitchEnabledKey))
+
+        store.setHomePageSwipeSwitchEnabled(false)
+        XCTAssertFalse(store.homePageSwipeSwitchEnabled)
+
+        let reloaded = LibraryStore(userDefaults: defaults)
+        XCTAssertFalse(reloaded.homePageSwipeSwitchEnabled)
+
+        reloaded.setHomePageSwipeSwitchEnabled(true)
+        XCTAssertTrue(LibraryStore(userDefaults: defaults).homePageSwipeSwitchEnabled)
+
+        // Default inline tab order excludes modal portraitStream.
+        let defaultPages = HomePageSwipeNavigationPolicy.orderedPages(from: HomePageOption.defaultOrder)
+        XCTAssertEqual(defaultPages, [.feed(.recommend), .dailyPicks, .feed(.popular), .live])
+
+        // Reordered / hidden options are respected.
+        let customPages = HomePageSwipeNavigationPolicy.orderedPages(from: [.live, .portraitStream, .recommend])
+        XCTAssertEqual(customPages, [.live, .feed(.recommend)])
+
+        XCTAssertTrue(
+            HomePageSwipeNavigationPolicy.isSwipeActive(
+                isEnabled: true, isDetailPathEmpty: true, orderedPages: defaultPages))
+        XCTAssertFalse(
+            HomePageSwipeNavigationPolicy.isSwipeActive(
+                isEnabled: false, isDetailPathEmpty: true, orderedPages: defaultPages))
+        XCTAssertFalse(
+            HomePageSwipeNavigationPolicy.isSwipeActive(
+                isEnabled: true, isDetailPathEmpty: false, orderedPages: defaultPages))
+        XCTAssertFalse(
+            HomePageSwipeNavigationPolicy.isSwipeActive(
+                isEnabled: true, isDetailPathEmpty: true, orderedPages: [.feed(.recommend)]))
+    }
+
+    @MainActor func testHomePageSwipePolicyDirectionBoundariesCommitAndRapidDriverState() {
+        let pages: [HomePageSelection] = [.feed(.recommend), .dailyPicks, .feed(.popular), .live]
+
+        // Left swipe advances forward; right swipe goes backward.
+        XCTAssertEqual(
+            HomePageSwipeNavigationPolicy.targetPage(
+                from: .feed(.recommend), in: pages,
+                velocity: CGPoint(x: -420, y: 40), translation: CGPoint(x: -32, y: 3)),
+            .dailyPicks)
+        XCTAssertEqual(
+            HomePageSwipeNavigationPolicy.targetPage(
+                from: .dailyPicks, in: pages,
+                velocity: CGPoint(x: -300, y: 20), translation: CGPoint(x: -40, y: 4)),
+            .feed(.popular))
+        XCTAssertEqual(
+            HomePageSwipeNavigationPolicy.targetPage(
+                from: .dailyPicks, in: pages,
+                velocity: CGPoint(x: 320, y: -15), translation: CGPoint(x: 40, y: -3)),
+            .feed(.recommend))
+
+        // First/last boundaries and vertical/diagonal drags return nil so vertical scroll never stalls.
+        XCTAssertNil(
+            HomePageSwipeNavigationPolicy.targetPage(
+                from: .feed(.recommend), in: pages,
+                velocity: CGPoint(x: 450, y: 0), translation: CGPoint(x: 60, y: 0)))
+        XCTAssertNil(
+            HomePageSwipeNavigationPolicy.targetPage(
+                from: .live, in: pages,
+                velocity: CGPoint(x: -450, y: 0), translation: CGPoint(x: -60, y: 0)))
+        XCTAssertNil(
+            HomePageSwipeNavigationPolicy.targetPage(
+                from: .dailyPicks, in: pages,
+                velocity: CGPoint(x: -220, y: 200), translation: CGPoint(x: -30, y: 28)))
+
+        // Damped drag clamping & commit rules.
+        XCTAssertLessThan(
+            HomePageSwipeNavigationPolicy.interactiveDragOffset(
+                for: -100, movingToNext: true, containerWidth: 390),
+            0)
+        XCTAssertEqual(
+            HomePageSwipeNavigationPolicy.interactiveDragOffset(
+                for: 60, movingToNext: true, containerWidth: 390),
+            0)
+        XCTAssertTrue(
+            HomePageSwipeNavigationPolicy.shouldCommitSwitch(
+                movingToNext: true, translationX: -90, velocityX: -60, containerWidth: 390))
+        XCTAssertTrue(
+            HomePageSwipeNavigationPolicy.shouldCommitSwitch(
+                movingToNext: true, translationX: -24, velocityX: -460, containerWidth: 390))
+        XCTAssertFalse(
+            HomePageSwipeNavigationPolicy.shouldCommitSwitch(
+                movingToNext: true, translationX: -12, velocityX: -460, containerWidth: 390))
+        XCTAssertFalse(
+            HomePageSwipeNavigationPolicy.shouldCommitSwitch(
+                movingToNext: true, translationX: -110, velocityX: 240, containerWidth: 390))
+
+        // Driver keeps pending committed selection across rapid back-to-back swipes before async feed mode catches up.
+        let driver = HomePageSwipeDriver()
+        var selected: HomePageSelection = .dailyPicks
+        driver.commitSwitch(to: .feed(.popular), movingToNext: true, reduceMotion: true) { selected = $0 }
+        XCTAssertEqual(selected, .feed(.popular))
+        XCTAssertEqual(driver.resolvedCurrentSelection(reported: .feed(.recommend)), .feed(.popular))
+        driver.syncReportedSelection(.feed(.popular))
+        XCTAssertNil(driver.pendingCommittedSelection)
+    }
 }

@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1334`，`origin/main` 同步至 Build `1328` `c040dcd6`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1335`，`origin/main` 同步至 Build `1328` `c040dcd6`）
 - **最新已发布版本**：`2.3.1`（Build `1324`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.1
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
+
+### 首页各标签页左右滑动切换功能（2026-12-29，2.3.1 Build 1335 · 本地 `main`）
+- **分支与基线**　在 `main`（接续 `f9f36c6d`）新增默认开启的首页各标签页左右滑切换功能并完成编译验证，6 项构建配置同步递进至 `2.3.1`（Build `1335`），保持本地未推送。
+- **已实现**　① **默认开启设置项、备份与搜索索引**（`LibraryStore+Keys.swift`、`LibraryStore+AppearanceAndLayout.swift`、`LibraryStore+Persistence.swift`、`SettingsBackupService.swift`、`RootTabView.swift`、`MineSettingsViews.swift`、`MineView.swift`）：新增 `homePageSwipeSwitchEnabled`（持久化键 `cc.bili.home.pageSwipeSwitchEnabled.v1`，**默认开启**，自动纳入设置备份并通过 `EnvironmentValues.homePageSwipeSwitchEnabled` 实时下发），在「设置 → 首页、动态与搜索 → 首页」新增「左右滑切换首页标签」开关并接入设置搜索目录；② **手势方向仲裁、自定义顺序对齐与零侵入动画驱动**（`bili/Sources/Features/Home/HomeView.swift`）：新增纯策略 `HomePageSwipeNavigationPolicy`、`HomePageSwipeDriver`、`HomePageSwipeModifier` 与 `HomePageSwipeGestureInstaller`——按用户在「首页自定义」中配置的可见内联标签页顺序（默认 `推荐 ↔ 每日必看 ↔ 热门 ↔ 直播`，自动排除独立模态的 `视频流` 并支持任意重排/隐藏）进行左右滑切换；手势仅在开关开启、内联页 ≥ 2 个、位于导航栈顶（`detailPath.isEmpty` 且无压栈或弹窗）时激活，通过水平方向偏置（`1.35x`）严格让渡纵向滚动、下拉刷新与底部 TabBar 自动收起，自动避开导航栏/分段控件/横向 `UIScrollView`/Duo 右侧竖栏并通过 `cancelsTouchesInView` 取消卡片误点，以独立 `ViewModifier` 驱动 120Hz 阻尼跟手与切页弹簧过渡（尊重「减弱动态效果」且不触发内容视图重绘，快速连续滑动由 `pendingCommittedSelection` 无缝衔接）；③ 在 `biliTests/HomeFeedModeSwitchTests.swift` 新增 `testHomePageSwipeSwitchDefaultsToOnPersistsAndFollowsCustomOrder` 与 `testHomePageSwipePolicyDirectionBoundariesCommitAndRapidDriverState`。
+- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，改动文件 **0 新增告警 / 0 错误**），`git diff --check` 通过。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），尚未在模拟器运行单测，也尚未将 Build `1335` 安装至真机 `RCe2027` 或 `iPhone Duo` 模拟器（两者当前均为 Build `1334`）；待安装后实测首页推荐 / 每日必看 / 热门 / 直播间左右滑切换手感、卡片防误触及开关切换表现。
 
 ### 动态页「UP」滑到底部自动加载更多关注 UP（2026-12-29，2.3.1 Build 1334 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能提交 `cf5295a0`，接续 `ac986753`）实现动态「UP」工作台与分栏侧边栏下滑近底自动加载更多关注、编译验证与真机安装，6 项构建配置为 `2.3.1`（Build `1334`，纯真机安装不递增构建号），保持本地未推送。

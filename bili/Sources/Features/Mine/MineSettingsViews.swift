@@ -845,6 +845,12 @@ struct MineHomeSettingsSection: View {
                 let summary = "\(options.map(\.title).joined(separator: "、")) · 默认\(defaultOption.title)"
                 PlainSettingsNavigationRow(title: "首页自定义", subtitle: summary)
             }.accessibilityIdentifier("settings.home.customization.entry")
+            MineSettingsToggle(
+                "左右滑切换首页标签",
+                info: "开启后，在首页内容区可按「首页自定义」中的显示顺序左右滑动切换推荐、每日必看、热门、直播等页面。",
+                get: { libraryStore.homePageSwipeSwitchEnabled },
+                set: { libraryStore.setHomePageSwipeSwitchEnabled($0) }
+            ).accessibilityIdentifier("settings.home.pageSwipeSwitch")
             MineSettingsMenuPicker("首页布局", get: { displayedLayout }, set: { libraryStore.setHomeFeedLayout($0) }) {
                 ForEach(availableLayouts) { layout in Text(layout.title).tag(layout) }
             }
