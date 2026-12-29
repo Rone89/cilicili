@@ -358,45 +358,83 @@ final class HomeFeedModeSwitchTests: XCTestCase {
                 from: .dailyPicks, in: pages,
                 velocity: CGPoint(x: -220, y: 200), translation: CGPoint(x: -30, y: 28)))
 
-        // Damped drag clamping & commit rules.
-        XCTAssertLessThan(
-            HomePageSwipeNavigationPolicy.interactiveDragOffset(
-                for: -100, movingToNext: true, containerWidth: 390),
-            0)
+        // 1:1 side-by-side drag clamping, dual-page offset, and commit rules matching VideoDetailTabSwipeNavigationPolicy.
         XCTAssertEqual(
-            HomePageSwipeNavigationPolicy.interactiveDragOffset(
+            HomePageSwipeNavigationPolicy.adjacentPages(around: .feed(.recommend), in: pages),
+            [.dailyPicks])
+        XCTAssertEqual(
+            HomePageSwipeNavigationPolicy.adjacentPages(around: .dailyPicks, in: pages),
+            [.feed(.popular), .feed(.recommend)])
+        XCTAssertEqual(
+            HomePageSwipeNavigationPolicy.clampedDragOffset(
+                for: -120, movingToNext: true, containerWidth: 390),
+            -120, accuracy: 0.01)
+        XCTAssertEqual(
+            HomePageSwipeNavigationPolicy.clampedDragOffset(
                 for: 60, movingToNext: true, containerWidth: 390),
-            0)
+            0, accuracy: 0.01)
+        XCTAssertEqual(
+            HomePageSwipeNavigationPolicy.pageOffsetX(
+                isStartPage: true, movingToNext: true, dragOffset: -100, containerWidth: 390),
+            -100, accuracy: 0.01)
+        XCTAssertEqual(
+            HomePageSwipeNavigationPolicy.pageOffsetX(
+                isStartPage: false, movingToNext: true, dragOffset: -100, containerWidth: 390),
+            290, accuracy: 0.01)
         XCTAssertTrue(
             HomePageSwipeNavigationPolicy.shouldCommitSwitch(
-                movingToNext: true, translationX: -90, velocityX: -60, containerWidth: 390))
+                movingToNext: true, translationX: -100, velocityX: -60, containerWidth: 390))
         XCTAssertTrue(
-            HomePageSwipeNavigationPolicy.shouldCommitSwitch(
-                movingToNext: true, translationX: -24, velocityX: -460, containerWidth: 390))
-        XCTAssertFalse(
             HomePageSwipeNavigationPolicy.shouldCommitSwitch(
                 movingToNext: true, translationX: -12, velocityX: -460, containerWidth: 390))
         XCTAssertFalse(
             HomePageSwipeNavigationPolicy.shouldCommitSwitch(
-                movingToNext: true, translationX: -110, velocityX: 240, containerWidth: 390))
+                movingToNext: true, translationX: -140, velocityX: 240, containerWidth: 390))
 
-        // Driver keeps pending committed selection across rapid back-to-back swipes before async feed mode catches up,
-        // and drives UIView.transform directly without altering alpha (avoiding full-screen allowsGroupOpacity passes).
+        // Driver slides both live UIKit slideViews 1:1 side-by-side with zero alpha changes and hides inactive slots.
+        final class MockSlideSlot: HomePageSlideSlotControlling {
+            let slideView = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+            func applySteadyState(isActive: Bool) {
+                slideView.transform = .identity
+                slideView.isHidden = !isActive
+                slideView.isUserInteractionEnabled = isActive
+            }
+            func prepareForInteractiveTransition() {
+                slideView.isHidden = false
+                slideView.isUserInteractionEnabled = false
+            }
+            func primaryVerticalScrollView() -> UIScrollView? { nil }
+        }
         let driver = HomePageSwipeDriver()
-        let superview = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        let hostView = UIView(frame: superview.bounds)
-        superview.addSubview(hostView)
-        driver.beginInteractiveDrag(on: hostView, offsetX: -48, reduceMotion: false)
-        XCTAssertEqual(hostView.transform.tx, -48, accuracy: 0.01)
-        XCTAssertEqual(hostView.alpha, 1.0, accuracy: 0.001)
-        driver.resetImmediately(on: hostView)
-        XCTAssertEqual(hostView.transform, .identity)
+        let recSlot = MockSlideSlot()
+        let picksSlot = MockSlideSlot()
+        driver.registerSlot(recSlot, for: .feed(.recommend), isActive: true)
+        driver.registerSlot(picksSlot, for: .dailyPicks, isActive: false)
+        XCTAssertFalse(recSlot.slideView.isHidden)
+        XCTAssertTrue(picksSlot.slideView.isHidden)
+        XCTAssertTrue(driver.canAnimateInteractiveSwipe(from: .feed(.recommend), to: .dailyPicks))
 
-        var selected: HomePageSelection = .dailyPicks
-        driver.commitSwitch(to: .feed(.popular), movingToNext: true, reduceMotion: true) { selected = $0 }
-        XCTAssertEqual(selected, .feed(.popular))
-        XCTAssertEqual(driver.resolvedCurrentSelection(reported: .feed(.recommend)), .feed(.popular))
-        driver.syncReportedSelection(.feed(.popular))
+        driver.beginInteractiveDrag(from: .feed(.recommend), to: .dailyPicks, movingToNext: true, containerWidth: 390)
+        XCTAssertFalse(recSlot.slideView.isHidden)
+        XCTAssertFalse(picksSlot.slideView.isHidden)
+        XCTAssertEqual(recSlot.slideView.transform.tx, 0, accuracy: 0.01)
+        XCTAssertEqual(picksSlot.slideView.transform.tx, 390, accuracy: 0.01)
+
+        driver.updateInteractiveDrag(offset: -120, containerWidth: 390)
+        XCTAssertEqual(recSlot.slideView.transform.tx, -120, accuracy: 0.01)
+        XCTAssertEqual(picksSlot.slideView.transform.tx, 270, accuracy: 0.01)
+        XCTAssertEqual(recSlot.slideView.alpha, 1.0, accuracy: 0.001)
+        XCTAssertEqual(picksSlot.slideView.alpha, 1.0, accuracy: 0.001)
+
+        var selected: HomePageSelection = .feed(.recommend)
+        driver.finishInteractiveDrag(
+            shouldCommit: true, currentOffset: -120, velocityX: -500, containerWidth: 390, reduceMotion: true
+        ) { selected = .dailyPicks }
+        XCTAssertEqual(selected, .dailyPicks)
+        XCTAssertTrue(recSlot.slideView.isHidden)
+        XCTAssertFalse(picksSlot.slideView.isHidden)
+        XCTAssertEqual(picksSlot.slideView.transform, .identity)
+        driver.syncSteadyState(selectedPage: .dailyPicks)
         XCTAssertNil(driver.pendingCommittedSelection)
     }
 }
