@@ -128,6 +128,23 @@ nonisolated enum ResourceCacheCenter {
         await ProgressiveMediaSegmentCache.shared.clear()
         await VideoRangeCache.shared.clear()
     }
+    static func evictMemoryCachesForPressure() async {
+        await MainActor.run {
+            RemoteImageDisplayMemoryCache.shared.clear()
+            BiliEmoteMemoryCache.clear()
+        }
+        AvatarRemoteImageURLCache.clear()
+        BiliURLSessionFactory.clearAPIMemoryCache()
+        await RemoteImageCache.shared.clearMemoryCache(cancelInFlight: false)
+        await BiliAPIResponseMemoryCache.shared.clearMemoryOnly()
+        await ProgressiveMediaSegmentCache.shared.clear()
+        await DanmakuResourceCache.shared.evictMemoryForPressure()
+        await VideoRangeCache.shared.clearHotMemoryCache()
+        await PlayURLCache.shared.clearMemoryCache()
+        await VideoPreloadCenter.shared.evictMemoryCachesForPressure()
+        await HLSRenditionCache.shared.clearMemoryOnly()
+        await HLSBridgeRoutePlanCache.shared.clearMemoryOnly()
+    }
     static func clearAll() async {
         await clearPlayURL()
         await clearImages(includeDisk: true)

@@ -136,6 +136,32 @@ actor VideoPreloadCenter {
         bvidPlayInfoCache.removeAll()
         clearPlayURLTasksAndState()
     }
+    func evictMemoryCachesForPressure() {
+        let activeBVID: String? = {
+            guard let focused = focusedPlaybackBVID, let until = focusedPlaybackUntil, Date() < until else {
+                return nil
+            }
+            return focused
+        }()
+        if let activeBVID {
+            let prefix = "\(activeBVID)|"
+            playURLCache = playURLCache.filter { $0.key.hasPrefix(prefix) }
+            detailCache = detailCache.filter { $0.key == activeBVID }
+            relatedCache = relatedCache.filter { $0.key == activeBVID }
+            bvidPlayInfoCache = bvidPlayInfoCache.filter { $0.key.hasPrefix(prefix) }
+        } else {
+            playURLCache.removeAll()
+            detailCache.removeAll()
+            relatedCache.removeAll()
+            bvidPlayInfoCache.removeAll()
+        }
+        recentRelatedCandidates.removeAll(keepingCapacity: false)
+        relatedEarlyPlayURLPrefetchTraces.removeAll(keepingCapacity: false)
+        relatedStartupPackageWarmupTraces.removeAll(keepingCapacity: false)
+        mediaWarmupCache.removeAll(keepingCapacity: false)
+        cloudHistoryResults.removeAll(keepingCapacity: false)
+        pgcSeasonCache.removeAll(keepingCapacity: false)
+    }
     func clearPlayURLTasksAndState() {
         tasks.values.forEach { $0.cancel() }
         tasks.removeAll()

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import XCTest
 import os
@@ -401,5 +402,80 @@ final class P0PerformanceAndDiagnosticsTests: XCTestCase {
         XCTAssertEqual(store.standbySnapshot().totalConsumeAttempts, 0)
         XCTAssertNil(store.standbySnapshot().hitRatePercent)
         XCTAssertEqual(store.snapshotCounters().first { $0.surface == .history }?.totalAttempts, 0)
+    }
+
+    func testImageURLSessionDisablesDuplicateURLCacheAndMemoryPressureEvictsNonNSCacheMemory() async {
+        let imageConfig = BiliURLSessionFactory.makeImageConfiguration()
+        XCTAssertNil(imageConfig.urlCache, "图片请求应由 RemoteImageFastDiskCache 单点持久化，不再双写 URLCache")
+        XCTAssertEqual(imageConfig.requestCachePolicy, .reloadIgnoringLocalCacheData)
+        XCTAssertEqual(DanmakuGlyphRasterPolicy.singleInstanceCacheByteLimit, 32 * 1024 * 1024)
+
+        await BiliAPIResponseMemoryCache.shared.store(
+            Data("{\"code\":0}".utf8), for: "pressure-test-key", policy: .detail)
+        await ProgressiveMediaSegmentCache.shared.store(
+            ProgressiveMediaCacheResponse(
+                data: Data(repeating: 1, count: 1024), contentLength: 1024,
+                mimeType: "video/mp4", isByteRangeAccessSupported: true),
+            for: ProgressiveMediaCacheKey(url: "https://example.com/a.mp4", rangeHeader: "bytes=0-1023"))
+        await DanmakuResourceCache.shared.storeDanmaku(
+            [DanmakuItem(id: "p-1", time: 1, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "test")],
+            for: 999_999, segmentIndex: 1)
+
+        await ResourceCacheCenter.evictMemoryCachesForPressure()
+
+        let apiStats = await BiliAPIResponseMemoryCache.shared.statistics()
+        let progStats = await ProgressiveMediaSegmentCache.shared.statistics()
+        let dmStats = await DanmakuResourceCache.shared.statistics()
+        XCTAssertEqual(apiStats.count, 0)
+        XCTAssertEqual(progStats.entryCount, 0)
+        XCTAssertEqual(dmStats.danmakuSegmentCount, 0)
+    }
+
+    @MainActor func testMainThreadHangDiagnosticsStoreDeferredDiskLoadDoesNotBlockInitAndLoadsAsync() async {
+        let tempDir = URL.temporaryDirectory.appending(path: "HangDiagDeferred-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let fileURL = tempDir.appending(path: "reports.json")
+
+        let writer = MainThreadHangDiagnosticsStore(storageURL: fileURL)
+        writer.append([
+            HangDiagnosticRecord(
+                id: "hang-deferred-1", kind: .hang, recordedAt: Date(timeIntervalSince1970: 1_750_000_000),
+                appVersion: "2.3.1", buildNumber: "1339", osVersion: "iOS 27.0",
+                durationMilliseconds: 420, summary: "主线程阻塞 420ms", callStackPreview: "#0 bili +0x20")
+        ])
+
+        let deferred = MainThreadHangDiagnosticsStore(storageURL: fileURL, defersInitialDiskLoad: true)
+        XCTAssertTrue(deferred.records.isEmpty, "冷启动延迟加载模式初始化时不应同步阻塞主线程读盘")
+
+        deferred.loadFromDiskIfNeededAsync()
+        for _ in 0..<60 where deferred.records.isEmpty {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(deferred.records.first?.id, "hang-deferred-1")
+    }
+
+    @MainActor func testPlayerPerformanceStoreSuppressesObjectWillChangeWithoutLiveUIObservers() {
+        let store = PlayerPerformanceStore.shared
+        store.clear()
+        defer { store.clear() }
+
+        var willChangeCount = 0
+        var updatesCount = 0
+        let c1 = store.objectWillChange.sink { willChangeCount += 1 }
+        let c2 = store.updates.sink { _ in updatesCount += 1 }
+        defer {
+            c1.cancel()
+            c2.cancel()
+        }
+
+        store.record(.routeOpen, metricsID: "BV1PERF00001", title: "Quiet")
+        XCTAssertEqual(willChangeCount, 0, "无诊断界面订阅时不应广播 objectWillChange")
+        XCTAssertEqual(updatesCount, 1, "轻量级 updates 通道应照常投递给监控器")
+
+        store.beginLiveUIObservation()
+        defer { store.endLiveUIObservation() }
+        store.record(.playURLLoaded, metricsID: "BV1PERF00001", title: "Observed")
+        XCTAssertEqual(willChangeCount, 1, "存在活跃诊断页时应正常通知 SwiftUI 刷新")
+        XCTAssertEqual(updatesCount, 2)
     }
 }

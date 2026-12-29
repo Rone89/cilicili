@@ -168,15 +168,15 @@ private struct RootTabScrollToTopModifier: ViewModifier {
     @Environment(\.rootTabScrollRequest) private var request
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var position = ScrollPosition()
-    @State private var offset = Offset()
-    private final class Offset { var current: CGFloat = 0 }
+    @State private var scrollState = ScrollState()
+    private final class ScrollState { var isScrolledAwayFromTop = false }
     func body(content: Content) -> some View {
-        content.scrollPosition($position).onScrollGeometryChange(for: CGFloat.self) {
-            $0.contentOffset.y + $0.contentInsets.top
-        } action: { _, value in
-            offset.current = value
+        content.scrollPosition($position).onScrollGeometryChange(for: Bool.self) {
+            ($0.contentOffset.y + $0.contentInsets.top) > 0.5
+        } action: { _, isScrolledAway in
+            scrollState.isScrolledAwayFromTop = isScrolledAway
         }.onChange(of: request) { _, request in
-            guard request != nil, offset.current > 0.5 else { return }
+            guard request != nil, scrollState.isScrolledAwayFromTop else { return }
             withAnimation(reduceMotion ? nil : .smooth(duration: 0.34)) { position.scrollTo(edge: .top) }
         }
     }

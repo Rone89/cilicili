@@ -224,6 +224,8 @@ struct UploaderVideosSection: View {
                 .padding(.top, 48)
             }
         } else {
+            let videoTriggerID = videos.count > 6 ? videos[videos.count - 6].id : videos.first?.id
+            let videoLastID = videos.last?.id
             LazyVGrid(columns: metrics.feedColumns, spacing: metrics.feedSpacing) {
                 ForEach(videos) { video in
                     VideoRouteLink(video) {
@@ -250,7 +252,9 @@ struct UploaderVideosSection: View {
                     }.searchVideoContextMenu(
                         video: video, showsOwnerAction: false, showsWatchLaterAction: true,
                         onActionFeedback: onActionFeedback
-                    ).task { await viewModel.loadMoreActiveSubmissionIfNeeded(currentVideo: video) }
+                    ).uploaderLoadMoreSentinel(
+                        if: video.id == videoTriggerID || video.id == videoLastID, id: video.id
+                    ) { await viewModel.loadMoreActiveSubmissionIfNeeded(currentVideo: video) }
                 }
                 if loadingState.isLoading {
                     InlineLoadingStateView(title: "正在加载更多").padding(.vertical, 8).gridCellColumns(
@@ -286,13 +290,17 @@ struct UploaderVideosSection: View {
                     .padding(.top, 48)
             }
         } else {
+            let opusTriggerID = items.count > 4 ? items[items.count - 4].id : items.first?.id
+            let opusLastID = items.last?.id
             LazyVStack(alignment: .leading, spacing: 12) {
                 ForEach(items) { item in
                     NavigationLink(value: item.articleRoute(owner: viewModel.currentOwnerSnapshot)) {
                         UploaderOpusCardRow(item: item)
                     }
                     .buttonStyle(.plain)
-                    .task { await viewModel.loadMoreOpusIfNeeded(currentOpus: item) }
+                    .uploaderLoadMoreSentinel(
+                        if: item.id == opusTriggerID || item.id == opusLastID, id: item.id
+                    ) { await viewModel.loadMoreOpusIfNeeded(currentOpus: item) }
                 }
                 if loadingState.isLoading {
                     InlineLoadingStateView(title: "正在加载更多图文").padding(.vertical, 8)
@@ -303,6 +311,18 @@ struct UploaderVideosSection: View {
             }
             .padding(.horizontal, metrics.feedHorizontalPadding)
             .adaptiveReadableWidth()
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder func uploaderLoadMoreSentinel<ID: Hashable>(
+        if isEnabled: Bool, id: ID, action: @escaping @MainActor () async -> Void
+    ) -> some View {
+        if isEnabled {
+            self.task(id: id) { await action() }
+        } else {
+            self
         }
     }
 }

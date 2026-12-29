@@ -103,11 +103,27 @@ private struct PlayerPerformanceSampleGroupAccumulator {
 
 private actor PlayerPerformanceSessionPersistenceWriter {
     static let shared = PlayerPerformanceSessionPersistenceWriter()
-    nonisolated static func persistSynchronously(_ sessions: [PlayerPerformanceSession], forKey key: String) {
-        if let data = try? JSONEncoder.bili.encode(sessions) { UserDefaults.standard.set(data, forKey: key) }
+    nonisolated static let sessionsFileURL: URL = URL.cachesDirectory
+        .appending(path: "PlayerPerformance", directoryHint: .isDirectory)
+        .appending(path: "sessions-v2.json")
+    nonisolated static func persistSynchronously(_ sessions: [PlayerPerformanceSession], forKey legacyDefaultsKey: String) {
+        let url = sessionsFileURL
+        if sessions.isEmpty {
+            try? FileManager.default.removeItem(at: url)
+            UserDefaults.standard.removeObject(forKey: legacyDefaultsKey)
+            return
+        }
+        if let data = try? JSONEncoder.bili.encode(sessions) {
+            try? FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url, options: [.atomic])
+            if UserDefaults.standard.object(forKey: legacyDefaultsKey) != nil {
+                UserDefaults.standard.removeObject(forKey: legacyDefaultsKey)
+            }
+        }
     }
-    func persist(_ sessions: [PlayerPerformanceSession], forKey key: String) {
-        Self.persistSynchronously(sessions, forKey: key)
+    func persist(_ sessions: [PlayerPerformanceSession], forKey legacyDefaultsKey: String) {
+        Self.persistSynchronously(sessions, forKey: legacyDefaultsKey)
     }
 }
 @MainActor final class PlayerPerformanceStore: ObservableObject {
@@ -142,12 +158,15 @@ private actor PlayerPerformanceSessionPersistenceWriter {
     private var persistTask: Task<Void, Never>?
     private var persistGeneration = 0
     private var hasPendingPersistence = false
+    private var activeUIObserverCount = 0
     var hasPendingPersistenceForTesting: Bool { hasPendingPersistence }
     private var performanceCopyLogTasks: [String: Task<Void, Never>] = [:]
     private var lastPerformanceCopyLogSignatures: [String: String] = [:]
     private init() { loadPersistedSessions() }
+    func beginLiveUIObservation() { activeUIObserverCount += 1 }
+    func endLiveUIObservation() { activeUIObserverCount = max(0, activeUIObserverCount - 1) }
     func record(_ kind: PlayerPerformanceEvent.Kind, metricsID: String, title: String? = nil, message: String? = nil) {
-        objectWillChange.send()
+        if activeUIObserverCount > 0 { objectWillChange.send() }
         let event = PlayerPerformanceEvent(kind: kind, metricsID: metricsID, title: title, message: message)
         events.append(event)
         if events.count > maxEventCount { events.removeFirst(events.count - maxEventCount) }
@@ -246,6 +265,7 @@ private actor PlayerPerformanceSessionPersistenceWriter {
         events.removeAll()
         sessions.removeAll()
         sessionsByID.removeAll()
+        try? FileManager.default.removeItem(at: PlayerPerformanceSessionPersistenceWriter.sessionsFileURL)
         UserDefaults.standard.removeObject(forKey: Self.persistedSessionsKey)
         if let build = Self.currentBuildVersion, !build.isEmpty {
             UserDefaults.standard.set(build, forKey: Self.persistedSessionsBuildKey)
@@ -545,16 +565,21 @@ private actor PlayerPerformanceSessionPersistenceWriter {
     private func loadPersistedSessions() {
         let currentBuild = Self.currentBuildVersion
         let persistedBuild = UserDefaults.standard.string(forKey: Self.persistedSessionsBuildKey)
+        let fileURL = PlayerPerformanceSessionPersistenceWriter.sessionsFileURL
         guard Self.shouldAcceptPersistedSessions(
             persistedBuildVersion: persistedBuild, currentBuildVersion: currentBuild)
         else {
+            try? FileManager.default.removeItem(at: fileURL)
             UserDefaults.standard.removeObject(forKey: Self.persistedSessionsKey)
             if let currentBuild, !currentBuild.isEmpty {
                 UserDefaults.standard.set(currentBuild, forKey: Self.persistedSessionsBuildKey)
             }
             return
         }
-        guard let data = UserDefaults.standard.data(forKey: Self.persistedSessionsKey),
+        let rawData: Data? =
+            (try? Data(contentsOf: fileURL, options: .mappedIfSafe))
+            ?? UserDefaults.standard.data(forKey: Self.persistedSessionsKey)
+        guard let data = rawData,
             let persisted = try? JSONDecoder.bili.decode([PlayerPerformanceSession].self, from: data) else { return }
         let cutoff = Date().addingTimeInterval(-Self.persistedSessionMaxAge)
         sessions = Array(persisted.filter { $0.lastUpdatedAt >= cutoff }

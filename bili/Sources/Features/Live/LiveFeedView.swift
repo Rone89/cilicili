@@ -116,8 +116,19 @@ private func liveFeedGridMetrics(
     return (inset, columns, columnSpacing, rowSpacing)
 }
 
-private struct LiveTitleScrollSample: Equatable {
+struct LiveTitleScrollSample: Equatable {
     let offset, topInset: CGFloat
+    static func quantized(offset: CGFloat, topInset: CGFloat) -> Self {
+        let clampedInset = (topInset * 2).rounded() / 2
+        let saturation = FeedChromeTitleState.fadeDistance + 4
+        let clampedOffset: CGFloat
+        if offset > saturation {
+            clampedOffset = saturation
+        } else {
+            clampedOffset = (offset * 2).rounded() / 2
+        }
+        return Self(offset: clampedOffset, topInset: clampedInset)
+    }
 }
 
 struct LiveFeedView: View {
@@ -158,7 +169,7 @@ struct LiveFeedView: View {
     private var feed: some View {
         let metrics = gridMetrics
         return ScrollView {
-            LazyVStack(spacing: 0) {
+            VStack(spacing: 0) {
                 Color.clear.frame(height: 0).id("live.feed.top")
                 if let activeCategoryLabel {
                     HStack(spacing: 10) {
@@ -205,12 +216,12 @@ struct LiveFeedView: View {
             }
         }.rootFloatingTabBarContentPadding().contentMargins(.top, 0, for: .scrollContent).onScrollGeometryChange(
             for: LiveTitleScrollSample.self) { geometry in
-            LiveTitleScrollSample(
+            LiveTitleScrollSample.quantized(
                 offset: geometry.contentOffset.y + geometry.contentInsets.top, topInset: geometry.contentInsets.top)
         } action: { _, sample in
             titleState?.update(
                 scrollSum: sample.offset, insetsTop: sample.topInset, isRefreshing: viewModel.isRefreshing)
-        }.scrollsToTopOnRootTabReselection().duoCoverFullWidthContainer().nativeTopScrollEdgeEffect(hidesRootNavigationTitle: titleState == nil)
+        }.scrollsToTopOnRootTabReselection().defersRemoteImageLoadsDuringFastScroll().duoCoverFullWidthContainer().nativeTopScrollEdgeEffect(hidesRootNavigationTitle: titleState == nil)
             .scrollBounceBehavior(.always, axes: .vertical).background(Color(.systemGroupedBackground)).toolbar {
                 if showsNativeToolbar { LiveFeedToolbar(viewModel: viewModel) { Task { await refresh() } } }
             }.task(id: viewModel.selectedCategory) { await viewModel.loadInitial() }.task {

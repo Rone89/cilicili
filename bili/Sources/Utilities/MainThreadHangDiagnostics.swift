@@ -124,11 +124,11 @@ nonisolated enum HangCallStackTreeParser {
 }
 
 @MainActor final class MainThreadHangDiagnosticsStore: ObservableObject {
-    static let shared = MainThreadHangDiagnosticsStore()
+    static let shared = MainThreadHangDiagnosticsStore(defersInitialDiskLoad: true)
     static let maxRecordCount = 30
     static let maxStorageBytes = 256 * 1024
 
-    private struct PersistedPayload: Codable {
+    nonisolated private struct PersistedPayload: Codable, Sendable {
         let lastDeliveryAt: Date?
         let records: [HangDiagnosticRecord]
     }
@@ -139,12 +139,49 @@ nonisolated enum HangCallStackTreeParser {
 
     private let storageURL: URL
     private let fileManager: FileManager
+    private var hasLoadedFromDisk = false
+    private var isLoadingFromDiskAsync = false
 
-    init(storageURL: URL? = nil, fileManager: FileManager = .default) {
+    init(storageURL: URL? = nil, fileManager: FileManager = .default, defersInitialDiskLoad: Bool = false) {
         self.storageURL = storageURL
             ?? URL.cachesDirectory.appending(path: "MainThreadHangDiagnostics/reports.json")
         self.fileManager = fileManager
-        loadFromDisk()
+        if !defersInitialDiskLoad {
+            loadFromDisk()
+        }
+    }
+
+    func loadFromDiskIfNeededAsync() {
+        guard !hasLoadedFromDisk, !isLoadingFromDiskAsync else { return }
+        isLoadingFromDiskAsync = true
+        let url = storageURL
+        Task.detached(priority: .utility) {
+            let decoded: PersistedPayload? = {
+                guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+                return try? JSONDecoder().decode(PersistedPayload.self, from: data)
+            }()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.isLoadingFromDiskAsync = false
+                guard !self.hasLoadedFromDisk else { return }
+                self.hasLoadedFromDisk = true
+                if let payload = decoded {
+                    if self.records.isEmpty {
+                        self.records = payload.records
+                    } else {
+                        var merged = Dictionary(
+                            payload.records.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
+                        for record in self.records { merged[record.id] = record }
+                        self.records = Array(
+                            merged.values.sorted {
+                                if $0.recordedAt != $1.recordedAt { return $0.recordedAt > $1.recordedAt }
+                                return $0.id > $1.id
+                            }.prefix(Self.maxRecordCount))
+                    }
+                    if self.lastDeliveryAt == nil { self.lastDeliveryAt = payload.lastDeliveryAt }
+                }
+            }
+        }
     }
 
     func setSubscribed(_ subscribed: Bool) {
@@ -152,6 +189,7 @@ nonisolated enum HangCallStackTreeParser {
     }
 
     func append(_ newRecords: [HangDiagnosticRecord], deliveredAt: Date = Date()) {
+        if !hasLoadedFromDisk { loadFromDisk() }
         guard !newRecords.isEmpty else {
             lastDeliveryAt = deliveredAt
             saveToDisk()
@@ -174,6 +212,7 @@ nonisolated enum HangCallStackTreeParser {
     }
 
     func clearAll() {
+        hasLoadedFromDisk = true
         records = []
         lastDeliveryAt = nil
         try? fileManager.removeItem(at: storageURL)
@@ -224,6 +263,7 @@ nonisolated enum HangCallStackTreeParser {
     }
 
     private func loadFromDisk() {
+        hasLoadedFromDisk = true
         guard let data = try? Data(contentsOf: storageURL, options: .mappedIfSafe),
             let payload = try? JSONDecoder().decode(PersistedPayload.self, from: data)
         else { return }

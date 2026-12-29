@@ -128,6 +128,9 @@ actor HLSRenditionCache {
             throw error
         }
     }
+    func clearMemoryOnly() {
+        memory.removeAll()
+    }
     func removeAll() {
         diskTrimTask?.cancel()
         diskTrimTask = nil
@@ -450,6 +453,10 @@ actor HLSBridgeRoutePlanCache {
             if pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
             throw error
         }
+    }
+    func clearMemoryOnly() {
+        memory.removeAll()
+        syncMirror.withLock { $0.removeAll() }
     }
     func removeAll() {
         pendingBuilds.values.forEach { $0.task.cancel() }

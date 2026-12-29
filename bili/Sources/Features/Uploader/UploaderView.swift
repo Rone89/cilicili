@@ -2,6 +2,17 @@ import Combine
 import SwiftUI
 import UIKit
 
+nonisolated struct UploaderScrollSample: Equatable, Sendable {
+    let showsScrolledTitle: Bool
+    let pullOffset: CGFloat
+    static func quantized(offset: CGFloat, hasBanner: Bool) -> Self {
+        let showsTitle = UploaderSpaceLayoutPolicy.showsScrolledNavigationTitle(
+            scrollOffset: offset, hasBanner: hasBanner)
+        let pull: CGFloat = (hasBanner && offset < 0) ? (offset * 2).rounded() / 2 : 0
+        return Self(showsScrolledTitle: showsTitle, pullOffset: pull)
+    }
+}
+
 struct UploaderView: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @EnvironmentObject private var sessionStore: SessionStore
@@ -425,7 +436,7 @@ struct UploaderSpaceContentView: View {
                 if hasBanner {
                     Color.clear.frame(height: max(visibleBannerHeight - overlap, 0)).accessibilityHidden(true)
                 }
-                LazyVStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 18) {
                     UploaderSpaceHeaderView(
                         owner: owner,
                         viewModel: viewModel,
@@ -454,21 +465,19 @@ struct UploaderSpaceContentView: View {
                     Color(.systemBackground).padding(.top, overlap)
                 }
             }
-        }.onScrollGeometryChange(for: CGFloat.self) { geometry in
-            geometry.contentOffset.y + geometry.contentInsets.top
-        } action: { _, offset in
-            let next = UploaderSpaceLayoutPolicy.showsScrolledNavigationTitle(
-                scrollOffset: offset, hasBanner: backgroundURL != nil)
-            if next != showsScrolledTitle {
+        }.onScrollGeometryChange(for: UploaderScrollSample.self) { geometry in
+            UploaderScrollSample.quantized(
+                offset: geometry.contentOffset.y + geometry.contentInsets.top, hasBanner: backgroundURL != nil)
+        } action: { _, sample in
+            if sample.showsScrolledTitle != showsScrolledTitle {
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-                    showsScrolledTitle = next
+                    showsScrolledTitle = sample.showsScrolledTitle
                 }
             }
-            let nextPull: CGFloat = offset < 0 ? offset : 0
-            if abs(nextPull - bannerPullOffset) > 0.5 || (nextPull == 0 && bannerPullOffset != 0) {
-                bannerPullOffset = nextPull
+            if abs(sample.pullOffset - bannerPullOffset) > 0.5 || (sample.pullOffset == 0 && bannerPullOffset != 0) {
+                bannerPullOffset = sample.pullOffset
             }
-        }.duoCoverFullWidthContainer().nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).onAdaptiveViewportChange(.grid) { geometry in
+        }.defersRemoteImageLoadsDuringFastScroll().duoCoverFullWidthContainer().nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).onAdaptiveViewportChange(.grid) { geometry in
             let rounded = CGSize(width: geometry.safeSize.width, height: geometry.safeSize.height.rounded(.down))
             if abs(rounded.width - containerSize.width) > 0.5 || abs(rounded.height - containerSize.height) > 0.5 {
                 containerSize = rounded

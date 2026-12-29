@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import os
 
 @testable import bili
 
@@ -48,6 +49,24 @@ import XCTest
         let restored = LibraryStore(userDefaults: defaults)
         XCTAssertEqual(restored.localPlaybackResumeTime(for: video, cid: 123, duration: 300), 45)
         XCTAssertNil(restored.localPlaybackResumeTime(for: video, cid: 456, duration: 300))
+    }
+    func testHighFrequencySavesCoalesceIntoSingleLatestWriteOnFlush() async throws {
+        let suite = "PlaybackProgressStorageTests.Coalesce.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let encodeCounter = OSAllocatedUnfairLock(initialState: 0)
+        let storage = PlaybackProgressStorage(defaults: defaults, key: "progress", debounceDelay: 10) { progress in
+            encodeCounter.withLock { $0 += 1 }
+            return try JSONEncoder().encode(progress)
+        }
+        for step in 1...50 {
+            storage.save(["BV1": progress(time: Double(step))])
+        }
+        await storage.waitForPendingOperations()
+        XCTAssertEqual(encodeCounter.withLock { $0 }, 1)
+        let restored = try JSONDecoder().decode(
+            [String: StoredPlaybackProgress].self, from: XCTUnwrap(defaults.data(forKey: "progress")))
+        XCTAssertEqual(restored["BV1"]?.playbackTime, 50)
     }
     private func progress(time: TimeInterval) -> StoredPlaybackProgress {
         StoredPlaybackProgress(bvid: "BV1", cid: 123, playbackTime: time, playbackDuration: 3000, updatedAt: Date())

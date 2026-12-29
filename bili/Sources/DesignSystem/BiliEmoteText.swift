@@ -671,6 +671,11 @@ enum BiliMentionTextRenderer {
         if let url { attributes[.biliMentionURL] = url }
         return NSAttributedString(string: text, attributes: attributes)
     }
+    static func hasPotentialInteractiveTokens(in text: String) -> Bool {
+        guard !text.isEmpty else { return false }
+        let hints = InlineTextScanHints.scan(text)
+        return hints.hasAt || hints.hasPotentialLink || hints.hasOpenBrace || hints.hasPotentialBiliID
+    }
     private struct InlineTextScanHints {
         var hasAt = false
         var hasHash = false

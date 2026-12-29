@@ -144,6 +144,31 @@ struct DynamicAttributedTextInput: Equatable {
         }
         return text.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
     }
+    func canUseNativePlainTextFastPath(allowsCollapsing: Bool, fittingWidth width: CGFloat?) -> Bool {
+        guard let plainText = nativePlainText, !BiliMentionTextRenderer.hasPotentialInteractiveTokens(in: plainText)
+        else { return false }
+        guard allowsCollapsing, let maxLines, maxLines > 0 else { return true }
+        let effectiveWidth = (width?.isFinite == true && (width ?? 0) > 1) ? width! : 300
+        // Conservative lower bound on characters per line (wide CJK/emoji glyph at 1.15x pointSize) so any
+        // text that passes this check is guaranteed not to exceed maxLines without invoking TextKit layout.
+        let minCharsPerLine = max(Int(floor(effectiveWidth / max(baseFont.pointSize * 1.15, 1))), 1)
+        var upperBoundLines = 0
+        var currentLineChars = 0
+        for scalar in plainText.unicodeScalars {
+            let v = scalar.value
+            if v == 0x0A || v == 0x0D || v == 0x2028 || v == 0x2029 {
+                upperBoundLines += max(1, (currentLineChars + minCharsPerLine - 1) / minCharsPerLine)
+                if upperBoundLines > maxLines { return false }
+                currentLineChars = 0
+            } else {
+                currentLineChars += 1
+            }
+        }
+        if currentLineChars > 0 || upperBoundLines == 0 {
+            upperBoundLines += max(1, (currentLineChars + minCharsPerLine - 1) / minCharsPerLine)
+        }
+        return upperBoundLines <= maxLines
+    }
     func nativeSwiftUIFont() -> Font {
         if let typographyRole { return typographyRole.nativeFont() }
         let weight: Font.Weight = baseFont.fontDescriptor.symbolicTraits.contains(.traitBold) ? .semibold : .regular
@@ -707,12 +732,18 @@ struct DynamicFeedTextContent: View {
     @State private var measuredShowsExpandButton: Bool?
     @State private var measuredTextWidth: CGFloat = 0
     var body: some View {
+        let activeInput = allowsCollapsing && !isExpanded ? collapsedInput : expandedInput
+        let resolvedInput = activeInput.resolvingTypography(contentSizeCategory: dynamicTypeSize.uiContentSizeCategory)
+        let effectiveWidth = preferredWidth ?? (measuredTextWidth > 1 ? measuredTextWidth : nil)
+        let usesNativePlainFastPath = resolvedInput.canUseNativePlainTextFastPath(
+            allowsCollapsing: allowsCollapsing && !isExpanded, fittingWidth: effectiveWidth)
         VStack(alignment: .leading, spacing: 4) {
             DynamicRichTextView(
-                input: allowsCollapsing && !isExpanded ? collapsedInput : expandedInput, preferredWidth: preferredWidth,
-                onNonLinkTap: onOpenDetail, usesTextKitLayout: true,
-                onContentLayoutChange: { updateExpansionVisibility(fittingWidth: measuredTextWidth) },
-                onExpand: (allowsCollapsing && !isExpanded) ? { toggleExpanded() } : nil
+                input: activeInput, preferredWidth: preferredWidth,
+                onNonLinkTap: onOpenDetail, usesTextKitLayout: !usesNativePlainFastPath,
+                onContentLayoutChange: usesNativePlainFastPath
+                    ? nil : { updateExpansionVisibility(fittingWidth: measuredTextWidth) },
+                onExpand: (!usesNativePlainFastPath && allowsCollapsing && !isExpanded) ? { toggleExpanded() } : nil
             ).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true).transaction {
                 $0.animation = nil
             }.dynamicCopyableText(copyText, onCopied: onCopiedText)
@@ -748,9 +779,13 @@ struct DynamicFeedTextContent: View {
             if measuredShowsExpandButton != nil { measuredShowsExpandButton = nil }
             return
         }
-        let next = collapsedInput.resolvingTypography(
-            contentSizeCategory: dynamicTypeSize.uiContentSizeCategory
-        ).exceedsMaximumLineCount(fittingWidth: width)
+        let resolvedCollapsed = collapsedInput.resolvingTypography(
+            contentSizeCategory: dynamicTypeSize.uiContentSizeCategory)
+        if resolvedCollapsed.canUseNativePlainTextFastPath(allowsCollapsing: true, fittingWidth: width) {
+            if measuredShowsExpandButton != false { measuredShowsExpandButton = false }
+            return
+        }
+        let next = resolvedCollapsed.exceedsMaximumLineCount(fittingWidth: width)
         if measuredShowsExpandButton != next { measuredShowsExpandButton = next }
     }
 }

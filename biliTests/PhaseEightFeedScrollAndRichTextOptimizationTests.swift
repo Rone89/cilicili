@@ -118,4 +118,54 @@ final class PhaseEightFeedScrollAndRichTextOptimizationTests: XCTestCase {
             SponsorBlockServerPolicy.normalizeServerURL("https://bsb.prts.cc/api///")?.absoluteString,
             "https://bsb.prts.cc/api")
     }
+
+    @MainActor
+    func testDynamicPlainTextFastPathSkipsTextKitForShortSafeTextAndFallsBackForRichOrOverflow() {
+        let shortPlain = DynamicAttributedTextInput.dynamicFeedBody(
+            segments: [.text("今天更新啦，欢迎来看新视频！")], emoteSize: 22, maxLines: 6)
+        XCTAssertTrue(shortPlain.canUseNativePlainTextFastPath(allowsCollapsing: true, fittingWidth: 340))
+        XCTAssertTrue(shortPlain.canUseNativePlainTextFastPath(allowsCollapsing: false, fittingWidth: 340))
+
+        let mentionText = DynamicAttributedTextInput.dynamicFeedBody(
+            segments: [.text("感谢 @某位UP主 一起录制")], emoteSize: 22, maxLines: 6)
+        XCTAssertFalse(mentionText.canUseNativePlainTextFastPath(allowsCollapsing: true, fittingWidth: 340))
+
+        let bvidText = DynamicAttributedTextInput.dynamicFeedBody(
+            segments: [.text("传送门 BV1xx411c7mD")], emoteSize: 22, maxLines: 6)
+        XCTAssertFalse(bvidText.canUseNativePlainTextFastPath(allowsCollapsing: true, fittingWidth: 340))
+
+        let emojiRich = DynamicAttributedTextInput.dynamicFeedBody(
+            segments: [.text("开心"), .emoji(text: "[doge]", url: "https://i0.hdslb.com/doge.png")],
+            emoteSize: 22, maxLines: 6)
+        XCTAssertFalse(emojiRich.canUseNativePlainTextFastPath(allowsCollapsing: true, fittingWidth: 340))
+
+        let sevenLines = DynamicAttributedTextInput.dynamicFeedBody(
+            segments: [.text("1\n2\n3\n4\n5\n6\n7")], emoteSize: 22, maxLines: 6)
+        XCTAssertFalse(sevenLines.canUseNativePlainTextFastPath(allowsCollapsing: true, fittingWidth: 340))
+        XCTAssertTrue(sevenLines.canUseNativePlainTextFastPath(allowsCollapsing: false, fittingWidth: 340))
+    }
+
+    @MainActor
+    func testLiveAndUploaderScrollSampleQuantizationEliminatesDeepFeedCallbacks() {
+        let liveDeepA = LiveTitleScrollSample.quantized(offset: 180, topInset: 59)
+        let liveDeepB = LiveTitleScrollSample.quantized(offset: 4_800, topInset: 59)
+        XCTAssertEqual(liveDeepA, liveDeepB, "直播深列表区应饱和恒等以避免 120Hz 回调")
+
+        let liveTopA = LiveTitleScrollSample.quantized(offset: 4.0, topInset: 59)
+        let liveTopB = LiveTitleScrollSample.quantized(offset: 10.0, topInset: 59)
+        XCTAssertNotEqual(liveTopA, liveTopB)
+
+        let upDeepA = UploaderScrollSample.quantized(offset: 320, hasBanner: true)
+        let upDeepB = UploaderScrollSample.quantized(offset: 3_600, hasBanner: true)
+        XCTAssertEqual(upDeepA, upDeepB)
+        XCTAssertEqual(upDeepA.pullOffset, 0)
+        XCTAssertTrue(upDeepA.showsScrolledTitle)
+
+        let upPullA = UploaderScrollSample.quantized(offset: -24.1, hasBanner: true)
+        let upPullB = UploaderScrollSample.quantized(offset: -24.2, hasBanner: true)
+        let upPullC = UploaderScrollSample.quantized(offset: -30.0, hasBanner: true)
+        XCTAssertEqual(upPullA, upPullB, "下拉拉伸区按 0.5pt 量化")
+        XCTAssertNotEqual(upPullA, upPullC)
+        XCTAssertFalse(upPullA.showsScrolledTitle)
+    }
 }

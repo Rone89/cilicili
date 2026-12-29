@@ -154,9 +154,12 @@ extension LibraryStore {
                 uniqueKeysWithValues: pgcIdentityByBVID.values.sorted { $0.updatedAt > $1.updatedAt }
                     .prefix(Self.maxStoredPGCIdentityCount).map { ($0.bvid, $0) })
         }
-        if let data = try? JSONEncoder.bili.encode(pgcIdentityByBVID) {
-            userDefaults.set(data, forKey: Self.pgcIdentityByBVIDKey)
-        }
+        pgcIdentityStorage.save(pgcIdentityByBVID)
+    }
+
+    func flushPendingPersistenceForBackground() {
+        playbackProgressStorage.flushPendingSaves()
+        pgcIdentityStorage.flushPendingSaves()
     }
 
     func setIncognitoModeEnabled(_ isEnabled: Bool) {

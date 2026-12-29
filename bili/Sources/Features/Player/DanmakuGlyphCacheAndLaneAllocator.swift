@@ -131,7 +131,7 @@ nonisolated enum DanmakuGlyphRasterPolicy: Sendable {
     static let maxPixelHeight: Int = 1024
     static let maxPixelArea: Int = 4096 * 512
     static let minimumEffectiveScale: CGFloat = 0.5
-    static let singleInstanceCacheByteLimit: Int = 96 * 1024 * 1024
+    static let singleInstanceCacheByteLimit: Int = 32 * 1024 * 1024
     static let singleInstanceCacheCountLimit: Int = 640
     static let sharedCacheByteLimit: Int = 36 * 1024 * 1024
     static let sharedCacheCountLimit: Int = 640

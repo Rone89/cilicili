@@ -604,6 +604,11 @@ actor DanmakuResourceCache {
         guard let existing = danmakuSegments[key], !existing.items.contains(where: { $0.id == item.id }) else { return }
         storeDanmaku(existing.items + [item], for: cid, segmentIndex: segmentIndex)
     }
+    func evictMemoryForPressure() {
+        evictions += danmakuSegments.count
+        danmakuSegments.removeAll(keepingCapacity: false)
+        estimatedBytes = 0
+    }
     func clear() {
         evictions += danmakuSegments.count
         danmakuSegments.removeAll()

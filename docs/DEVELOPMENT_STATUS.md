@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1338`，`origin/main` 同步至 Build `1328` `c040dcd6`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1339`，`origin/main` 同步至 Build `1328` `c040dcd6`）
 - **最新已发布版本**：`2.3.1`（Build `1324`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.1
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
+
+### 全栈性能优化（P0 缓存与持久化 + P1 滚动与富文本 + P2 首页与诊断轻量化）（2026-12-29，2.3.1 Build 1339 · 本地 `main`）
+- **分支与基线**　在 `main`（接续 `1373a7d6`）系统落地全应用 P0/P1/P2 性能优化并补齐回归单测，6 项构建配置同步递进至 `2.3.1`（Build `1339`），保持本地未推送（另注：弹幕 seek 节流分支 `feat/danmaku-performance` 按纪律保持未合并，待用户明确指令）。
+- **已实现**　① **P0 图片去双写与弹幕缓存收紧**（`BiliURLSessionFactory.swift`、`RemoteImageServices.swift`、`DanmakuGlyphCacheAndLaneAllocator.swift`、`AppDependencies.swift`）：关闭图片专用 `URLSession` 的 `URLCache` 并将 `imageURLCache` 容量归零，由 `RemoteImageFastDiskCache` 单点持久化消除双写与约 `32 MiB` 内存重复，冷启动异步清理历史 `BiliImageURLCache` 目录；将 `DanmakuGlyphRasterPolicy.singleInstanceCacheByteLimit` 由 `96 MiB` 下调至 `32 MiB`；② **P0 内存压力全量兜底清理**（`ResourceLoadingServices.swift`、`ResourceCaches.swift`、`PerformanceServices.swift`、`LocalHLSCaches.swift`、`AppDependencies.swift`）：新增 `ResourceCacheCenter.evictMemoryCachesForPressure()` 并接入 `didReceiveMemoryWarningNotification`，统一清理 `BiliAPIResponseMemoryCache`（含解码对象与评论首页）、`ProgressiveMediaSegmentCache`、`DanmakuResourceCache`、`VideoRangeCache`、`PlayURLCache`、`VideoPreloadCenter`（保留当前播放 `focusedPlaybackBVID`）、`HLSRenditionCache`、`HLSBridgeRoutePlanCache`、`BiliURLSessionFactory` API 内存缓存以及主线程 `RemoteImageDisplayMemoryCache` / `BiliEmoteMemoryCache` / `AvatarRemoteImageURLCache`；③ **P0 持久化防抖与消除后台主线程同步阻塞**（`LibraryStore.swift`、`LibraryStore+HistoryAndAccount.swift`、`DailyPicksStore.swift`、`AppDependencies.swift`）：`PlaybackProgressStorage` 改为跨实例有序防抖合并（`2s`）并支持后台主动 flush，`PGCIdentityStorage` 迁移至后台异步防抖编码；`DailyPicksDiskStore` 切后台改为 `beginBackgroundTask` 异步刷盘消除 `writeQueue.sync` 卡顿，`recordGlobalPlaybackProgress` 改为增量 `O(N)` 更新 + `5s` 合并写盘并将周报对账延迟至锁外；④ **P1 嵌套 `Lazy` 拍平、纯文本快路径与滚动降频**（`DynamicFeedScrollContent.swift`、`DynamicAttributedText.swift`、`BiliEmoteText.swift`、`LiveFeedView.swift`、`UploaderView.swift`、`UploaderSpaceSections.swift`、`RootTabSupport.swift`、`LiquidGlassTabBar.swift`）：拍平动态多列、直播、UP 主页外层嵌套 `LazyVStack`；为无交互 token、非折叠溢出纯文本动态增加原生 SwiftUI `Text` 快路径绕开 TextKit 1 + `@3x` 位图绘制；将 `RootTabScrollToTopModifier` / `TopScrollEdgeEffect` 的 120Hz `onScrollGeometryChange` 收敛为布尔状态，为直播与 UP 主页增加区间量化采样及 `.defersRemoteImageLoadsDuringFastScroll()`，并将 UP 空间投稿/图文分页由每卡 `.task` 改为尾部哨兵 `.uploaderLoadMoreSentinel`；⑤ **P2 首页快照去重、性能监控静默与卡顿记录惰性加载**（`HomeFeedNativeCollectionViewHost.swift`、`HomeFeedCards.swift`、`HomeViewModel.swift`、`PlayerPerformanceStore.swift`、`LivePlaybackDiagnosticsSheet.swift`、`MineDeveloperDiagnosticsViews.swift`、`MainThreadHangDiagnostics.swift`）：合并首页原生集合宿主重复 Combine 订阅、以 `feedMutationRevision` 实现 `O(1)` 快照短路、复用 `HomeVideoCellModel.signature` 并仅在辅助功能启用时按需构建 `UIAccessibilityCustomAction`；`PlayerPerformanceStore` 仅在性能面板可见时派发 `objectWillChange` 并将历史记录从 `UserDefaults` 迁至 `Caches/PlayerPerformance/sessions-v2.json`；`MainThreadHangDiagnosticsStore.shared` 启动改为惰性异步加载，仅在打开诊断页或首次追加卡顿时读取磁盘；⑥ **回归单测**（`PlaybackProgressStorageTests.swift`、`PhaseEightFeedScrollAndRichTextOptimizationTests.swift`、`P0PerformanceAndDiagnosticsTests.swift`）：新增 6 项单元测试覆盖防抖合并、纯文本快路径、滚动量化、图片去双写与内存压力清理、卡顿记录延迟加载及性能监控无 UI 静默。
+- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，本次改动行 **0 新增告警 / 0 错误**），`git diff --check` 通过。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），单测已编过尚未在模拟器运行；真机 `RCe2027` 当前仍为 Build `1337`，待按需安装 Build `1339` 实测冷启动、内存水位、长列表 120Hz 滚动与切后台表现。
 
 ### 取消首页标签页左右滑动切换功能（2026-12-29，2.3.1 Build 1338 · 本地 `main`）
 - **分支与基线**　在 `main`（接续 `c58e073a`）按用户指令完整移除 Build `1335`–`1337` 引入的首页各标签页左右滑切换功能与对应设置项，6 项构建配置同步递进至 `2.3.1`（Build `1338`），保持本地未推送。

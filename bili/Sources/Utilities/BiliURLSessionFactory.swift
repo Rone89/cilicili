@@ -13,8 +13,9 @@ nonisolated enum BiliURLSessionFactory {
     static let sharedMediaDownloadSession: URLSession = makeImageSession()
     private static let apiURLCache = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 96 * 1024 * 1024,
         directory: URL.cachesDirectory.appending(path: "BiliAPICache", directoryHint: .isDirectory))
-    static let imageURLCache = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 512 * 1024 * 1024,
-        directory: URL.cachesDirectory.appending(path: "BiliRemoteImageCache", directoryHint: .isDirectory))
+    static let legacyImageURLCacheDirectoryURL = URL.cachesDirectory.appending(
+        path: "BiliRemoteImageCache", directoryHint: .isDirectory)
+    static let imageURLCache = URLCache(memoryCapacity: 0, diskCapacity: 0, directory: legacyImageURLCacheDirectoryURL)
     static func makeAPISession(delegate: URLSessionDelegate? = nil) -> URLSession {
         URLSession(configuration: makeAPIConfiguration(), delegate: delegate, delegateQueue: nil)
     }
@@ -36,8 +37,10 @@ nonisolated enum BiliURLSessionFactory {
     static func makeImageSession() -> URLSession { URLSession(configuration: makeImageConfiguration()) }
     static func makeImageConfiguration() -> URLSessionConfiguration {
         let config = URLSessionConfiguration.default
-        config.requestCachePolicy = .returnCacheDataElseLoad
-        config.urlCache = imageURLCache
+        // Image disk persistence is owned exclusively by RemoteImageFastDiskCache (keyed by canonical identity)
+        // to avoid double disk writes and duplicate 32 MiB compressed memory caching inside URLCache.
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
         config.httpMaximumConnectionsPerHost = 12
         config.waitsForConnectivity = true
         config.networkServiceType = .responsiveData
@@ -106,6 +109,18 @@ nonisolated enum BiliURLSessionFactory {
     }
     static func clearAPIURLCache(_ cache: URLCache = apiURLCache) {
         cache.removeAllCachedResponses()
+    }
+    static func clearAPIMemoryCache(_ cache: URLCache = apiURLCache) {
+        let previousCapacity = cache.memoryCapacity
+        guard previousCapacity > 0 else { return }
+        cache.memoryCapacity = 0
+        cache.memoryCapacity = previousCapacity
+    }
+    static func removeLegacyImageURLCacheDirectoryIfExists() {
+        imageURLCache.removeAllCachedResponses()
+        if FileManager.default.fileExists(atPath: legacyImageURLCacheDirectoryURL.path) {
+            try? FileManager.default.removeItem(at: legacyImageURLCacheDirectoryURL)
+        }
     }
     static func apiHeaders(referer: String, userAgent: String?, cookieHeader: String) -> [String: String] {
         ["User-Agent": userAgent ?? mobileUserAgent, "Referer": referer, "Origin": "https://www.bilibili.com",

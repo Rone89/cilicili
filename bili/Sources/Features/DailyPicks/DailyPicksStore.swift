@@ -89,6 +89,8 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
     static let statSnapshotRetentionSeconds: TimeInterval = 7 * 86_400
     static let historyArchiveRetentionSeconds: TimeInterval = 90 * 86_400
     static let minimumSampleSpacingSeconds: TimeInterval = 30 * 60
+    static let standardFlushDelaySeconds: TimeInterval = 0.25
+    static let globalPlaybackFlushDelaySeconds: TimeInterval = 5.0
 
     private struct GlobalPlaybackRecord: Sendable {
         let recordedAt: Date
@@ -100,6 +102,10 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
         var hasLoadedFromDisk = false
         var pendingDiskPayload: DailyPicksPersistedState?
         var isFlushScheduled = false
+        var flushScheduleGeneration: UInt64 = 0
+        var needsWeeklyReportReconcile = false
+        var pendingWeeklyReconcileAccountMIDs: Set<Int?> = []
+        var pendingWeeklyReconcileNow: Date?
         var stateRevision: UInt64 = 0
         var diskDecodeCount = 0
     }
@@ -127,16 +133,16 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
             let resignToken = center.addObserver(
                 forName: UIApplication.willResignActiveNotification,
                 object: nil,
-                queue: nil
+                queue: .main
             ) { [weak self] _ in
-                self?.flushPendingWrites()
+                MainActor.assumeIsolated { self?.flushPendingWritesAsyncFromMain() }
             }
             let bgToken = center.addObserver(
                 forName: UIApplication.didEnterBackgroundNotification,
                 object: nil,
-                queue: nil
+                queue: .main
             ) { [weak self] _ in
-                self?.flushPendingWrites()
+                MainActor.assumeIsolated { self?.flushPendingWritesAsyncFromMain() }
             }
             lifecycleObserverTokens = [resignToken, bgToken]
         }
@@ -157,8 +163,49 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
     }
 
     func flushPendingWrites() {
+        state.withLock { s in
+            s.flushScheduleGeneration &+= 1
+            s.isFlushScheduled = false
+        }
+        reconcilePendingWeeklyReportsIfNeeded()
         writeQueue.sync {
             drainPendingDiskWrite()
+        }
+    }
+
+    @MainActor private func flushPendingWritesAsyncFromMain() {
+        let hasPendingWork = state.withLock { s -> Bool in
+            let dirty = s.pendingDiskPayload != nil || s.needsWeeklyReportReconcile
+            if dirty {
+                s.flushScheduleGeneration &+= 1
+                s.isFlushScheduled = false
+            }
+            return dirty
+        }
+        guard hasPendingWork else { return }
+        let taskIDBox = OSAllocatedUnfairLock<UIBackgroundTaskIdentifier>(initialState: .invalid)
+        let bgTaskID = UIApplication.shared.beginBackgroundTask(withName: "cc.bili.dailyPicks.flush") {
+            let expiredID = taskIDBox.withLock { id -> UIBackgroundTaskIdentifier in
+                let current = id
+                id = .invalid
+                return current
+            }
+            if expiredID != .invalid {
+                Task { @MainActor in UIApplication.shared.endBackgroundTask(expiredID) }
+            }
+        }
+        taskIDBox.withLock { $0 = bgTaskID }
+        writeQueue.async { [weak self] in
+            self?.reconcilePendingWeeklyReportsIfNeeded()
+            self?.drainPendingDiskWrite()
+            let finishedID = taskIDBox.withLock { id -> UIBackgroundTaskIdentifier in
+                let current = id
+                id = .invalid
+                return current
+            }
+            if finishedID != .invalid {
+                Task { @MainActor in UIApplication.shared.endBackgroundTask(finishedID) }
+            }
         }
     }
 
@@ -339,17 +386,35 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
             timestamp: now,
             completionRatio: completionRatio,
             kind: .history)
-        _ = mergeHistoryAndReconcileWeeklyReports(
-            incomingSignals: [entry], accountMID: accountMID, calendar: calendar, now: now)
+        // Incremental history append + deferred weekly-report reconciliation avoids O(N log N)
+        // sort and 12-week digest rebuild every 20s during active playback.
+        mutateState(flushDelay: Self.globalPlaybackFlushDelaySeconds) { state in
+            state.archivedHistorySignals = Self.upsertSingleHistorySignal(
+                entry,
+                into: state.archivedHistorySignals,
+                tagCache: state.videoTagCache,
+                now: now)
+            return ((), true)
+        }
+        state.withLock { s in
+            s.needsWeeklyReportReconcile = true
+            s.pendingWeeklyReconcileAccountMIDs.insert(accountMID)
+            s.pendingWeeklyReconcileNow = now
+        }
+        if writesSynchronously {
+            reconcilePendingWeeklyReportsIfNeeded(calendar: calendar, now: now)
+        }
     }
 
     func loadWeeklyReports(accountMID: Int?) -> [DailyPicksWeeklyReport] {
-        loadState().weeklyReports
+        reconcilePendingWeeklyReportsIfNeeded(ensuringAccountMID: accountMID)
+        return loadState().weeklyReports
             .filter { !$0.isInProgressPreview && $0.accountMID == accountMID }
             .sorted { $0.startDate > $1.startDate }
     }
 
     func hasUnreadWeeklyReport(accountMID: Int?) -> Bool {
+        reconcilePendingWeeklyReportsIfNeeded(ensuringAccountMID: accountMID)
         let state = loadState()
         guard let latest = state.weeklyReports
             .filter({ !$0.isInProgressPreview && $0.accountMID == accountMID })
@@ -484,6 +549,7 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
     }
 
     func exportBackupArchive(appVersion: String, now: Date = Date()) -> DailyPicksBackupArchive {
+        reconcilePendingWeeklyReportsIfNeeded(now: now)
         let state = loadState()
         return DailyPicksBackupArchive(
             exportedAt: now,
@@ -661,6 +727,11 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
 
     func clearAll() {
         let revisionAtClear = state.withLock { s -> UInt64 in
+            s.flushScheduleGeneration &+= 1
+            s.isFlushScheduled = false
+            s.needsWeeklyReportReconcile = false
+            s.pendingWeeklyReconcileAccountMIDs.removeAll()
+            s.pendingWeeklyReconcileNow = nil
             s.cachedState = DailyPicksPersistedState()
             s.hasLoadedFromDisk = true
             s.pendingDiskPayload = nil
@@ -746,39 +817,161 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
         return keptCurrent + others
     }
 
+    private static func upsertSingleHistorySignal(
+        _ item: DailyPicksSignalEntry,
+        into existing: [DailyPicksSignalEntry],
+        tagCache: [String: [String]],
+        now: Date
+    ) -> [DailyPicksSignalEntry] {
+        let cutoff = now.addingTimeInterval(-historyArchiveRetentionSeconds)
+        guard item.kind == .history, item.timestamp >= cutoff else { return existing }
+        let dayKey = DailyPicksDayKey.string(for: item.timestamp)
+        let bvid = item.bvid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let targetKey = bvid.isEmpty ? "\(dayKey)|\(item.title)" : "\(dayKey)|\(bvid)"
+        let enrichedTags = !item.tags.isEmpty ? item.tags : (!bvid.isEmpty ? (tagCache[bvid] ?? []) : [])
+        let candidate = enrichedTags.isEmpty ? item : item.withTags(enrichedTags)
+
+        var result = existing
+        var matchedIndex: Int?
+        for idx in result.indices {
+            let entry = result[idx]
+            let entryDay = DailyPicksDayKey.string(for: entry.timestamp)
+            let entryBVID = entry.bvid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let entryKey = entryBVID.isEmpty ? "\(entryDay)|\(entry.title)" : "\(entryDay)|\(entryBVID)"
+            if entryKey == targetKey {
+                matchedIndex = idx
+                break
+            }
+        }
+        if let matchedIndex {
+            let prev = result[matchedIndex]
+            let mergedCompletion: Double? = switch (prev.completionRatio, candidate.completionRatio) {
+            case (let lhs?, let rhs?): max(lhs, rhs)
+            case (let lhs?, nil): lhs
+            case (nil, let rhs?): rhs
+            case (nil, nil): nil
+            }
+            let mergedTags = !candidate.tags.isEmpty ? candidate.tags : prev.tags
+            let newer = candidate.timestamp >= prev.timestamp ? candidate : prev
+            let resolvedTID = (newer.tid ?? 0) > 0 ? newer.tid : (prev.tid ?? candidate.tid)
+            let resolvedTName =
+                (newer.tname?.isEmpty == false) ? newer.tname : (prev.tname ?? candidate.tname)
+            let merged = DailyPicksSignalEntry(
+                bvid: newer.bvid, aid: newer.aid ?? prev.aid ?? candidate.aid, title: newer.title,
+                ownerMID: newer.ownerMID ?? prev.ownerMID ?? candidate.ownerMID,
+                ownerName: newer.ownerName ?? prev.ownerName ?? candidate.ownerName,
+                tid: resolvedTID, tname: resolvedTName,
+                duration: newer.duration ?? prev.duration ?? candidate.duration,
+                timestamp: max(prev.timestamp, candidate.timestamp),
+                completionRatio: mergedCompletion,
+                kind: .history,
+                tags: mergedTags)
+            result.remove(at: matchedIndex)
+            let insertIdx = result.firstIndex(where: { $0.timestamp <= merged.timestamp }) ?? result.endIndex
+            result.insert(merged, at: insertIdx)
+        } else {
+            let insertIdx = result.firstIndex(where: { $0.timestamp <= candidate.timestamp }) ?? result.endIndex
+            result.insert(candidate, at: insertIdx)
+        }
+        if result.last.map({ $0.timestamp < cutoff }) == true {
+            result.removeAll { $0.timestamp < cutoff }
+        }
+        if result.count > maxArchivedHistorySignals {
+            result.removeLast(result.count - maxArchivedHistorySignals)
+        }
+        return result
+    }
+
+    private func reconcilePendingWeeklyReportsIfNeeded(
+        ensuringAccountMID: Int? = nil,
+        calendar: Calendar = .current,
+        now: Date = Date()
+    ) {
+        let snapshot: (history: [DailyPicksSignalEntry], reports: [DailyPicksWeeklyReport], accounts: [Int?], effectiveNow: Date, baseRevision: UInt64)? =
+            state.withLock { s in
+                guard s.needsWeeklyReportReconcile, let current = s.cachedState else { return nil }
+                var accounts = s.pendingWeeklyReconcileAccountMIDs
+                if let ensuringAccountMID { accounts.insert(ensuringAccountMID) }
+                if accounts.isEmpty { accounts.insert(nil) }
+                return (
+                    current.archivedHistorySignals,
+                    current.weeklyReports,
+                    Array(accounts),
+                    s.pendingWeeklyReconcileNow ?? now,
+                    s.stateRevision
+                )
+            }
+        guard let snapshot else { return }
+        // Reconcile off the unfair lock so concurrent readers are never stalled.
+        var reconciled = snapshot.reports
+        for accountMID in snapshot.accounts {
+            reconciled = DailyPicksWeeklyReportBuilder.reconcileArchivedReports(
+                existingReports: reconciled,
+                signals: snapshot.history,
+                accountMID: accountMID,
+                calendar: calendar,
+                now: snapshot.effectiveNow)
+        }
+        let updatedReports = reconciled
+        state.withLock { s in
+            guard var current = s.cachedState else { return }
+            current.weeklyReports = updatedReports
+            s.cachedState = current
+            if s.pendingDiskPayload != nil {
+                s.pendingDiskPayload = current
+            }
+            if s.stateRevision == snapshot.baseRevision {
+                s.needsWeeklyReportReconcile = false
+                s.pendingWeeklyReconcileAccountMIDs.removeAll()
+                s.pendingWeeklyReconcileNow = nil
+            }
+        }
+    }
+
     private func mutateState<T: Sendable>(
+        flushDelay: TimeInterval = DailyPicksDiskStore.standardFlushDelaySeconds,
         _ transform: @Sendable (inout DailyPicksPersistedState) -> (value: T, shouldWrite: Bool)
     ) -> T {
         _ = loadState()
-        let (value, shouldWrite, shouldSchedule) = state.withLock { s -> (T, Bool, Bool) in
+        let effectiveDelay = max(0, flushDelay)
+        let (value, shouldWrite, scheduledGeneration) = state.withLock { s -> (T, Bool, UInt64?) in
             var working = s.cachedState ?? DailyPicksPersistedState()
             let (result, dirty) = transform(&working)
-            guard dirty else { return (result, false, false) }
+            guard dirty else { return (result, false, nil) }
             s.cachedState = working
             s.hasLoadedFromDisk = true
             s.stateRevision &+= 1
             s.pendingDiskPayload = working
             if writesSynchronously {
-                return (result, true, false)
+                return (result, true, nil)
             }
-            let schedule = !s.isFlushScheduled
-            if schedule {
-                s.isFlushScheduled = true
+            if s.isFlushScheduled, effectiveDelay >= Self.globalPlaybackFlushDelaySeconds {
+                // Keep an already-scheduled faster or existing flush window rather than starving it.
+                return (result, true, nil)
             }
-            return (result, true, schedule)
+            s.flushScheduleGeneration &+= 1
+            s.isFlushScheduled = true
+            return (result, true, s.flushScheduleGeneration)
         }
         if shouldWrite {
             if writesSynchronously {
                 writeQueue.sync {
                     drainPendingDiskWrite()
                 }
-            } else if shouldSchedule {
-                writeQueue.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                    self?.drainPendingDiskWrite()
+            } else if let scheduledGeneration {
+                writeQueue.asyncAfter(deadline: .now() + effectiveDelay) { [weak self] in
+                    self?.drainScheduledDiskWrite(expectedGeneration: scheduledGeneration)
                 }
             }
         }
         return value
+    }
+
+    private func drainScheduledDiskWrite(expectedGeneration: UInt64) {
+        let shouldRun = state.withLock { $0.flushScheduleGeneration == expectedGeneration }
+        guard shouldRun else { return }
+        reconcilePendingWeeklyReportsIfNeeded()
+        drainPendingDiskWrite()
     }
 
     private func drainPendingDiskWrite() {

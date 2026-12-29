@@ -310,6 +310,8 @@ struct PlayerPerformanceLogView: View {
                 }
             }
         }.tint(libraryStore.appTintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect()
+            .onAppear { store.beginLiveUIObservation() }
+            .onDisappear { store.endLiveUIObservation() }
             .visibleInlineNavigationTitle("播放性能日志").toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
@@ -853,6 +855,7 @@ struct MineMainThreadHangDiagnosticsView: View {
             }
         }
         .mineSettingsFormChrome(title: "主线程卡顿与崩溃诊断", tint: libraryStore.appTintColor)
+        .onAppear { store.loadFromDiskIfNeededAsync() }
     }
 }
 
@@ -984,9 +987,11 @@ struct MineStartupAccelerationDiagnosticsView: View {
         }
         .mineSettingsFormChrome(title: "起播耗时与命中率汇总", tint: libraryStore.appTintColor)
         .onAppear {
+            perfStore.beginLiveUIObservation()
             didResetMetrics = false
             reloadCounters()
         }
+        .onDisappear { perfStore.endLiveUIObservation() }
     }
 
     private func reloadCounters() {

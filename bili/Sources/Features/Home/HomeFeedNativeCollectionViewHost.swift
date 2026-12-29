@@ -145,10 +145,12 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
     private var currentCoverProfile: HomeFeedCoverPrefetchProfile
     private var lastGeometryKey: LayoutGeometryKey?
     private var lastSnapshotSignature: SnapshotSignature?
+    private var lastAppliedFeedMutationRevision: Int = -1
     private var lastAppliedVideoIDs: [String] = []
     private var cellLookup: [String: HomeVideoCellModel] = [:]
     private var lastAppliedCellSignatures: [String: HomeVideoCellSignature] = [:]
     private var lastReportedPrefetchProfileIdentity: String?
+    private var accessibilityCancellables: Set<AnyCancellable> = []
 
     private var lastTopScrollRequestID: Int
     private var lastProgrammaticRefreshRequestID: Int
@@ -260,9 +262,34 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
 
         applyContainerAppearanceAndEdgeEffects()
         updateContentInsets()
+        observeAccessibilityChanges()
         bindViewModel()
         recomputeGeometryIfNeeded(force: true)
         applySnapshotIfNeeded(forceReload: true)
+    }
+
+    private func observeAccessibilityChanges() {
+        guard accessibilityCancellables.isEmpty else { return }
+        let center = NotificationCenter.default
+        let names: [Notification.Name] = [
+            UIAccessibility.voiceOverStatusDidChangeNotification,
+            UIAccessibility.switchControlStatusDidChangeNotification,
+        ]
+        for name in names {
+            center.publisher(for: name)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in
+                    guard let self, self.isViewLoaded else { return }
+                    self.reconfigureVisibleCells()
+                }
+                .store(in: &accessibilityCancellables)
+        }
+    }
+
+    private static var needsCustomCellAccessibilityActions: Bool {
+        UIAccessibility.isVoiceOverRunning
+            || UIAccessibility.isSwitchControlRunning
+            || UIAccessibility.isAssistiveTouchRunning
     }
 
     override func viewDidLayoutSubviews() {
@@ -302,6 +329,7 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
         guard isViewLoaded else { return }
 
         if viewModelChanged {
+            lastAppliedFeedMutationRevision = -1
             bindViewModel()
         }
 
@@ -357,28 +385,19 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
         viewModelCancellables.removeAll()
         let vm = props.viewModel
         Publishers.CombineLatest4(
-            vm.$videos.map(\.count),
+            vm.$videos,
             vm.$lastSeenMarkerIndex,
             vm.$state,
             vm.$loadMoreErrorMessage
         )
         .combineLatest(Publishers.CombineLatest3(vm.$mode, vm.$isRefreshing, vm.$isUserRefreshing))
+        .dropFirst()
         .receive(on: DispatchQueue.main)
         .sink { [weak self] _, _ in
             guard let self, self.isViewLoaded else { return }
             self.applySnapshotIfNeeded(forceReload: false)
         }
         .store(in: &viewModelCancellables)
-
-        // Also listen to exact video list mutations (e.g., metadata hydration or same-count replacements)
-        vm.$videos
-            .dropFirst()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                guard let self, self.isViewLoaded else { return }
-                self.applySnapshotIfNeeded(forceReload: false)
-            }
-            .store(in: &viewModelCancellables)
     }
 
     // MARK: - Appearance, Edge Effects & Insets
@@ -555,7 +574,15 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
             lastVideoID: cells.last?.id
         )
 
+        // Fast O(1) short-circuit when neither feed data nor structural signature has changed.
+        if !forceReload, signature == lastSnapshotSignature,
+            vm.feedMutationRevision == lastAppliedFeedMutationRevision
+        {
+            return
+        }
+
         // Update cell lookup and detect in-place content mutations (e.g., hydrated metadata)
+        // reusing precomputed cell.signature instead of re-hashing every VideoItem.
         var nextLookup = [String: HomeVideoCellModel](minimumCapacity: cells.count)
         var nextSignatures = [String: HomeVideoCellSignature](minimumCapacity: cells.count)
         var modifiedVideoIDs: [String] = []
@@ -565,7 +592,7 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
         for cell in cells {
             nextLookup[cell.id] = cell
             nextVideoIDs.append(cell.id)
-            let sig = HomeVideoCellSignature(video: cell.video)
+            let sig = cell.signature
             nextSignatures[cell.id] = sig
             if let oldSig = lastAppliedCellSignatures[cell.id], oldSig != sig {
                 modifiedVideoIDs.append(cell.id)
@@ -579,6 +606,7 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
 
         cellLookup = nextLookup
         lastAppliedCellSignatures = nextSignatures
+        lastAppliedFeedMutationRevision = vm.feedMutationRevision
 
         if sameOrderAndStructure {
             if !modifiedVideoIDs.isEmpty {
@@ -681,10 +709,13 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
                 return collectionView.dequeueReusableCell(
                     withReuseIdentifier: HomeFeedSkeletonNativeCell.reuseIdentifier, for: indexPath)
             }
-            let a11yActions = HomeFeedNativeContextMenuBuilder.makeAccessibilityActions(
-                for: cellModel.video,
-                cardMenuActions: props.actions.cardMenuActions,
-                recommendationFeedback: props.actions.recommendationFeedback)
+            let a11yActions: [UIAccessibilityCustomAction] =
+                Self.needsCustomCellAccessibilityActions
+                ? HomeFeedNativeContextMenuBuilder.makeAccessibilityActions(
+                    for: cellModel.video,
+                    cardMenuActions: props.actions.cardMenuActions,
+                    recommendationFeedback: props.actions.recommendationFeedback)
+                : []
             switch currentMetrics.mode {
             case .doubleColumn, .borderedDoubleColumn:
                 let cell =

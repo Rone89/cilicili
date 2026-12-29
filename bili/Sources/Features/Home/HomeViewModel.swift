@@ -17,6 +17,7 @@ private enum RecommendationUndoRecord {
 @MainActor final class HomeViewModel: ObservableObject {
     @Published private(set) var videos: [VideoItem] = []
     private(set) var videoCells: [HomeVideoCellModel] = []
+    private(set) var feedMutationRevision: Int = 0
     @Published private(set) var lastSeenMarkerIndex: Int?
     @Published var state: LoadingState = .loading
     @Published var mode: HomeFeedMode = .recommend
@@ -107,6 +108,7 @@ private enum RecommendationUndoRecord {
     func updateFeed(_ incomingVideos: [VideoItem]) {
         let newVideos = filteredIncomingVideos(incomingVideos, for: mode)
         videoCells = cellStore.update(with: newVideos)
+        feedMutationRevision &+= 1
         videos = newVideos
         if !newVideos.isEmpty { StageOneBaselineMetricsStore.shared.markHomeFirstData() }
     }

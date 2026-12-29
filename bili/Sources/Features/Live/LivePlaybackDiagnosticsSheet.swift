@@ -25,12 +25,16 @@ import UIKit
                     copyButton
                 }
             }
+            .onAppear { performanceStore.beginLiveUIObservation() }
+            .onDisappear { performanceStore.endLiveUIObservation() }
         } else {
             diagnosticsForm.appNativeSheetSubpageChrome(title: "直播播放诊断") {
                 dismiss()
             } trailing: {
                 copyButton
             }
+            .onAppear { performanceStore.beginLiveUIObservation() }
+            .onDisappear { performanceStore.endLiveUIObservation() }
         }
     }
     private var copyButton: some View {

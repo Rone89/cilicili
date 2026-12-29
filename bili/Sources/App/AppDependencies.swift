@@ -76,6 +76,7 @@ import UIKit
         }.store(in: &sessionCancellables)
         NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification).sink { [weak self] _ in
             HomeFeedSnapshotStorage.shared.flushPendingSaves()
+            self?.libraryStore.flushPendingPersistenceForBackground()
             StageOneBaselineMetricsStore.shared.flushPendingSaves()
             HomeRecommendFeedbackCenter.shared.flushPendingSaves()
             self?.homeRecommendDiagnosticsStore.flushPendingSaves()
@@ -100,6 +101,11 @@ import UIKit
         NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification).sink { _ in
             VideoPlaybackStandbyPool.shared.clear(reason: "memoryWarning")
             VideoDetailLaunchPreheater.shared.clear(reason: "memoryWarning")
+            RemoteImageDisplayMemoryCache.shared.clear()
+            BiliEmoteMemoryCache.clear()
+            Task(priority: .utility) {
+                await ResourceCacheCenter.evictMemoryCachesForPressure()
+            }
         }.store(in: &sessionCancellables)
         NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification).sink { [weak self] _ in
             Task { @MainActor [weak self] in self?.handleAppDidBecomeActive() }
@@ -192,6 +198,7 @@ import UIKit
             await Self.waitForColdStartForegroundWindowIfNeeded(initialGraceNanoseconds: 350_000_000)
             guard !Task.isCancelled, let self else { return }
             await RemoteImageCache.shared.applyAdaptiveBudget()
+            await RemoteImageCache.shared.cleanupLegacyImageURLCacheIfNeeded()
             await ResourceCacheCenter.enforceConfiguredLimit()
             _ = await Task.detached(priority: .utility) { ZoomyTemporaryMediaMaintenance.cleanupTemporaryFiles() }.value
             await PlayerDiagnosticsFileWriter.shared.performStartupMaintenance()
