@@ -242,6 +242,7 @@ import UIKit
         private var lastReportedVirtualOffset: CGFloat?
         private var lastPhase: ScrollPhase = .idle
         private var requestedLoadMoreToken: Int?
+        private var requestedFoldCardOffset: String?
         private var previousLoadMoreState: LoadingState = .idle
         private var consecutiveLoadMoreFailures = 0
         private var cachedRowHeights: [Item: CGFloat] = [:]
@@ -458,6 +459,7 @@ import UIKit
             if activeChanged {
                 if props.isActive {
                     relayoutForVisibilityIfNeeded(forceEvenIfInactive: false)
+                    requestFoldedCommentsPageIfNeededIfVisibleOrShort()
                 } else {
                     deferredSeedTask?.cancel()
                     deferredSeedTask = nil
@@ -690,9 +692,13 @@ import UIKit
             }
             lastHeaderSignature = headerSignature
             lastFooterSignature = footerSignature
+            if reloadData || sortChanged || store.foldCard == nil {
+                requestedFoldCardOffset = nil
+            }
             if sortChanged { scheduleLayoutAdjustment() }
             lastSelectedSort = store.selectedSort
             preheatViewportMedia(items: items)
+            requestFoldedCommentsPageIfNeededIfVisibleOrShort()
         }
         private static func makeItemsByID(_ commentItems: [VideoDetailCommentDisplayItem]) -> [Int:
             VideoDetailCommentDisplayItem]
@@ -1075,6 +1081,39 @@ import UIKit
             if Self.logsHeightDebug { NSLog("CILICILI-HEIGHT loadMoreRequest count=%d", token) }
             props.actions.loadMoreCommentsAction()
         }
+        private func requestFoldedCommentsPageIfNeeded() {
+            let store = props.store
+            let isLoadMoreFailed: Bool = {
+                if case .failed = store.loadMoreState { return true }
+                return false
+            }()
+            guard
+                VideoDetailCommentPaginationTriggerPolicy.shouldAutoExpandMainListFoldCard(
+                    hasMoreComments: store.hasMoreComments,
+                    foldCard: store.foldCard,
+                    isLoadingMore: store.loadMoreState.isLoading,
+                    isLoadingFoldedComments: store.isLoadingFoldedComments,
+                    isLoadMoreFailed: isLoadMoreFailed,
+                    lastRequestedOffset: requestedFoldCardOffset,
+                    isActive: props.isActive),
+                let offset = store.foldCard?.offset
+            else { return }
+            requestedFoldCardOffset = offset
+            props.actions.loadFoldedCommentsAction()
+        }
+        private func requestFoldedCommentsPageIfNeededIfVisibleOrShort() {
+            guard props.store.foldCard != nil, !props.store.hasMoreComments else { return }
+            let isShortList =
+                props.store.comments.count < VideoDetailCommentPaginationTriggerPolicy.mainListMinimumCommentsForEarlyTrigger
+            let isFooterVisible: Bool = {
+                guard let tableView, let dataSource, let visible = tableView.indexPathsForVisibleRows else {
+                    return false
+                }
+                return visible.contains { dataSource.itemIdentifier(for: $0) == .footer }
+            }()
+            guard isShortList || isFooterVisible else { return }
+            requestFoldedCommentsPageIfNeeded()
+        }
         func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
             guard let item = dataSource?.itemIdentifier(for: indexPath) else { return UITableView.automaticDimension }
             if let cachedHeight = cachedRowHeights[item] { return cachedHeight }
@@ -1106,18 +1145,28 @@ import UIKit
                     message: "commentsRow \(String(describing: item)) height=\(cell.frame.height)")
             }
             if case .footer = item {
-                requestLoadMorePage()
-            } else if case .comment = item,
-                VideoDetailCommentPaginationTriggerPolicy.shouldTriggerMainListEarlyLoadMore(
+                if props.store.hasMoreComments {
+                    requestLoadMorePage()
+                } else {
+                    requestFoldedCommentsPageIfNeeded()
+                }
+            } else if case .comment = item {
+                let totalRowCount = tableView.numberOfRows(inSection: indexPath.section)
+                if VideoDetailCommentPaginationTriggerPolicy.shouldTriggerMainListEarlyLoadMore(
                     rowIndex: indexPath.row,
-                    totalRowCount: tableView.numberOfRows(inSection: indexPath.section),
+                    totalRowCount: totalRowCount,
                     commentCount: props.store.comments.count,
                     hasMoreComments: props.store.hasMoreComments,
                     isLoadingMore: props.store.loadMoreState.isLoading,
                     consecutiveFailures: consecutiveLoadMoreFailures,
                     isActive: props.isActive)
-            {
-                requestLoadMorePage()
+                {
+                    requestLoadMorePage()
+                } else if !props.store.hasMoreComments, props.store.foldCard != nil,
+                    indexPath.row >= max(0, totalRowCount - 1 - VideoDetailCommentPaginationTriggerPolicy.mainListLeadRows)
+                {
+                    requestFoldedCommentsPageIfNeeded()
+                }
             }
             guard case .comment = item, props.isActive, let seed = seededHeights[item] else { return }
             let height = cell.frame.height
@@ -1445,6 +1494,36 @@ nonisolated enum VideoDetailCommentPaginationTriggerPolicy {
         else { return false }
         let thresholdRow = max(0, totalRowCount - 1 - threadListLeadRows)
         return rowIndex >= thresholdRow
+    }
+
+    static func shouldAutoExpandMainListFoldCard(
+        hasMoreComments: Bool,
+        foldCard: CommentFoldCard?,
+        isLoadingMore: Bool,
+        isLoadingFoldedComments: Bool,
+        isLoadMoreFailed: Bool,
+        lastRequestedOffset: String?,
+        isActive: Bool
+    ) -> Bool {
+        guard isActive, !hasMoreComments, let foldCard, !foldCard.offset.isEmpty,
+            !isLoadingMore, !isLoadingFoldedComments, !isLoadMoreFailed
+        else { return false }
+        return lastRequestedOffset != foldCard.offset
+    }
+
+    static func shouldAutoExpandThreadFoldCard(
+        hasMoreReplies: Bool,
+        foldCard: CommentFoldCard?,
+        isLoading: Bool,
+        isLoadingFoldedReplies: Bool,
+        isFailed: Bool,
+        isTreeLoadingAll: Bool,
+        lastRequestedOffset: String?
+    ) -> Bool {
+        guard !hasMoreReplies, let foldCard, !foldCard.offset.isEmpty,
+            !isLoading, !isLoadingFoldedReplies, !isFailed, !isTreeLoadingAll
+        else { return false }
+        return lastRequestedOffset != foldCard.offset
     }
 }
 

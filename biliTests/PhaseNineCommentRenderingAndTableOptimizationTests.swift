@@ -806,7 +806,7 @@ import XCTest
         await settle()
         XCTAssertEqual(loadMoreCount, loadMoreBeforeTap + 1)
 
-        // 5. Loaded state with .expandFolded footer
+        // 5. Loaded state with .expandFolded footer (auto-expands on display and preserves manual tap fallback)
         store.setSnapshot(
             VideoDetailCommentsRenderSnapshot(
                 comments: [sampleComment], state: .loaded, selectedSort: .hot, didCompleteInitialLoad: true,
@@ -816,11 +816,13 @@ import XCTest
         let foldFooterCell = try XCTUnwrap(
             tableView.cellForRow(at: IndexPath(row: 2, section: 0)) as? VideoDetailCommentFooterNativeTableViewCell)
         assertZeroHostingViews(in: tableView, context: "loaded.expandFolded")
+        XCTAssertGreaterThanOrEqual(loadFoldedCount, 1, "出现折叠评论卡片时应自动触发展开，无需手动点击")
+        let loadFoldedBeforeTap = loadFoldedCount
         let expandFoldedButton = try XCTUnwrap(
             collectControls(in: foldFooterCell.contentView).first(where: { $0.accessibilityIdentifier == "comments.expandFolded" }))
         expandFoldedButton.sendActions(for: .touchUpInside)
         await settle()
-        XCTAssertEqual(loadFoldedCount, 1)
+        XCTAssertEqual(loadFoldedCount, loadFoldedBeforeTap + 1)
 
         // 6. Loaded state with .noMore footer
         store.setSnapshot(
@@ -1209,6 +1211,51 @@ import XCTest
             VideoDetailCommentPaginationTriggerPolicy.shouldTriggerThreadAutoLoadMore(
                 rowIndex: 4, totalRowCount: 6, replyCount: 2, hasMore: true,
                 isLoading: false, isFailed: false, isTreeLoadingAll: false))
+
+        // 2b. Auto-expand foldCard trigger policies for main list and reply threads
+        let foldCard1 = CommentFoldCard(bottomText: "展开更多评论", pageSize: 20, offset: "fold-1")
+        let foldCard2 = CommentFoldCard(bottomText: "展开更多评论", pageSize: 20, offset: "fold-2")
+        let emptyFoldCard = CommentFoldCard(bottomText: "展开更多评论", pageSize: 20, offset: "")
+        XCTAssertTrue(
+            VideoDetailCommentPaginationTriggerPolicy.shouldAutoExpandMainListFoldCard(
+                hasMoreComments: false, foldCard: foldCard1, isLoadingMore: false, isLoadingFoldedComments: false,
+                isLoadMoreFailed: false, lastRequestedOffset: nil, isActive: true))
+        XCTAssertFalse(
+            VideoDetailCommentPaginationTriggerPolicy.shouldAutoExpandMainListFoldCard(
+                hasMoreComments: false, foldCard: foldCard1, isLoadingMore: false, isLoadingFoldedComments: false,
+                isLoadMoreFailed: false, lastRequestedOffset: "fold-1", isActive: true))
+        XCTAssertTrue(
+            VideoDetailCommentPaginationTriggerPolicy.shouldAutoExpandMainListFoldCard(
+                hasMoreComments: false, foldCard: foldCard2, isLoadingMore: false, isLoadingFoldedComments: false,
+                isLoadMoreFailed: false, lastRequestedOffset: "fold-1", isActive: true))
+        XCTAssertFalse(
+            VideoDetailCommentPaginationTriggerPolicy.shouldAutoExpandMainListFoldCard(
+                hasMoreComments: true, foldCard: foldCard1, isLoadingMore: false, isLoadingFoldedComments: false,
+                isLoadMoreFailed: false, lastRequestedOffset: nil, isActive: true))
+        XCTAssertFalse(
+            VideoDetailCommentPaginationTriggerPolicy.shouldAutoExpandMainListFoldCard(
+                hasMoreComments: false, foldCard: foldCard1, isLoadingMore: false, isLoadingFoldedComments: false,
+                isLoadMoreFailed: true, lastRequestedOffset: nil, isActive: true))
+        XCTAssertFalse(
+            VideoDetailCommentPaginationTriggerPolicy.shouldAutoExpandMainListFoldCard(
+                hasMoreComments: false, foldCard: foldCard1, isLoadingMore: false, isLoadingFoldedComments: false,
+                isLoadMoreFailed: false, lastRequestedOffset: nil, isActive: false))
+        XCTAssertFalse(
+            VideoDetailCommentPaginationTriggerPolicy.shouldAutoExpandMainListFoldCard(
+                hasMoreComments: false, foldCard: emptyFoldCard, isLoadingMore: false, isLoadingFoldedComments: false,
+                isLoadMoreFailed: false, lastRequestedOffset: nil, isActive: true))
+        XCTAssertTrue(
+            VideoDetailCommentPaginationTriggerPolicy.shouldAutoExpandThreadFoldCard(
+                hasMoreReplies: false, foldCard: foldCard1, isLoading: false, isLoadingFoldedReplies: false,
+                isFailed: false, isTreeLoadingAll: false, lastRequestedOffset: nil))
+        XCTAssertFalse(
+            VideoDetailCommentPaginationTriggerPolicy.shouldAutoExpandThreadFoldCard(
+                hasMoreReplies: false, foldCard: foldCard1, isLoading: false, isLoadingFoldedReplies: false,
+                isFailed: false, isTreeLoadingAll: false, lastRequestedOffset: "fold-1"))
+        XCTAssertFalse(
+            VideoDetailCommentPaginationTriggerPolicy.shouldAutoExpandThreadFoldCard(
+                hasMoreReplies: false, foldCard: foldCard1, isLoading: false, isLoadingFoldedReplies: false,
+                isFailed: false, isTreeLoadingAll: true, lastRequestedOffset: nil))
 
         // 3. VideoDetailCommentsRenderStore.update incremental prefix reuse
         let commentsStore = VideoDetailCommentsRenderStore()

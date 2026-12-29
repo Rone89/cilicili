@@ -864,7 +864,14 @@ extension VideoDetailViewModel {
         set { commentListState.lastPageLoadStartedAt = newValue }
     }
     func loadMoreComments() async {
-        guard !commentState.isLoading, !commentLoadMoreState.isLoading, !commentsEnd else { return }
+        guard !commentState.isLoading, !commentLoadMoreState.isLoading else { return }
+        if commentsEnd {
+            if commentFoldCard != nil {
+                commentLoadMoreState = .idle
+                await loadFoldedComments()
+            }
+            return
+        }
         let now = CACurrentMediaTime()
         guard now - lastCommentPageLoadStartedAt >= 0.8 else { return }
         if let totalReplyCount = detail.stat?.reply, totalReplyCount > 0, comments.count >= totalReplyCount {
@@ -987,7 +994,7 @@ extension VideoDetailViewModel {
             let replies = filteredComments(page.replies ?? [])
             appendUniqueComments(replies)
             let nextFoldOffset = page.cursor?.nextOffset ?? ""
-            if page.cursor?.isEnd == false, !nextFoldOffset.isEmpty, !replies.isEmpty {
+            if page.cursor?.isEnd == false, !nextFoldOffset.isEmpty, nextFoldOffset != foldCard.offset, !replies.isEmpty {
                 commentFoldCard = CommentFoldCard(
                     bottomText: foldCard.bottomText, pageSize: foldCard.pageSize, offset: nextFoldOffset)
             } else {

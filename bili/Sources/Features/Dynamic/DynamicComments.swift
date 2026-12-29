@@ -601,6 +601,7 @@ struct DynamicCommentsFooter: View {
                         .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(CommentPalette.replyAction)
                     .accessibilityIdentifier("comments.expandFolded")
+                    .task(id: foldCard.offset) { await viewModel.loadFoldedComments() }
             }
         } else {
             Text("没有更多评论了").font(.caption).foregroundStyle(CommentPalette.tertiaryMeta).frame(maxWidth: .infinity)

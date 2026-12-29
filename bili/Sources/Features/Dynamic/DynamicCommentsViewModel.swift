@@ -772,12 +772,20 @@ nonisolated enum DynamicCommentRefreshOutcome: Equatable, Sendable { case refres
         await reload()
     }
     func loadMore() async {
-        guard !state.isLoading, !loadMoreState.isLoading, !commentsEnd else { return }
+        guard !state.isLoading, !loadMoreState.isLoading else { return }
+        if commentsEnd {
+            if foldCard != nil {
+                loadMoreState = .idle
+                await loadFoldedComments()
+            }
+            return
+        }
         _ = await loadPage(emptyPageSkipLimit: 2, generation: loadGeneration, replacesExistingComments: false)
     }
     func loadFoldedComments() async {
         guard let oid = commentOID, let type = commentType, let foldCard, !isLoadingFoldedComments else { return }
         let generation = loadGeneration
+        loadMoreState = .idle
         isLoadingFoldedComments = true
         defer { isLoadingFoldedComments = false }
         do {
@@ -786,7 +794,7 @@ nonisolated enum DynamicCommentRefreshOutcome: Equatable, Sendable { case refres
             let replies = filterPolicy.filter(page.replies ?? [])
             appendUniqueComments(replies)
             let nextFoldOffset = page.cursor?.nextOffset ?? ""
-            if page.cursor?.isEnd == false, !nextFoldOffset.isEmpty, !replies.isEmpty {
+            if page.cursor?.isEnd == false, !nextFoldOffset.isEmpty, nextFoldOffset != foldCard.offset, !replies.isEmpty {
                 self.foldCard = CommentFoldCard(
                     bottomText: foldCard.bottomText, pageSize: foldCard.pageSize, offset: nextFoldOffset)
             } else {

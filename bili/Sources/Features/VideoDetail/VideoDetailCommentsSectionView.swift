@@ -464,6 +464,7 @@ private struct CommentsSectionView: View {
                         .frame(maxWidth: .infinity, minHeight: 44).padding(.vertical, 6).contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(CommentPalette.replyAction)
                     .accessibilityIdentifier("comments.expandFolded")
+                    .task(id: foldCard.offset) { await actions.loadFoldedComments() }
             }
         } else {
             Text("没有更多评论了").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 14)

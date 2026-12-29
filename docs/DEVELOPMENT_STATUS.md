@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1339`，`origin/main` 同步至 Build `1328` `c040dcd6`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1340`，`origin/main` 同步至 Build `1328` `c040dcd6`）
 - **最新已发布版本**：`2.3.1`（Build `1324`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.1
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
+
+### 评论区折叠评论改为自动展开（2026-12-29，2.3.1 Build 1340 · 本地 `main`）
+- **分支与基线**　在 `main`（接续 `d1df83a6`）将动态详情页、视频详情页与楼中楼的 B 站服务端折叠评论卡片（`CommentFoldCard`）由手动点击「展开更多评论」按钮升级为自动无缝展开，6 项构建配置同步递进至 `2.3.1`（Build `1340`），保持本地未推送。
+- **已实现**　① **主评论区自动展开策略与双端接入**（`VideoDetailCommentsTableViewHost.swift`、`DynamicComments.swift`、`VideoDetailCommentsSectionView.swift`）：在 `VideoDetailCommentPaginationTriggerPolicy` 新增 `shouldAutoExpandMainListFoldCard` / `shouldAutoExpandThreadFoldCard` 纯策略（按 `foldCard.offset` 去重，避免失败死循环或非激活页误拉）；在 `VideoDetailCommentsTableViewHost` 的 `.footer` 展示、临近底部 5 行预取、短列表/底部可见的快照刷新及标签激活时自动触发 `loadFoldedCommentsAction()`，同时为 SwiftUI 兜底尾部 `DynamicCommentsFooter` 与 `VideoDetailCommentsFooterView` 补齐 `.task(id: foldCard.offset)` 自动展开，并保留手动按钮作失败兜底；② **楼中楼折叠回复自动展开**（`VideoDetailCommentThreadNativeTableViewHost.swift`）：在回复详情列表的快照刷新（短列表/折叠尾行可见）与 `willDisplay`（临近底部 4 行或折叠尾行出现）自动触发 `loadFolded()` 并按 `offset` 去重；③ **防同游标死循环与失败重试修复**（`DynamicCommentsViewModel.swift`、`VideoDetailCommentStoreAndActions.swift`）：校验 `nextFoldOffset != foldCard.offset` 防止服务端回传重复游标导致循环，并在主列表已到底（`commentsEnd == true`）且存在 `foldCard` 时令 `loadMore()` / `loadMoreComments()` 自动转调 `loadFoldedComments()` 修复失败重试无响应问题；④ **单测补齐**（`PhaseNineCommentRenderingAndTableOptimizationTests.swift`）：更新 `.expandFolded` 断言校验自动触发展开与手动兜底点击，并补齐主列表与楼中楼 `shouldAutoExpand*FoldCard` 策略矩阵断言。
+- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，6 个改动源码文件 **0 告警 / 0 错误**），`git diff --check` 通过。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），单测已编过尚未在模拟器运行；真机 `RCe2027` 当前仍为 Build `1339`，待按需安装 Build `1340` 实测动态详情页（含少量评论动态）、视频详情页及楼中楼自动展开折叠评论的表现。
 
 ### 全栈性能优化（P0 缓存与持久化 + P1 滚动与富文本 + P2 首页与诊断轻量化）（2026-12-29，2.3.1 Build 1339 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能提交 `079af88f`，接续 `1373a7d6`）系统落地全应用 P0/P1/P2 性能优化、回归单测与真机安装，6 项构建配置为 `2.3.1`（Build `1339`，纯真机安装不递增构建号），保持本地未推送（另注：弹幕 seek 节流分支 `feat/danmaku-performance` 按纪律保持未合并，待用户明确指令）。
