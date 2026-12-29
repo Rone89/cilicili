@@ -932,7 +932,8 @@ struct BiliEmoteRenderInput {
         timestampDurationLimitSeconds: Int? = nil
     ) {
         self.content = content
-        self.inlineEmotes = inlineEmotes
+        let resolvedTrimmed = (plainText ?? content?.message)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.inlineEmotes = Self.filteredInlineEmotes(inlineEmotes, for: resolvedTrimmed)
         self.plainText = plainText
         self.baseFont = baseFont
         self.textColor = textColor
@@ -947,21 +948,46 @@ struct BiliEmoteRenderInput {
         self.lineLimit = lineLimit
         self.lineSpacing = lineSpacing
         self.timestampDurationLimitSeconds = timestampDurationLimitSeconds
-        let resolvedTrimmed = (plainText ?? content?.message)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.trimmedMessage = resolvedTrimmed
         self.prefersCJKCharacterWrapping = resolvedTrimmed.prefersCharacterWrappingForCJKText
+    }
+    private static func filteredInlineEmotes(
+        _ inlineEmotes: [String: BiliInlineEmote], for text: String
+    ) -> [String: BiliInlineEmote] {
+        guard !inlineEmotes.isEmpty, text.utf8.contains(0x5B) else { return [:] }
+        if let exact = inlineEmotes[text] {
+            return [text: exact]
+        }
+        var matched: [String: BiliInlineEmote] = [:]
+        var cursor = text.startIndex
+        while cursor < text.endIndex {
+            guard let open = text[cursor...].firstIndex(of: "[") else { break }
+            let searchStart = text.index(after: open)
+            guard searchStart < text.endIndex, let close = text[searchStart...].firstIndex(of: "]") else { break }
+            let effectiveOpen = text[searchStart..<close].lastIndex(of: "[") ?? open
+            let tokenEnd = text.index(after: close)
+            let token = String(text[effectiveOpen..<tokenEnd])
+            if let emote = inlineEmotes[token] {
+                matched[token] = emote
+                cursor = tokenEnd
+            } else {
+                cursor = searchStart
+            }
+        }
+        return matched
     }
     private var mentions: [BiliMention] { content?.mentions ?? [] }
     private var topics: [String: CommentTopic] { content?.topics ?? [:] }
     private var vote: CommentVoteRef? { content?.vote }
+    var isSimplePlainText: Bool {
+        (content?.emotes.isEmpty ?? true) && inlineEmotes.isEmpty && mentions.isEmpty && topics.isEmpty
+            && vote == nil && leadingName == nil && !showsLeadingUPBadge
+    }
     var cacheKey: String {
         let sep = "\u{1f}"
         let rawEmotes = content?.emotes
         let currentMentions = mentions
         let currentTopics = topics
-        let isSimplePlainText =
-            (rawEmotes?.isEmpty ?? true) && inlineEmotes.isEmpty && currentMentions.isEmpty && currentTopics.isEmpty
-            && vote == nil && leadingName == nil && !showsLeadingUPBadge
         if isSimplePlainText {
             var result = String()
             result.reserveCapacity(trimmedMessage.utf8.count + 96)

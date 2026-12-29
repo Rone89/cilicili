@@ -272,6 +272,21 @@ struct VideoDetailCommentThreadTableViewHost: UIViewRepresentable {
             }
         }
 
+        private func handleThreadEmotesLoaded(for item: Item) {
+            let previousHeight = measuredHeights[item]
+            measuredLayouts.removeValue(forKey: item)
+            measuredHeights.removeValue(forKey: item)
+            guard let tableView, tableView.bounds.width > 10,
+                let updated = measureLayoutIfNeeded(for: item, width: tableView.bounds.width)
+            else { return }
+            if let previousHeight, abs(previousHeight - updated.totalHeight) > 0.5 {
+                UIView.performWithoutAnimation {
+                    tableView.beginUpdates()
+                    tableView.endUpdates()
+                }
+            }
+        }
+
         private func invalidateAndReloadTranslation(rpid: Int) {
             guard let dataSource, let tableView else { return }
             let candidates: [Item] = [.rootComment, .reply(rpid), .treeNode(rpid), .dialogReply(rpid)]
@@ -755,6 +770,9 @@ struct VideoDetailCommentThreadTableViewHost: UIViewRepresentable {
                         onFocusParent: onFocusParent,
                         onTranslationStateChanged: { [weak self] in
                             self?.invalidateAndReloadTranslation(rpid: targetRPID)
+                        },
+                        onEmotesLoaded: { [weak self] in
+                            self?.handleThreadEmotesLoaded(for: item)
                         })
                 }
                 return cell

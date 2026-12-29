@@ -589,8 +589,7 @@ struct VideoDetailCommentNativeMeasuredLayout {
     private var currentEnvironment: VideoDetailCommentsCellEnvironment?
     private var currentOwnerMID: Int?
     private let avatarImageLoader = BiliNativeRemoteImageLoader()
-    private var bodyEmoteTasks: [URL: Task<Void, Never>] = [:]
-    private var replyEmoteTasks: [URL: Task<Void, Never>] = [:]
+    private var emoteLoadTask: Task<Void, Never>?
 
     private struct ConfigureSignature: Equatable {
         let displayItem: VideoDetailCommentDisplayItem
@@ -622,6 +621,7 @@ struct VideoDetailCommentNativeMeasuredLayout {
     private var onReplyToComment: ((Comment) -> Void)?
     private var onExpandText: (() -> Void)?
     private var onTranslationStateChanged: (() -> Void)?
+    private var onEmotesLoaded: (() -> Void)?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -776,10 +776,8 @@ struct VideoDetailCommentNativeMeasuredLayout {
     }
 
     private func cancelEmoteTasks() {
-        for task in bodyEmoteTasks.values { task.cancel() }
-        bodyEmoteTasks.removeAll()
-        for task in replyEmoteTasks.values { task.cancel() }
-        replyEmoteTasks.removeAll()
+        emoteLoadTask?.cancel()
+        emoteLoadTask = nil
     }
 
     func configure(
@@ -795,7 +793,8 @@ struct VideoDetailCommentNativeMeasuredLayout {
         showReplyInThread: @escaping (Comment) -> Void,
         replyToComment: ((Comment) -> Void)?,
         onExpandText: (() -> Void)?,
-        onTranslationStateChanged: @escaping () -> Void
+        onTranslationStateChanged: @escaping () -> Void,
+        onEmotesLoaded: (() -> Void)? = nil
     ) {
         currentDisplayItem = displayItem
         currentLayout = layout
@@ -807,6 +806,7 @@ struct VideoDetailCommentNativeMeasuredLayout {
         self.onReplyToComment = replyToComment
         self.onExpandText = onExpandText
         self.onTranslationStateChanged = onTranslationStateChanged
+        self.onEmotesLoaded = onEmotesLoaded
 
         let comment = displayItem.comment
         let display = displayItem.display
@@ -925,7 +925,6 @@ struct VideoDetailCommentNativeMeasuredLayout {
             ] : nil
 
         cancelEmoteTasks()
-        loadMissingEmotes(layout.bodyMissingImageURLs, for: layout.bodyInput, into: bodyLabel, isReply: false)
 
         // Translation toggle
         translationControl.isHidden = !layout.showsTranslationToggle
@@ -958,6 +957,8 @@ struct VideoDetailCommentNativeMeasuredLayout {
         configureReplyPreviews(
             layout: layout, typography: typography, appTintUIColor: appTintUIColor,
             repliesEnabled: layout.style.showsReplyPreviewContainer)
+
+        loadMissingEmotes(for: layout)
 
         setNeedsLayout()
     }
@@ -1263,7 +1264,6 @@ struct VideoDetailCommentNativeMeasuredLayout {
                 label.onNonLinkTap = { [weak self] in
                     self?.onShowReplyInThread?(targetReply)
                 }
-                loadMissingEmotes(spec.missingImageURLs, for: spec.input, into: label, isReply: true)
             } else {
                 label.isHidden = true
                 label.attributedText = nil
@@ -1296,45 +1296,65 @@ struct VideoDetailCommentNativeMeasuredLayout {
         }
     }
 
-    private func loadMissingEmotes(
-        _ urls: [URL],
-        for input: BiliEmoteRenderInput,
-        into label: BiliInteractiveAttributedLabel,
-        isReply: Bool
-    ) {
-        guard !urls.isEmpty else { return }
-        let expectedCommentID = currentDisplayItem?.id
-        for url in urls {
-            let existingTask = isReply ? replyEmoteTasks[url] : bodyEmoteTasks[url]
-            guard existingTask == nil else { continue }
-            let task = Task { [weak self, weak label] in
-                _ = await BiliEmoteImageStore.shared.image(for: url)
-                await MainActor.run {
-                    guard let self, !Task.isCancelled, self.currentDisplayItem?.id == expectedCommentID else { return }
-                    if isReply {
-                        self.replyEmoteTasks[url] = nil
-                    } else {
-                        self.bodyEmoteTasks[url] = nil
-                    }
-                    guard let label else { return }
-                    let baseKey = input.cacheKey
-                    let refreshed = input.render(baseCacheKey: baseKey)
-                    BiliLinkedText.cacheRenderResultIfComplete(refreshed, for: baseKey)
-                    if !isReply, let layout = self.currentLayout, let limit = layout.bodyLineLimit {
-                        let preview = BiliLinkedText.cachedInlinePreview(
-                            refreshed, width: layout.bodyFullWidth, lineLimit: limit,
-                            tint: input.expandTintColor)
-                        label.attributedText = preview ?? refreshed.attributedString
-                    } else {
-                        label.attributedText = refreshed.attributedString
-                    }
+    private func loadMissingEmotes(for layout: VideoDetailCommentNativeMeasuredLayout) {
+        let bodyMissing = layout.bodyMissingImageURLs
+        var replyMissingIndices: [Int] = []
+        var uniqueURLs: [URL] = []
+        var seen = Set<URL>()
+        for url in bodyMissing where seen.insert(url).inserted {
+            uniqueURLs.append(url)
+        }
+        if layout.showsReplyContainer {
+            for (idx, spec) in layout.replyPreviews.enumerated() where !spec.missingImageURLs.isEmpty {
+                replyMissingIndices.append(idx)
+                for url in spec.missingImageURLs where seen.insert(url).inserted {
+                    uniqueURLs.append(url)
                 }
             }
-            if isReply {
-                replyEmoteTasks[url] = task
-            } else {
-                bodyEmoteTasks[url] = task
+        }
+        guard !uniqueURLs.isEmpty else { return }
+        let expectedCommentID = currentDisplayItem?.id
+        emoteLoadTask = Task { @MainActor [weak self] in
+            let anyLoaded = await withTaskGroup(of: Bool.self) { group in
+                for url in uniqueURLs {
+                    group.addTask {
+                        await BiliEmoteImageStore.shared.image(for: url) != nil
+                    }
+                }
+                var loadedAny = false
+                for await loaded in group where loaded {
+                    loadedAny = true
+                }
+                return loadedAny
             }
+            guard let self, !Task.isCancelled, self.currentDisplayItem?.id == expectedCommentID else { return }
+            self.emoteLoadTask = nil
+            guard anyLoaded else { return }
+            if !bodyMissing.isEmpty {
+                let baseKey = layout.bodyInput.cacheKey
+                let refreshed = layout.bodyInput.render(baseCacheKey: baseKey)
+                BiliLinkedText.cacheRenderResultIfComplete(refreshed, for: baseKey)
+                if let limit = layout.bodyLineLimit {
+                    let preview = BiliLinkedText.cachedInlinePreview(
+                        refreshed, width: layout.bodyFullWidth, lineLimit: limit,
+                        tint: layout.bodyInput.expandTintColor)
+                    self.bodyLabel.attributedText = preview ?? refreshed.attributedString
+                } else {
+                    self.bodyLabel.attributedText = refreshed.attributedString
+                }
+            }
+            for idx in replyMissingIndices
+                where idx < layout.replyPreviews.count && idx < self.replyPreviewLabels.count
+            {
+                let label = self.replyPreviewLabels[idx]
+                guard !label.isHidden else { continue }
+                let spec = layout.replyPreviews[idx]
+                let baseKey = spec.input.cacheKey
+                let refreshed = spec.input.render(baseCacheKey: baseKey)
+                BiliLinkedText.cacheRenderResultIfComplete(refreshed, for: baseKey)
+                label.attributedText = refreshed.attributedString
+            }
+            self.onEmotesLoaded?()
         }
     }
 

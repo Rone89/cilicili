@@ -68,7 +68,7 @@ final class VideoDetailCommentThreadItemNativeTableViewCell: UITableViewCell, UI
     private var currentTypography: VideoDetailCommentNativeTypographyCache?
     private var currentEnvironment: VideoDetailCommentThreadCellEnvironment?
     private let avatarImageLoader = BiliNativeRemoteImageLoader()
-    private var bodyEmoteTasks: [URL: Task<Void, Never>] = [:]
+    private var bodyEmoteTask: Task<Void, Never>?
 
     private var likeEntryKey: CommentLikeEntryKey?
     private var likeDisplayState = CommentLikeDisplayState(isLiked: false, likeCount: 0)
@@ -81,6 +81,7 @@ final class VideoDetailCommentThreadItemNativeTableViewCell: UITableViewCell, UI
     private var onToggleCollapse: (() -> Void)?
     private var onFocusParent: (() -> Void)?
     private var onTranslationStateChanged: (() -> Void)?
+    private var onEmotesLoaded: (() -> Void)?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -231,8 +232,8 @@ final class VideoDetailCommentThreadItemNativeTableViewCell: UITableViewCell, UI
     }
 
     private func cancelEmoteTasks() {
-        for task in bodyEmoteTasks.values { task.cancel() }
-        bodyEmoteTasks.removeAll()
+        bodyEmoteTask?.cancel()
+        bodyEmoteTask = nil
     }
 
     func applyExternalLikeStateChange(key: CommentLikeEntryKey, state: CommentLikeDisplayState) {
@@ -270,7 +271,8 @@ final class VideoDetailCommentThreadItemNativeTableViewCell: UITableViewCell, UI
         onShowDialog: (() -> Void)?,
         onToggleCollapse: (() -> Void)?,
         onFocusParent: (() -> Void)?,
-        onTranslationStateChanged: @escaping () -> Void
+        onTranslationStateChanged: @escaping () -> Void,
+        onEmotesLoaded: (() -> Void)? = nil
     ) {
         currentLayout = layout
         currentTypography = typography
@@ -279,6 +281,7 @@ final class VideoDetailCommentThreadItemNativeTableViewCell: UITableViewCell, UI
         self.onToggleCollapse = onToggleCollapse
         self.onFocusParent = onFocusParent
         self.onTranslationStateChanged = onTranslationStateChanged
+        self.onEmotesLoaded = onEmotesLoaded
 
         let input = layout.input
         let comment = input.comment
@@ -610,22 +613,29 @@ final class VideoDetailCommentThreadItemNativeTableViewCell: UITableViewCell, UI
 
     private func loadMissingEmotes(_ urls: [URL], for input: BiliEmoteRenderInput, commentID: Int) {
         guard !urls.isEmpty else { return }
+        let uniqueURLs = Array(Set(urls))
         let baseCacheKey = input.cacheKey
-        for url in urls {
-            guard bodyEmoteTasks[url] == nil else { continue }
-            let task = Task { [weak self] in
-                let loaded = await BiliEmoteImageStore.shared.image(for: url)
-                await MainActor.run { [weak self] in
-                    guard let self, !Task.isCancelled, self.currentLayout?.input.comment.id == commentID else { return }
-                    self.bodyEmoteTasks[url] = nil
-                    guard loaded != nil else { return }
-                    let rendered = input.render(baseCacheKey: baseCacheKey)
-                    BiliLinkedText.cacheRenderResultIfComplete(rendered, for: baseCacheKey)
-                    self.bodyLabel.attributedText = rendered.attributedString
-                    self.bodyLabel.setNeedsDisplay()
+        bodyEmoteTask = Task { @MainActor [weak self] in
+            let anyLoaded = await withTaskGroup(of: Bool.self) { group in
+                for url in uniqueURLs {
+                    group.addTask {
+                        await BiliEmoteImageStore.shared.image(for: url) != nil
+                    }
                 }
+                var loadedAny = false
+                for await loaded in group where loaded {
+                    loadedAny = true
+                }
+                return loadedAny
             }
-            bodyEmoteTasks[url] = task
+            guard let self, !Task.isCancelled, self.currentLayout?.input.comment.id == commentID else { return }
+            self.bodyEmoteTask = nil
+            guard anyLoaded else { return }
+            let rendered = input.render(baseCacheKey: baseCacheKey)
+            BiliLinkedText.cacheRenderResultIfComplete(rendered, for: baseCacheKey)
+            self.bodyLabel.attributedText = rendered.attributedString
+            self.bodyLabel.setNeedsDisplay()
+            self.onEmotesLoaded?()
         }
     }
 

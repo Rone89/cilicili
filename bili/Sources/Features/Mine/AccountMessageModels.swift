@@ -714,10 +714,20 @@ nonisolated struct AccountMessageFeedState: Equatable {
     @Published private(set) var privateMessageUnreadCount = 0
     @Published private(set) var inlineEmotes = [String: BiliInlineEmote]()
     @Published private(set) var unreadState: LoadingState = .idle
-    @Published private(set) var feeds: [AccountMessageCategory: AccountMessageFeedState]
+    @Published private(set) var feeds: [AccountMessageCategory: AccountMessageFeedState] {
+        didSet { feedsRevision &+= 1 }
+    }
     @Published private(set) var mutatingItemIDs = Set<String>()
     @Published private(set) var actionErrorMessage: String?
     @Published private(set) var isMarkingAllRead = false
+    private struct FilteredItemsCacheKey: Equatable {
+        let feedsRevision: Int
+        let filter: AccountMessageInboxFilter
+        let normalizedQuery: String
+    }
+    private var feedsRevision = 0
+    private var cachedFilteredItemsKey: FilteredItemsCacheKey?
+    private var cachedFilteredItems: [AccountMessageItem] = []
     private let service: AccountMessageService
     private let sessionStore: SessionStore
     let diagnosticsStore: AccountMessageDiagnosticsStore
@@ -844,6 +854,8 @@ nonisolated struct AccountMessageFeedState: Equatable {
         hasLoadedInlineEmotes = false
         unreadState = .idle
         feeds = Self.emptyFeedStates
+        cachedFilteredItemsKey = nil
+        cachedFilteredItems = []
         mutatingItemIDs = []
         actionErrorMessage = nil
         isMarkingAllRead = false
@@ -965,11 +977,19 @@ nonisolated struct AccountMessageFeedState: Equatable {
         let normalizedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines).folding(
             options: [.caseInsensitive, .diacriticInsensitive], locale: .current
         ).lowercased()
-        return AccountMessageCategory.allCases.flatMap { feedState(for: $0).items }.filter { item in
+        let cacheKey = FilteredItemsCacheKey(
+            feedsRevision: feedsRevision, filter: filter, normalizedQuery: normalizedQuery)
+        if cachedFilteredItemsKey == cacheKey {
+            return cachedFilteredItems
+        }
+        let result = AccountMessageCategory.allCases.flatMap { feedState(for: $0).items }.filter { item in
             if filter == .unread, !isNew(item) { return false }
             if let category = filter.category, item.category != category { return false }
             return normalizedQuery.isEmpty || item.searchableText.contains(normalizedQuery)
         }.sorted { ($0.timestamp ?? .distantPast) > ($1.timestamp ?? .distantPast) }
+        cachedFilteredItemsKey = cacheKey
+        cachedFilteredItems = result
+        return result
     }
     func isNew(_ item: AccountMessageItem) -> Bool { feedState(for: item.category).newItemIDs.contains(item.id) }
     var isLoadingAllFeeds: Bool { AccountMessageCategory.allCases.contains { feedState(for: $0).state.isLoading } }

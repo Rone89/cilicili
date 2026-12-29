@@ -398,20 +398,23 @@ extension UIApplication {
     var relatedArtworkPrefetchGeneration = 0
     var commentListState = VideoDetailCommentListState()
     let replyPreviewHydrator = CommentReplyPreviewHydrator()
-    var replyThreads: [Int: [Comment]] = [:] { didSet { syncCommentThreadRenderStore() } }
-    var replyThreadStates: [Int: LoadingState] = [:] { didSet { syncCommentThreadRenderStore() } }
+    var replyThreads: [Int: [Comment]] = [:] { didSet { scheduleCommentThreadRenderStoreSync() } }
+    var replyThreadStates: [Int: LoadingState] = [:] { didSet { scheduleCommentThreadRenderStoreSync() } }
     var replyThreadPages: [Int: Int] = [:]
     var replyThreadOffsets: [Int: String] = [:]
-    var replyThreadHasMore: [Int: Bool] = [:] { didSet { syncCommentThreadRenderStore() } }
-    var replyThreadSorts: [Int: CommentSort] = [:] { didSet { syncCommentThreadRenderStore() } }
-    var replyThreadFoldCards: [Int: CommentFoldCard] = [:] { didSet { syncCommentThreadRenderStore() } }
-    var replyThreadLoadingFoldIDs: Set<Int> = [] { didSet { syncCommentThreadRenderStore() } }
+    var replyThreadHasMore: [Int: Bool] = [:] { didSet { scheduleCommentThreadRenderStoreSync() } }
+    var replyThreadSorts: [Int: CommentSort] = [:] { didSet { scheduleCommentThreadRenderStoreSync() } }
+    var replyThreadFoldCards: [Int: CommentFoldCard] = [:] { didSet { scheduleCommentThreadRenderStoreSync() } }
+    var replyThreadLoadingFoldIDs: Set<Int> = [] { didSet { scheduleCommentThreadRenderStoreSync() } }
     var replyThreadLoadTokens: [Int: UUID] = [:]
-    var dialogThreads: [String: [Comment]] = [:] { didSet { syncCommentThreadRenderStore() } }
-    var dialogThreadStates: [String: LoadingState] = [:] { didSet { syncCommentThreadRenderStore() } }
+    var dialogThreads: [String: [Comment]] = [:] { didSet { scheduleCommentThreadRenderStoreSync() } }
+    var dialogThreadStates: [String: LoadingState] = [:] { didSet { scheduleCommentThreadRenderStoreSync() } }
     var dialogThreadOffsets: [String: String] = [:]
-    var dialogThreadHasMore: [String: Bool] = [:] { didSet { syncCommentThreadRenderStore() } }
+    var dialogThreadHasMore: [String: Bool] = [:] { didSet { scheduleCommentThreadRenderStoreSync() } }
     var dialogThreadLoadTokens: [String: UUID] = [:]
+    var commentThreadStateVersion = 0
+    var isBatchingCommentThreadUpdates = false
+    var commentThreadSyncScheduled = false
     var deepLinkCommentThreadAnchor: VideoDetailCommentThreadAnchor?
     let commentActionCoordinator = CommentActionCoordinator()
     @Published var selectedCID: Int? { didSet { scheduleRenderStoreSync(.playback) } }

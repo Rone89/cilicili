@@ -375,6 +375,7 @@ struct DynamicAttributedTextLabel: UIViewRepresentable {
         label.numberOfLines = input.maxLines ?? 0
         label.lineBreakMode = input.lineBreakMode
         let renderResult = context.coordinator.render(input)
+        label.renderCacheKey = renderResult.key
         if context.coordinator.appliedRenderKey != renderResult.key {
             label.attributedText = renderResult.attributedString
             label.invalidateIntrinsicContentSize()
@@ -434,11 +435,16 @@ struct DynamicAttributedTextLabel: UIViewRepresentable {
             return renderResult
         }
         func loadMissingImages(_ urls: [URL], into label: DynamicTextKitAttributedLabel) {
+            let urlSet = Set(urls)
+            for (existingURL, task) in imageTasks where !urlSet.contains(existingURL) {
+                task.cancel()
+                imageTasks[existingURL] = nil
+            }
             for url in urls where imageTasks[url] == nil {
                 imageTasks[url] = Task { [weak self, weak label] in
                     _ = await BiliEmoteImageStore.shared.image(for: url)
                     await MainActor.run {
-                        guard let self else { return }
+                        guard !Task.isCancelled, let self else { return }
                         self.imageTasks[url] = nil
                         guard let label, let currentInput = self.currentInput else { return }
                         self.cachedInputKey = nil
@@ -447,6 +453,7 @@ struct DynamicAttributedTextLabel: UIViewRepresentable {
                             DynamicAttributedTextLabel.sharedRenderCache.set(renderResult, for: currentInput.cacheKey)
                         }
                         self.appliedRenderKey = renderResult.key
+                        label.renderCacheKey = renderResult.key
                         label.attributedText = renderResult.attributedString
                         label.invalidateIntrinsicContentSize()
                         label.onContentLayoutChange?()
@@ -459,6 +466,13 @@ struct DynamicAttributedTextLabel: UIViewRepresentable {
 }
 
 final class DynamicTextKitAttributedLabel: UIView {
+    var renderCacheKey: String? {
+        didSet {
+            if oldValue != renderCacheKey {
+                previewWidth = nil
+            }
+        }
+    }
     var attributedText: NSAttributedString? {
         didSet {
             textStorage.setAttributedString(attributedText ?? NSAttributedString())
@@ -588,11 +602,16 @@ final class DynamicTextKitAttributedLabel: UIView {
         let usedRect = layoutManager.usedRect(for: textContainer)
         return CGSize(width: ceil(width), height: ceil(measuredHeight(usedRect: usedRect)))
     }
+    func previewCacheKey(forWidth width: CGFloat) -> String? {
+        guard let baseKey = renderCacheKey, !baseKey.isEmpty, width.isFinite, width > 1 else { return nil }
+        return "\(baseKey)|\(Int(ceil(width)))|\(numberOfLines)|\(expansionTint.rgbaCacheKey)"
+    }
     private func configureTextContainer(size: CGSize) {
         if let attributedText, onExpand != nil, previewWidth != size.width {
             previewWidth = size.width
             let preview = InlineTextExpansion.preview(
-                attributedText, width: size.width, lineLimit: numberOfLines, tint: expansionTint)
+                attributedText, width: size.width, lineLimit: numberOfLines, tint: expansionTint,
+                cacheKey: previewCacheKey(forWidth: size.width))
             textStorage.setAttributedString(preview ?? attributedText)
             accessibilityLabel = textStorage.string
         }

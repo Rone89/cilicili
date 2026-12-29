@@ -234,6 +234,8 @@ import UIKit
         private var lastHeaderSignature: HeaderSignature?
         private var lastFooterSignature: FooterSignature?
         private var lastSelectedSort: CommentSort?
+        private var lastAppliedItemsRevision: Int?
+        private var lastContentState: CommentsSectionContentState?
         private var appliedTopInset: CGFloat = 0
         private var lastAdjustmentToken: Int?
         private var pendingScrollAdjustment: VideoDetailScrollAdjustment?
@@ -428,6 +430,8 @@ import UIKit
                 lastSelectedSort = props.store.selectedSort
                 lastHeaderSignature = nil
                 lastFooterSignature = nil
+                lastAppliedItemsRevision = nil
+                lastContentState = nil
                 refreshSnapshot(reloadData: true)
             } else if showsInlineHeaderChanged {
                 cachedRowHeights[.header] = nil
@@ -583,6 +587,73 @@ import UIKit
             guard let dataSource else { return }
             refreshInteractionContextCache()
             let store = props.store
+            let sortChanged = lastSelectedSort != nil && lastSelectedSort != store.selectedSort
+            let headerSignature = HeaderSignature(
+                replyCountText: store.replyCountText, selectedSort: store.selectedSort,
+                inputDisable: store.inputDisable, inputDisableText: store.inputDisableText)
+            let footerSignature = FooterSignature(
+                loadMoreState: store.loadMoreState, hasMoreComments: store.hasMoreComments,
+                foldCard: store.foldCard, isLoadingFoldedComments: store.isLoadingFoldedComments)
+            let headerChanged = lastHeaderSignature != nil && lastHeaderSignature != headerSignature
+            let footerChanged = lastFooterSignature != nil && lastFooterSignature != footerSignature
+            let shouldShowLoadingPlaceholder =
+                store.state.isLoading || (store.state == .idle && !store.didCompleteInitialLoad)
+            let currentContentState = CommentsSectionContentState(
+                store: store, shouldShowLoadingPlaceholder: shouldShowLoadingPlaceholder)
+
+            // O(1) fast path: when comment items haven't changed and the list remains in .loaded state,
+            // only reconfigure .header / .footer without rebuilding or diffing all N comments.
+            if !reloadData, !sortChanged,
+                lastAppliedItemsRevision == store.itemsRevision,
+                lastContentState == .loaded, currentContentState == .loaded
+            {
+                evictStructuralHeights(
+                    headerChanged: headerChanged || !props.showsInlineHeader,
+                    footerChanged: footerChanged)
+                var reconfiguredTargets: [Item] = []
+                if props.showsInlineHeader, headerChanged {
+                    reconfiguredTargets.append(.header)
+                }
+                if footerChanged {
+                    reconfiguredTargets.append(.footer)
+                }
+                if !reconfiguredTargets.isEmpty {
+                    let canSeedNow = VideoDetailCommentHeightSeedingPolicy.shouldSeedOffscreen(
+                        isActive: props.isActive || props.tabSwipeDriver?.isTransitionActive == true,
+                        width: tableView?.bounds.width ?? 0)
+                    if canSeedNow, let tableView, tableView.bounds.width > 10 {
+                        for target in reconfiguredTargets where seededHeights[target] == nil {
+                            measureSeedHeight(for: target, width: tableView.bounds.width)
+                        }
+                    }
+                    var snapshot = dataSource.snapshot()
+                    let validTargets = reconfiguredTargets.filter { snapshot.indexOfItem($0) != nil }
+                    if !validTargets.isEmpty {
+                        snapshot.reconfigureItems(validTargets)
+                        dataSource.apply(snapshot, animatingDifferences: false)
+                        diffableApplyCountForTesting += 1
+                        if let tableView {
+                            UIView.performWithoutAnimation {
+                                tableView.beginUpdates()
+                                tableView.endUpdates()
+                            }
+                        }
+                    }
+                }
+                lastHeaderSignature = headerSignature
+                lastFooterSignature = footerSignature
+                if let requestedToken = requestedLoadMoreToken, requestedToken != store.comments.count {
+                    requestedLoadMoreToken = nil
+                    requestedLoadMoreAt = 0
+                }
+                if store.foldCard == nil {
+                    requestedFoldCardOffset = nil
+                }
+                lastSelectedSort = store.selectedSort
+                triggerPaginationIfFooterVisibleOrShort()
+                return
+            }
+
             let newItemsByID = Self.makeItemsByID(store.commentItems)
             let previousItemsByID = itemsByID
             itemsByID = newItemsByID
@@ -595,15 +666,6 @@ import UIKit
                     + " bounds=\(Int(tableView?.bounds.height ?? 0))"
                     + " insetTop=\(Int(tableView?.contentInset.top ?? 0))"
                     + " width=\(Int(tableView?.bounds.width ?? 0))")
-            let sortChanged = lastSelectedSort != nil && lastSelectedSort != store.selectedSort
-            let headerSignature = HeaderSignature(
-                replyCountText: store.replyCountText, selectedSort: store.selectedSort,
-                inputDisable: store.inputDisable, inputDisableText: store.inputDisableText)
-            let footerSignature = FooterSignature(
-                loadMoreState: store.loadMoreState, hasMoreComments: store.hasMoreComments,
-                foldCard: store.foldCard, isLoadingFoldedComments: store.isLoadingFoldedComments)
-            let headerChanged = lastHeaderSignature != nil && lastHeaderSignature != headerSignature
-            let footerChanged = lastFooterSignature != nil && lastFooterSignature != footerSignature
             evictStructuralHeights(
                 headerChanged: reloadData || sortChanged || headerChanged || !props.showsInlineHeader,
                 footerChanged: reloadData || sortChanged || footerChanged)
@@ -703,6 +765,8 @@ import UIKit
             }
             lastHeaderSignature = headerSignature
             lastFooterSignature = footerSignature
+            lastAppliedItemsRevision = store.itemsRevision
+            lastContentState = currentContentState
             if reloadData || sortChanged {
                 requestedLoadMoreToken = nil
                 requestedLoadMoreAt = 0
@@ -789,6 +853,9 @@ import UIKit
                             ? nil : { [weak self] in self?.expandCommentText(id) },
                         onTranslationStateChanged: { [weak self] in
                             self?.invalidateAndReloadCommentHeight(id)
+                        },
+                        onEmotesLoaded: { [weak self] in
+                            self?.handleCommentEmotesLoaded(id)
                         })
                 }
                 return cell
@@ -893,6 +960,27 @@ import UIKit
         private func expandCommentText(_ id: Int) {
             guard expandedCommentIDs.insert(id).inserted else { return }
             invalidateAndReloadCommentHeight(id)
+        }
+        private func handleCommentEmotesLoaded(_ id: Int) {
+            let item = Item.comment(id)
+            let previousHeight = cachedRowHeights[item] ?? seededHeights[item]
+            measuredCommentLayouts.removeValue(forKey: id)
+            guard let displayItem = itemsByID[id], let tableView, tableView.bounds.width > 10 else {
+                cachedRowHeights[item] = nil
+                seededHeights[item] = nil
+                return
+            }
+            let updatedLayout = measureNativeCommentLayout(
+                for: id, displayItem: displayItem, width: tableView.bounds.width)
+            let updatedHeight = max(updatedLayout.totalHeight.rounded(.up), 1)
+            seededHeights[item] = updatedHeight
+            if let previousHeight, abs(previousHeight - updatedHeight) > 0.5 {
+                cachedRowHeights[item] = updatedHeight
+                UIView.performWithoutAnimation {
+                    tableView.beginUpdates()
+                    tableView.endUpdates()
+                }
+            }
         }
         private func invalidateAndReloadCommentHeight(_ id: Int) {
             let item = Item.comment(id)

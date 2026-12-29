@@ -203,13 +203,14 @@ private struct AccountMessageInboxView: View {
     @EnvironmentObject private var sessionStore: SessionStore
     @State private var filter: AccountMessageInboxFilter = .all
     @State private var searchText = ""
+    @State private var debouncedSearchText = ""
     @State private var pendingDeletion: AccountMessageItem?
     var body: some View {
         List {
             if !sessionStore.isLoggedIn {
                 Section { LibraryEmptyRow(title: "登录后可查看账号消息", systemImage: "person.crop.circle") }
             } else {
-                let items = viewModel.filteredItems(filter: filter, searchText: searchText)
+                let items = viewModel.filteredItems(filter: filter, searchText: debouncedSearchText)
                 ForEach(viewModel.loadedFeedErrorMessages, id: \.self) { message in
                     Section {
                         LibraryErrorRow(title: "部分消息加载失败", message: message) { Task { await viewModel.refreshAll() } }
@@ -221,8 +222,8 @@ private struct AccountMessageInboxView: View {
                             LibraryLoadingRow(title: "正在加载通知")
                         } else {
                             LibraryEmptyRow(
-                                title: searchText.isEmpty ? "没有符合筛选的通知" : "没有找到相关通知",
-                                systemImage: searchText.isEmpty ? filter.systemImage : "magnifyingglass")
+                                title: debouncedSearchText.isEmpty ? "没有符合筛选的通知" : "没有找到相关通知",
+                                systemImage: debouncedSearchText.isEmpty ? filter.systemImage : "magnifyingglass")
                         }
                     }
                 } else {
@@ -262,6 +263,18 @@ private struct AccountMessageInboxView: View {
                     ).labelStyle(.iconOnly)
                 }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("筛选：\(filter.title)")
             }
+        }.task(id: searchText) {
+            if searchText.isEmpty {
+                debouncedSearchText = ""
+                return
+            }
+            do {
+                try await Task.sleep(for: .milliseconds(150))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            debouncedSearchText = searchText
         }.task { await viewModel.loadAllIfNeeded() }.refreshable { await viewModel.refreshAll() }
             .accountMessageDeleteDialog(pendingDeletion: $pendingDeletion, viewModel: viewModel)
             .accountMessageActionAlert(viewModel: viewModel)

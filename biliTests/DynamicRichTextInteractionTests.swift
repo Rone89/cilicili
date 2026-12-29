@@ -260,6 +260,30 @@ final class DynamicRichTextInteractionTests: XCTestCase {
             XCTAssertEqual(current - previous, expectedLineHeight, accuracy: 0.001)
         }
     }
+    @MainActor func testDynamicTextKitLabelGeneratesStablePreviewCacheKey() throws {
+        let font = UIFont.systemFont(ofSize: 17)
+        let text = "一\n二\n三\n四\n五\n六\n七"
+        let collapsedInput = DynamicAttributedTextInput(
+            segments: [.text(text)], baseFont: font, textColor: .label, emoteSize: 20, maxLines: 6, typographyRole: nil)
+        let label = DynamicTextKitAttributedLabel()
+        label.numberOfLines = 6
+        label.lineBreakMode = collapsedInput.lineBreakMode
+        label.expansionTint = .systemPink
+        label.onExpand = {}
+        XCTAssertNil(label.previewCacheKey(forWidth: 320))
+
+        label.renderCacheKey = collapsedInput.cacheKey
+        label.attributedText = collapsedInput.render().attributedString
+        let keyAt320 = try XCTUnwrap(label.previewCacheKey(forWidth: 320))
+        XCTAssertEqual(label.previewCacheKey(forWidth: 319.4), keyAt320)
+        XCTAssertNotEqual(label.previewCacheKey(forWidth: 280), keyAt320)
+
+        label.expansionTint = .systemBlue
+        XCTAssertNotEqual(label.previewCacheKey(forWidth: 320), keyAt320)
+
+        let measured = label.measuredSize(fittingWidth: 320)
+        XCTAssertGreaterThan(measured.height, 0)
+    }
     @MainActor private func makeInput(segments: [DynamicTextSegment]) -> DynamicAttributedTextInput {
         DynamicAttributedTextInput(
             segments: segments, baseFont: UIFont.systemFont(ofSize: 17), textColor: .label, emoteSize: 20,

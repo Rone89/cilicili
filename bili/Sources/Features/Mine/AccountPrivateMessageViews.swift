@@ -203,23 +203,51 @@ struct NativePrivateMessageComposerPresentation<Content: View>: View {
 }
 
 @MainActor enum PrivateMessageTextLayout {
-    static func attributedText(text: String, inlineEmotes: [String: BiliInlineEmote], font: UIFont)
-        -> NSAttributedString
-    {
+    private static let sizingLabel: UILabel = {
+        let label = UILabel()
+        label.numberOfLines = 0
+        return label
+    }()
+    private static let widthCache: NSCache<NSString, NSNumber> = {
+        let cache = NSCache<NSString, NSNumber>()
+        cache.countLimit = 400
+        return cache
+    }()
+    private static func makeRenderInput(
+        text: String, inlineEmotes: [String: BiliInlineEmote], font: UIFont
+    ) -> BiliEmoteRenderInput {
         BiliEmoteRenderInput(
             content: nil, inlineEmotes: inlineEmotes, plainText: text, baseFont: font, textColor: .label,
             accentColor: .systemBlue, leadingName: nil, leadingNameColor: .label, leadingNameFont: nil,
             emoteSize: 21 * font.pointSize / AppTypography.Role.messageBody.pointSize, lineLimit: nil, lineSpacing: 0
-        ).render().attributedString
+        )
+    }
+    static func attributedText(text: String, inlineEmotes: [String: BiliInlineEmote], font: UIFont)
+        -> NSAttributedString
+    {
+        BiliLinkedText.cachedRenderResult(for: makeRenderInput(text: text, inlineEmotes: inlineEmotes, font: font))
+            .attributedString
     }
     static func width(text: String, inlineEmotes: [String: BiliInlineEmote], font: UIFont, maximumWidth: CGFloat)
         -> CGFloat
     {
-        let label = UILabel()
-        label.numberOfLines = 0
-        label.attributedText = attributedText(text: text, inlineEmotes: inlineEmotes, font: font)
-        let size = label.sizeThatFits(CGSize(width: maximumWidth, height: .greatestFiniteMagnitude))
-        return min(max(ceil(size.width), 12), maximumWidth)
+        let input = makeRenderInput(text: text, inlineEmotes: inlineEmotes, font: font)
+        let rendered = BiliLinkedText.cachedRenderResult(for: input)
+        let maxWidthBucket = Int(ceil(maximumWidth))
+        let cacheKey = "\(rendered.key)|\(maxWidthBucket)" as NSString
+        if rendered.missingImageURLs.isEmpty, let cached = widthCache.object(forKey: cacheKey) {
+            return CGFloat(cached.doubleValue)
+        }
+        sizingLabel.attributedText = rendered.attributedString
+        let size = sizingLabel.sizeThatFits(CGSize(width: maximumWidth, height: .greatestFiniteMagnitude))
+        let resolved = min(max(ceil(size.width), 12), maximumWidth)
+        if rendered.missingImageURLs.isEmpty {
+            widthCache.setObject(NSNumber(value: Double(resolved)), forKey: cacheKey)
+        }
+        return resolved
+    }
+    static func clearWidthCache() {
+        widthCache.removeAllObjects()
     }
 }
 
@@ -674,7 +702,6 @@ struct AccountPrivateMessageConversationView: View {
                 containerHeight: conversationSize.height, adaptiveEnabled: true)
             : LibraryStore.standardPageHorizontalInset
     }
-    @FocusState private var isComposerFocused: Bool
     let session: AccountPrivateMessageSession
     @ObservedObject var viewModel: AccountMessageCenterViewModel
     let onMarkedRead: () -> Void
@@ -691,17 +718,8 @@ struct AccountPrivateMessageConversationView: View {
     @State private var didMarkRead = false
     @State private var isMarkingRead = false
     @State private var lastAcknowledgedSequence: Int?
-    @State private var draft = ""
-    @State private var isSending = false
+    @State private var isComposerBusy = false
     @State private var isSynchronizingLatest = false
-    @State private var isSendingImage = false
-    @State private var sendErrorMessage: String?
-    @State private var showsEmotePicker = false
-    @State private var showsPhotoPicker = false
-    @State private var selectedPhoto: PhotosPickerItem?
-    @State private var failedImageData: Data?
-    @State private var lastFailureWasImage = false
-    @State private var draftSaveTask: Task<Void, Never>?
     @State private var pendingWithdrawal: AccountPrivateMessage?
     @State private var reportingMessage: AccountPrivateMessage?
     @State private var mutatingMessageIDs = Set<Int>()
@@ -745,7 +763,6 @@ struct AccountPrivateMessageConversationView: View {
                 scrollToLatest(using: proxy)
             }.task(id: session.talkerID) {
                 guard state == .idle else { return }
-                draft = viewModel.privateMessageDraft(talkerID: session.talkerID)
                 if session.unreadCount == 0 { lastAcknowledgedSequence = session.lastMessageSequence }
                 async let readAcknowledgement: Void = markReadIfNeeded(latestSequence: session.lastMessageSequence)
                 await load(reset: true)
@@ -753,21 +770,22 @@ struct AccountPrivateMessageConversationView: View {
                 _ = await readAcknowledgement
                 await synchronizeLoop(using: proxy)
             }.safeAreaInset(edge: .bottom, spacing: 0) {
-                composer(using: proxy, focus: $isComposerFocused)
-                    .padding(.horizontal, effectiveHorizontalInset)
-                    .padding(.top, 8)
-                    .padding(.bottom, 10)
-                    .adaptiveReadableWidth(maxWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
-            }.sheet(isPresented: $showsEmotePicker) {
-                AccountPrivateMessageEmotePicker(emotes: Array(viewModel.inlineEmotes.values)) { token in
-                    draft.append(token)
-                    isComposerFocused = true
-                }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
-            }.photosPicker(
-                isPresented: $showsPhotoPicker, selection: $selectedPhoto, matching: .images
-            ).onChange(of: selectedPhoto) { _, item in
-                guard let item else { return }
-                Task { await sendSelectedPhoto(item, using: proxy) }
+                AccountPrivateMessageComposerPanel(
+                    talkerID: session.talkerID,
+                    viewModel: viewModel,
+                    onBusyStateChanged: { busy in
+                        if isComposerBusy != busy { isComposerBusy = busy }
+                    },
+                    onMessageSent: {
+                        await load(reset: true)
+                        scrollToLatest(using: proxy)
+                        onConversationChanged()
+                    }
+                )
+                .padding(.horizontal, effectiveHorizontalInset)
+                .padding(.top, 8)
+                .padding(.bottom, 10)
+                .adaptiveReadableWidth(maxWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
             }
         }.overlay { if messages.isEmpty { emptyContent } }
             .overlay(alignment: .top) {
@@ -815,7 +833,7 @@ struct AccountPrivateMessageConversationView: View {
                             VideoOwnerRouteLink(owner: owner) { Label("个人空间", systemImage: "person.crop.circle") }
                         }
                         Button("刷新消息", systemImage: "arrow.clockwise") { Task { await load(reset: true) } }.disabled(
-                            state.isLoading || isSending || isSendingImage)
+                            state.isLoading || isComposerBusy)
                     } label: {
                         Label("会话操作", systemImage: "ellipsis")
                     }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("会话操作")
@@ -846,16 +864,9 @@ struct AccountPrivateMessageConversationView: View {
                 Button("好") { messageActionErrorMessage = nil }
             } message: {
                 Text(messageActionErrorMessage ?? "请稍后重试")
-            }.onChange(of: draft) { _, _ in scheduleDraftSave() }
-            .onChange(of: sendErrorMessage) { _, newValue in
-                if let newValue {
-                    AccessibilityNotification.Announcement(newValue).post()
-                }
             }
             .onDisappear {
-                draftSaveTask?.cancel()
                 copyToastTask?.cancel()
-                viewModel.savePrivateMessageDraft(draft, talkerID: session.talkerID)
                 onConversationChanged()
             }
     }
@@ -968,7 +979,7 @@ struct AccountPrivateMessageConversationView: View {
         }
     }
     private func synchronizeLatestMessages() async -> Bool? {
-        guard !isSynchronizingLatest, !state.isLoading, !isSending, !isSendingImage else { return false }
+        guard !isSynchronizingLatest, !state.isLoading, !isComposerBusy else { return false }
         isSynchronizingLatest = true
         defer { isSynchronizingLatest = false }
         do {
@@ -983,15 +994,6 @@ struct AccountPrivateMessageConversationView: View {
             }
             return (messages.last?.sequence ?? 0) > previousLatestSequence
         } catch { return nil }
-    }
-    private func scheduleDraftSave() {
-        draftSaveTask?.cancel()
-        let value = draft
-        draftSaveTask = Task {
-            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
-            guard !Task.isCancelled else { return }
-            viewModel.savePrivateMessageDraft(value, talkerID: session.talkerID)
-        }
     }
     private func copyToPasteboard(_ content: String, feedback: String) {
         UIPasteboard.general.string = content
@@ -1053,105 +1055,6 @@ struct AccountPrivateMessageConversationView: View {
             onConversationChanged()
         } catch is CancellationError { return } catch { messageActionErrorMessage = error.localizedDescription }
     }
-    private func composer(using proxy: ScrollViewProxy, focus: FocusState<Bool>.Binding) -> some View {
-        let trimmedDraft = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasRetryPayload = lastFailureWasImage ? failedImageData != nil : !trimmedDraft.isEmpty
-        return VStack(spacing: 8) {
-            if let sendErrorMessage {
-                HStack(spacing: 8) {
-                    Label(sendErrorMessage, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.red)
-                        .lineLimit(2)
-                    Spacer(minLength: 4)
-                    if hasRetryPayload {
-                        Button {
-                            Haptics.light()
-                            Task { await retryFailedSend(using: proxy) }
-                        } label: {
-                            Text("重试").font(.caption.weight(.semibold)).padding(.horizontal, 12)
-                                .frame(minHeight: PrivateMessageSessionPresentationPolicy.minimumInteractiveHeight)
-                        }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(appTintColor)
-                            .disabled(isSending || isSendingImage)
-                    }
-                }.padding(.horizontal, 10).padding(.vertical, 8).background(
-                    Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-            NativePrivateMessageComposer(
-                text: $draft, focus: focus, isSending: isSending, isSendingImage: isSendingImage,
-                hasEmotes: !viewModel.inlineEmotes.isEmpty,
-                showPhotos: {
-                    focus.wrappedValue = false
-                    showsPhotoPicker = true
-                },
-                showEmotes: {
-                    focus.wrappedValue = false
-                    showsEmotePicker = true
-                }, send: { Task { await send(using: proxy) } })
-        }
-    }
-    private func send(using proxy: ScrollViewProxy) async {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isSending, !isSendingImage else { return }
-        isSending = true
-        defer { isSending = false }
-        sendErrorMessage = nil
-        failedImageData = nil
-        lastFailureWasImage = false
-        do {
-            try await viewModel.sendPrivateTextMessage(talkerID: session.talkerID, text: text)
-            guard !Task.isCancelled else { return }
-            draft = ""
-            viewModel.savePrivateMessageDraft("", talkerID: session.talkerID)
-            Haptics.light()
-            await load(reset: true)
-            scrollToLatest(using: proxy)
-            onConversationChanged()
-        } catch is CancellationError { return } catch { sendErrorMessage = error.localizedDescription }
-    }
-    private func sendSelectedPhoto(_ item: PhotosPickerItem, using proxy: ScrollViewProxy) async {
-        defer { selectedPhoto = nil }
-        await performImageSend(using: proxy) {
-            guard let sourceData = try await item.loadTransferable(type: Data.self) else {
-                throw AccountPrivateMessageImageError.unreadable
-            }
-            return try await Task.detached(priority: .userInitiated) {
-                try AccountPrivateMessageImagePreparation.jpegData(from: sourceData)
-            }.value
-        }
-    }
-    private func retryFailedSend(using proxy: ScrollViewProxy) async {
-        if let failedImageData {
-            await performImageSend(using: proxy) { failedImageData }
-        } else {
-            await send(using: proxy)
-        }
-    }
-    private func performImageSend(using proxy: ScrollViewProxy, prepare: () async throws -> Data) async {
-        guard !isSending, !isSendingImage else { return }
-        isSendingImage = true
-        defer { isSendingImage = false }
-        sendErrorMessage = nil
-        var preparedData: Data?
-        do {
-            let data = try await prepare()
-            preparedData = data
-            try await viewModel.sendPrivateImageMessage(talkerID: session.talkerID, imageData: data)
-            guard !Task.isCancelled else { return }
-            failedImageData = nil
-            lastFailureWasImage = false
-            Haptics.success()
-            await load(reset: true)
-            scrollToLatest(using: proxy)
-            onConversationChanged()
-        } catch is CancellationError { return } catch {
-            let isPermanent: Bool = {
-                guard let apiError = error as? BiliAPIError, case .api(let code, _) = apiError else { return false }
-                return code == 25_006
-            }()
-            lastFailureWasImage = true
-            failedImageData = isPermanent ? nil : (preparedData ?? failedImageData)
-            sendErrorMessage = isPermanent ? "当前会话暂时不能发图，请先等对方回复或关注你后再试" : error.localizedDescription
-        }
-    }
     private func markReadIfNeeded(latestSequence: Int?) async {
         guard !isMarkingRead, let latestSequence, latestSequence > (lastAcknowledgedSequence ?? 0) else { return }
         isMarkingRead = true
@@ -1166,6 +1069,161 @@ struct AccountPrivateMessageConversationView: View {
                 if session.unreadCount > 0 { onMarkedRead() }
             }
         } catch {}
+    }
+}
+
+private struct AccountPrivateMessageComposerPanel: View {
+    let talkerID: Int
+    @ObservedObject var viewModel: AccountMessageCenterViewModel
+    let onBusyStateChanged: (Bool) -> Void
+    let onMessageSent: () async -> Void
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @FocusState private var isComposerFocused: Bool
+    @State private var draft = ""
+    @State private var isSending = false
+    @State private var isSendingImage = false
+    @State private var sendErrorMessage: String?
+    @State private var showsEmotePicker = false
+    @State private var showsPhotoPicker = false
+    @State private var selectedPhoto: PhotosPickerItem?
+    @State private var failedImageData: Data?
+    @State private var lastFailureWasImage = false
+    @State private var draftSaveTask: Task<Void, Never>?
+    var body: some View {
+        let trimmedDraft = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasRetryPayload = lastFailureWasImage ? failedImageData != nil : !trimmedDraft.isEmpty
+        VStack(spacing: 8) {
+            if let sendErrorMessage {
+                HStack(spacing: 8) {
+                    Label(sendErrorMessage, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.red)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    if hasRetryPayload {
+                        Button {
+                            Haptics.light()
+                            Task { await retryFailedSend() }
+                        } label: {
+                            Text("重试").font(.caption.weight(.semibold)).padding(.horizontal, 12)
+                                .frame(minHeight: PrivateMessageSessionPresentationPolicy.minimumInteractiveHeight)
+                        }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(appTintColor)
+                            .disabled(isSending || isSendingImage)
+                    }
+                }.padding(.horizontal, 10).padding(.vertical, 8).background(
+                    Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            NativePrivateMessageComposer(
+                text: $draft, focus: $isComposerFocused, isSending: isSending, isSendingImage: isSendingImage,
+                hasEmotes: !viewModel.inlineEmotes.isEmpty,
+                showPhotos: {
+                    isComposerFocused = false
+                    showsPhotoPicker = true
+                },
+                showEmotes: {
+                    isComposerFocused = false
+                    showsEmotePicker = true
+                }, send: { Task { await send() } })
+        }
+        .task(id: talkerID) {
+            draft = viewModel.privateMessageDraft(talkerID: talkerID)
+        }
+        .sheet(isPresented: $showsEmotePicker) {
+            AccountPrivateMessageEmotePicker(emotes: Array(viewModel.inlineEmotes.values)) { token in
+                draft.append(token)
+                isComposerFocused = true
+            }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
+        }
+        .photosPicker(isPresented: $showsPhotoPicker, selection: $selectedPhoto, matching: .images)
+        .onChange(of: selectedPhoto) { _, item in
+            guard let item else { return }
+            Task { await sendSelectedPhoto(item) }
+        }
+        .onChange(of: draft) { _, _ in scheduleDraftSave() }
+        .onChange(of: sendErrorMessage) { _, newValue in
+            if let newValue {
+                AccessibilityNotification.Announcement(newValue).post()
+            }
+        }
+        .onDisappear {
+            draftSaveTask?.cancel()
+            viewModel.savePrivateMessageDraft(draft, talkerID: talkerID)
+        }
+    }
+    private func scheduleDraftSave() {
+        draftSaveTask?.cancel()
+        let value = draft
+        draftSaveTask = Task {
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            guard !Task.isCancelled else { return }
+            viewModel.savePrivateMessageDraft(value, talkerID: talkerID)
+        }
+    }
+    private func send() async {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !isSending, !isSendingImage else { return }
+        isSending = true
+        onBusyStateChanged(true)
+        defer {
+            isSending = false
+            onBusyStateChanged(isSendingImage)
+        }
+        sendErrorMessage = nil
+        failedImageData = nil
+        lastFailureWasImage = false
+        do {
+            try await viewModel.sendPrivateTextMessage(talkerID: talkerID, text: text)
+            guard !Task.isCancelled else { return }
+            draft = ""
+            viewModel.savePrivateMessageDraft("", talkerID: talkerID)
+            Haptics.light()
+            await onMessageSent()
+        } catch is CancellationError { return } catch { sendErrorMessage = error.localizedDescription }
+    }
+    private func sendSelectedPhoto(_ item: PhotosPickerItem) async {
+        defer { selectedPhoto = nil }
+        await performImageSend {
+            guard let sourceData = try await item.loadTransferable(type: Data.self) else {
+                throw AccountPrivateMessageImageError.unreadable
+            }
+            return try await Task.detached(priority: .userInitiated) {
+                try AccountPrivateMessageImagePreparation.jpegData(from: sourceData)
+            }.value
+        }
+    }
+    private func retryFailedSend() async {
+        if let failedImageData {
+            await performImageSend { failedImageData }
+        } else {
+            await send()
+        }
+    }
+    private func performImageSend(prepare: () async throws -> Data) async {
+        guard !isSending, !isSendingImage else { return }
+        isSendingImage = true
+        onBusyStateChanged(true)
+        defer {
+            isSendingImage = false
+            onBusyStateChanged(isSending)
+        }
+        sendErrorMessage = nil
+        var preparedData: Data?
+        do {
+            let data = try await prepare()
+            preparedData = data
+            try await viewModel.sendPrivateImageMessage(talkerID: talkerID, imageData: data)
+            guard !Task.isCancelled else { return }
+            failedImageData = nil
+            lastFailureWasImage = false
+            Haptics.success()
+            await onMessageSent()
+        } catch is CancellationError { return } catch {
+            let isPermanent: Bool = {
+                guard let apiError = error as? BiliAPIError, case .api(let code, _) = apiError else { return false }
+                return code == 25_006
+            }()
+            lastFailureWasImage = true
+            failedImageData = isPermanent ? nil : (preparedData ?? failedImageData)
+            sendErrorMessage = isPermanent ? "当前会话暂时不能发图，请先等对方回复或关注你后再试" : error.localizedDescription
+        }
     }
 }
 
