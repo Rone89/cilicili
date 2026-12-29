@@ -17,11 +17,11 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
 
-### 修复视频评论区继续下滑加载更多无反应问题（2026-12-29，2.3.1 Build 1341 · 本地 `main`）
-- **分支与基线**　在 `main`（接续 `e2faab47`）排查并根治视频评论区「继续下滑加载更多无反应、点击按钮却能加载」的死锁与触发遗漏问题，6 项构建配置同步递进至 `2.3.1`（Build `1341`），保持本地未推送。
+### 修复视频评论区继续下滑加载更多无反应问题（2026-12-29，2.3.1 Build 1341 · 本地 `main`，已安装真机）
+- **分支与基线**　在 `main`（功能提交 `a01c5226`，接续 `e2faab47`）排查并根治视频评论区「继续下滑加载更多无反应、点击按钮却能加载」的死锁与触发遗漏问题，并完成真机构建与无线安装，6 项构建配置为 `2.3.1`（Build `1341`，纯真机安装不递增构建号），保持本地未推送。
 - **已实现**　① **解除跨页 `0.8s` 节流误杀**（`VideoDetailCommentStoreAndActions.swift`）：`VideoDetailViewModel.loadMoreComments()` 改为仅对同一游标（`lastCommentPageLoadCursor == currentCursor`）在 `0.35s` 内防抖，上一页加载完成且游标已推进时立即放行下一页请求，不再静默丢弃快速下滑触发的翻页；② **消除 `requestedLoadMoreToken` 永久卡死与失败计数未清零**（`VideoDetailCommentsTableViewHost.swift`）：`requestLoadMorePage()` 增加 `props.isActive` / `hasMoreComments` / `!state.isLoading` / 非 `.failed` 守卫与 `0.6s` 过期令牌自愈（`shouldAllowLoadMoreRetryAfterStaleToken`），避免任一静默拒绝导致后续所有下滑加载被永久拦截；修正 `trackLoadMoreStateTransition` 在加载结束回落 `.idle` 时清零 `consecutiveLoadMoreFailures`；③ **补齐滚动近底与底部可见自动触发**（`VideoDetailCommentsTableViewHost.swift`）：新增 `VideoDetailCommentPaginationTriggerPolicy.isNearBottom`（距底部 `240pt` 阈值），在 `scrollViewDidScroll`（拖动/惯性滚动期间）、快照刷新及切回评论页激活时检查近底或 `.footer` 可见自动触发翻页，彻底解决 `.footer` 已在屏内时 `willDisplay` 不再回调导致下滑无反应的问题；④ **单测补齐**（`PhaseNineCommentRenderingAndTableOptimizationTests.swift`）：新增 `isNearBottom` 与 `shouldAllowLoadMoreRetryAfterStaleToken` 断言。
-- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，2 个改动源码文件 **0 告警 / 0 错误**），`git diff --check` 通过。
-- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），单测已编过尚未在模拟器运行；真机 `RCe2027` 当前仍为 Build `1340`，待按需安装 Build `1341` 实测视频评论区快速连续下滑自动翻页表现。
+- **已验证（编译与真机安装）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing`（`** TEST BUILD SUCCEEDED **`，2 个改动源码文件 **0 告警 / 0 错误**）与真机 arm64 Release 无签构建（`** BUILD SUCCEEDED **`）均通过，`git diff --check` 通过；产物经 `SKIP_BUILD=1 BUNDLE_ID=nsk-1695.v-team.cn DEVICE_UDID=00008160-001C311028434036 ./Scripts/install_device.sh` 重签校验、无线原位安装并成功拉起于 `RCe2027`（`nsk-1695.v-team.cn` `2.3.1 (1341)`，签名二进制 SHA-256 `37c2df0f8d982fb909ce2a77e6531d89eed89a8821de9bfbef4876f203b85bcb`）。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），单测已编过尚未在模拟器运行；待在真机 `RCe2027` 上实测 Build `1341` 视频评论区快速连续下滑自动翻页表现。
 
 ### 评论区折叠评论改为自动展开（2026-12-29，2.3.1 Build 1340 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能提交 `b510da82`，接续 `d1df83a6`）将动态详情页、视频详情页与楼中楼的 B 站服务端折叠评论卡片（`CommentFoldCard`）由手动点击「展开更多评论」按钮升级为自动无缝展开，并完成真机构建与无线安装，6 项构建配置为 `2.3.1`（Build `1340`，纯真机安装不递增构建号），保持本地未推送。
