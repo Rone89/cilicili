@@ -17,11 +17,11 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
 
-### 首页左右滑切换帧率优化与热门内存缓存（2026-12-29，2.3.1 Build 1336 · 本地 `main`）
-- **分支与基线**　在 `main`（接续 `c5fd66f3`）针对真机反馈的首页左右滑掉帧问题完成深度性能优化与编译验证，6 项构建配置同步递进至 `2.3.1`（Build `1336`），保持本地未推送。
+### 首页左右滑切换帧率优化与热门内存缓存（2026-12-29，2.3.1 Build 1336 · 本地 `main`，已安装真机）
+- **分支与基线**　在 `main`（功能提交 `f60f7951`，接续 `c5fd66f3`）针对真机反馈的首页左右滑掉帧问题完成深度性能优化、编译验证与真机安装，6 项构建配置为 `2.3.1`（Build `1336`，纯真机安装不递增构建号），保持本地未推送。
 - **已实现**　① **纯 UIKit `CALayer` 变换替代 SwiftUI 拖动刷新与全屏离屏透明通道**（`bili/Sources/Features/Home/HomeView.swift`）：移除 `HomePageSwipeModifier` 与 `HomePageSwipeDriver` 的 `ObservableObject`/`@Published` 订阅，改为直接操作 `hostView.transform`（保持 `alpha == 1.0` 彻底避免全屏 `UICollectionView`/`ScrollView` 触发 `allowsGroupOpacity` 离屏渲染，且拖动期间 0 次 SwiftUI `body`/`updateUIView` 重算），并以 `hostView.superview` 坐标系读取拖动位移消除自变换反馈抖动；② **离场平铺 GPU 快照 + 错帧弹簧过渡避开切页首帧布局尖峰**（`HomeView.swift`）：提交切页时通过 `snapshotView(afterScreenUpdates: false)` 获取已渲染的离场页面 GPU 纹理覆于上方，同步禁用 SwiftUI 隐式动画完成目标页切换，并在下一帧启动 `UIViewPropertyAnimator` 临界阻尼弹簧将旧页单层快照淡出滑离、新页以 `alpha == 1.0` 滑入归位；③ **补齐「热门」内存缓存并消除双次 `updateFeed` 闪屏**（`bili/Sources/Features/Home/HomeViewModel.swift`）：新增 `retainedPopularVideos` 缓存，在 `switchMode` 切回「推荐」或「热门」时一次 `updateFeed` 直接秒显已有内容（不再先清空 `[]` 触发骨架闪屏与双次 DiffableDataSource 刷新）；④ 在 `biliTests/HomeFeedModeSwitchTests.swift` 补充 UIKit `hostView.transform` 零改 `alpha` 与 `resetImmediately` 断言。
-- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，改动文件 **0 新增告警 / 0 错误**），`git diff --check` 通过。
-- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），尚未在模拟器运行单测，也尚未安装 Build `1336` 到真机 `RCe2027`（真机当前为 Build `1335`）；待安装真机实测首页推荐 / 每日必看 / 热门 / 直播左右滑跟手与切页 120Hz 顺滑度。
+- **已验证（编译与真机安装）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing`（`** TEST BUILD SUCCEEDED **`，改动文件 **0 新增告警 / 0 错误**）与真机 arm64 Release 无签构建（`** BUILD SUCCEEDED **`）均通过，`git diff --check` 通过；产物经 `SKIP_BUILD=1 BUNDLE_ID=nsk-1695.v-team.cn DEVICE_UDID=00008160-001C311028434036 ./Scripts/install_device.sh` 重签校验、无线原位安装并成功拉起于 `RCe2027`（`nsk-1695.v-team.cn` `2.3.1 (1336)`，签名二进制 SHA-256 `08d9a56d937985af35a5e6b879071236e843480544bf84085d7efa0c6ddcae50`）。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），尚未在模拟器运行单测；待在真机 `RCe2027` 实测首页推荐 / 每日必看 / 热门 / 直播左右滑跟手与切页 120Hz 顺滑度。
 
 ### 首页各标签页左右滑动切换功能（2026-12-29，2.3.1 Build 1335 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能提交 `88918712`，接续 `f9f36c6d`）新增默认开启的首页各标签页左右滑切换功能、编译验证与真机安装，6 项构建配置为 `2.3.1`（Build `1335`，纯真机安装不递增构建号），保持本地未推送。
