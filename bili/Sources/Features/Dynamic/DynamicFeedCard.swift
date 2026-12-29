@@ -57,6 +57,8 @@ struct DynamicFeedCardDisplayModel {
     let authorAvatarURLString: String?
     let authorName: String
     let imageItems: [DynamicImageItem]
+    let imageDisplayItems: [DynamicImageDisplayItem]
+    let imagePreviewItems: [ZoomyImagePreviewItem]
     let textSegments: [DynamicTextSegment]
     let collapsedTextInput, expandedTextInput: DynamicAttributedTextInput
     let topLevelDisplayText: String?
@@ -74,6 +76,8 @@ struct DynamicFeedCardDisplayModel {
         let live = item.live
         let paidContent = item.paidContent
         let imageItems = pgc?.bodyImages(from: item.imageItems) ?? item.imageItems.filter { $0.normalizedURL != nil }
+        let imageDisplayItems = DynamicImageDisplayItems.make(from: imageItems)
+        let imagePreviewItems = DynamicImageDisplayItems.previewItems(from: imageDisplayItems)
         let textSegments = pgc != nil ? (item.modules?.moduleDynamic?.desc?.segments ?? []) : item.textSegments
         let topLevelDisplayText = DynamicTextSegment.displayText(from: textSegments)
         let authorName = item.author?.name ?? "未知用户"
@@ -96,6 +100,8 @@ struct DynamicFeedCardDisplayModel {
         self.authorAvatarURLString = item.author?.face?.normalizedBiliURL()
         self.authorName = authorName
         self.imageItems = imageItems
+        self.imageDisplayItems = imageDisplayItems
+        self.imagePreviewItems = imagePreviewItems
         self.textSegments = textSegments
         self.collapsedTextInput = .dynamicFeedBody(segments: textSegments, emoteSize: 23, maxLines: 6)
         self.expandedTextInput = .dynamicFeedBody(segments: textSegments, emoteSize: 23, maxLines: nil)
@@ -909,9 +915,12 @@ struct DynamicStandardFeedCardContent: View {
                 if let live = display.live {
                     DynamicLiveRouteLink(room: display.liveRoom) { DynamicLivePreview(live: live, style: .large) }
                 }
-                if article == nil && !display.imageItems.isEmpty {
+                if article == nil && !display.imageDisplayItems.isEmpty {
                     DynamicImageThumbnailStrip(
-                        images: display.imageItems, availableWidth: contentWidth,
+                        displayItems: display.imageDisplayItems,
+                        previewItems: display.imagePreviewItems,
+                        totalImageCount: display.imageItems.count,
+                        availableWidth: contentWidth,
                         usesDetailSingleImageLayout: !allowsTextCollapsing)
                 }
                 if let original = item.original {
@@ -975,9 +984,12 @@ struct DynamicSeparatedFeedCardContent: View {
                         DynamicPaidContentPreview(content: paidContent, style: .compact)
                     }
                 }
-                if !display.imageItems.isEmpty {
+                if !display.imageDisplayItems.isEmpty {
                     DynamicImageThumbnailStrip(
-                        images: display.imageItems, availableWidth: contentWidth,
+                        displayItems: display.imageDisplayItems,
+                        previewItems: display.imagePreviewItems,
+                        totalImageCount: display.imageItems.count,
+                        availableWidth: contentWidth,
                         usesDetailSingleImageLayout: !allowsTextCollapsing)
                 }
                 if let original = item.original {

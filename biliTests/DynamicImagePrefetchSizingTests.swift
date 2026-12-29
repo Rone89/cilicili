@@ -94,3 +94,117 @@ final class RemoteImageDisplayCachePolicyTests: XCTestCase {
         XCTAssertTrue(RemoteImageDisplayCachePolicy.retained.retainsImage)
     }
 }
+
+final class ZoomyThumbnailContentsRectPolicyTests: XCTestCase {
+    func testTopAlignmentCropsLongImageFromTop() {
+        let rect = ZoomyThumbnailContentsRectPolicy.contentsRect(
+            imageSize: CGSize(width: 1000, height: 3000),
+            boundsSize: CGSize(width: 200, height: 300),
+            contentMode: .scaleAspectFill,
+            contentAlignment: .top)
+        XCTAssertEqual(rect.origin.x, 0, accuracy: 0.0001)
+        XCTAssertEqual(rect.origin.y, 0, accuracy: 0.0001)
+        XCTAssertEqual(rect.size.width, 1, accuracy: 0.0001)
+        XCTAssertEqual(rect.size.height, 0.5, accuracy: 0.0001)
+    }
+
+    func testTopAlignmentKeepsFullRectForWideImage() {
+        let rect = ZoomyThumbnailContentsRectPolicy.contentsRect(
+            imageSize: CGSize(width: 1600, height: 900),
+            boundsSize: CGSize(width: 200, height: 300),
+            contentMode: .scaleAspectFill,
+            contentAlignment: .top)
+        XCTAssertEqual(rect, ZoomyThumbnailContentsRectPolicy.fullContentsRect)
+    }
+
+    func testTopAlignmentHandlesSquareImageInSquareAndWideBounds() {
+        let squareBoundsRect = ZoomyThumbnailContentsRectPolicy.contentsRect(
+            imageSize: CGSize(width: 1000, height: 1000),
+            boundsSize: CGSize(width: 200, height: 200),
+            contentMode: .scaleAspectFill,
+            contentAlignment: .top)
+        XCTAssertEqual(squareBoundsRect, ZoomyThumbnailContentsRectPolicy.fullContentsRect)
+
+        let wideBoundsRect = ZoomyThumbnailContentsRectPolicy.contentsRect(
+            imageSize: CGSize(width: 1000, height: 1000),
+            boundsSize: CGSize(width: 300, height: 150),
+            contentMode: .scaleAspectFill,
+            contentAlignment: .top)
+        XCTAssertEqual(wideBoundsRect.origin.x, 0, accuracy: 0.0001)
+        XCTAssertEqual(wideBoundsRect.origin.y, 0, accuracy: 0.0001)
+        XCTAssertEqual(wideBoundsRect.size.width, 1, accuracy: 0.0001)
+        XCTAssertEqual(wideBoundsRect.size.height, 0.5, accuracy: 0.0001)
+    }
+
+    func testCenterAlignmentAndAspectFitRestoreFullContentsRect() {
+        let centerRect = ZoomyThumbnailContentsRectPolicy.contentsRect(
+            imageSize: CGSize(width: 1000, height: 3000),
+            boundsSize: CGSize(width: 200, height: 300),
+            contentMode: .scaleAspectFill,
+            contentAlignment: .center)
+        XCTAssertEqual(centerRect, ZoomyThumbnailContentsRectPolicy.fullContentsRect)
+
+        let fitRect = ZoomyThumbnailContentsRectPolicy.contentsRect(
+            imageSize: CGSize(width: 1000, height: 3000),
+            boundsSize: CGSize(width: 200, height: 300),
+            contentMode: .scaleAspectFit,
+            contentAlignment: .top)
+        XCTAssertEqual(fitRect, ZoomyThumbnailContentsRectPolicy.fullContentsRect)
+    }
+
+    func testZeroAndNonFiniteSizesReturnFullContentsRect() {
+        let invalidCases: [(CGSize, CGSize)] = [
+            (.zero, CGSize(width: 200, height: 300)),
+            (CGSize(width: 1000, height: 3000), .zero),
+            (CGSize(width: 0, height: 3000), CGSize(width: 200, height: 300)),
+            (CGSize(width: 1000, height: 0), CGSize(width: 200, height: 300)),
+            (CGSize(width: -100, height: 300), CGSize(width: 200, height: 300)),
+            (CGSize(width: .nan, height: 300), CGSize(width: 200, height: 300)),
+            (CGSize(width: 1000, height: .infinity), CGSize(width: 200, height: 300)),
+        ]
+        for (imageSize, boundsSize) in invalidCases {
+            XCTAssertEqual(
+                ZoomyThumbnailContentsRectPolicy.contentsRect(
+                    imageSize: imageSize,
+                    boundsSize: boundsSize,
+                    contentMode: .scaleAspectFill,
+                    contentAlignment: .top),
+                ZoomyThumbnailContentsRectPolicy.fullContentsRect)
+        }
+    }
+}
+
+final class DynamicFeedCardPrebuiltImageModelTests: XCTestCase {
+    @MainActor func testDisplayModelPrebuildsImageDisplayAndPreviewItemsConsistently() throws {
+        let json = """
+            {
+              "id_str": "9001001",
+              "type": "DYNAMIC_TYPE_DRAW",
+              "modules": {
+                "module_dynamic": {
+                  "major": {
+                    "draw": {
+                      "items": [
+                        {"src": "https://i0.hdslb.com/bfs/dynamic/a.jpg", "width": 800, "height": 2400},
+                        {"src": "https://i0.hdslb.com/bfs/dynamic/a.jpg", "width": 800, "height": 800},
+                        {"src": "https://i0.hdslb.com/bfs/dynamic/b.jpg", "width": 1600, "height": 900}
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+            """
+        let item = try JSONDecoder.bili.decode(DynamicFeedItem.self, from: Data(json.utf8))
+        let display = DynamicFeedCardDisplayModel(item: item)
+        let expectedDisplayItems = DynamicImageDisplayItems.make(from: display.imageItems)
+        let expectedPreviewItems = DynamicImageDisplayItems.previewItems(from: expectedDisplayItems)
+
+        XCTAssertEqual(display.imageDisplayItems.count, expectedDisplayItems.count)
+        XCTAssertEqual(display.imageDisplayItems.map(\.id), expectedDisplayItems.map(\.id))
+        XCTAssertEqual(display.imageDisplayItems.map(\.index), expectedDisplayItems.map(\.index))
+        XCTAssertEqual(display.imageDisplayItems.map(\.aspectRatio), expectedDisplayItems.map(\.aspectRatio))
+        XCTAssertEqual(display.imageDisplayItems.map(\.isLongImage), expectedDisplayItems.map(\.isLongImage))
+        XCTAssertEqual(display.imagePreviewItems, expectedPreviewItems)
+    }
+}

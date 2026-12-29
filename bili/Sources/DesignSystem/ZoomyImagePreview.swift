@@ -55,7 +55,7 @@ enum ZoomyImageContentMode {
     fileprivate var uiViewContentMode: UIView.ContentMode { self == .fit ? .scaleAspectFit : .scaleAspectFill }
 }
 
-enum ZoomyImageContentAlignment { case center, top }
+nonisolated enum ZoomyImageContentAlignment: Equatable, Sendable { case center, top }
 
 nonisolated enum ZoomyImagePreviewQuality: Int, Sendable { case thumbnail, viewer }
 
@@ -195,11 +195,43 @@ nonisolated enum ZoomySourceVisibilityPolicy {
     }
 }
 
+nonisolated enum ZoomyThumbnailContentsRectPolicy {
+    static let fullContentsRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+
+    static func contentsRect(
+        imageSize: CGSize,
+        boundsSize: CGSize,
+        contentMode: UIView.ContentMode,
+        contentAlignment: ZoomyImageContentAlignment
+    ) -> CGRect {
+        guard contentAlignment == .top,
+            contentMode == .scaleAspectFill,
+            imageSize.width.isFinite, imageSize.height.isFinite,
+            boundsSize.width.isFinite, boundsSize.height.isFinite,
+            imageSize.width > 0, imageSize.height > 0,
+            boundsSize.width > 0, boundsSize.height > 0
+        else {
+            return fullContentsRect
+        }
+        let boundsAspect = boundsSize.height / boundsSize.width
+        let imageAspect = imageSize.height / imageSize.width
+        guard boundsAspect > 0, imageAspect > 0 else {
+            return fullContentsRect
+        }
+        let visibleHeightFraction = min(1, boundsAspect / imageAspect)
+        guard visibleHeightFraction.isFinite, visibleHeightFraction > 0, visibleHeightFraction < 1 else {
+            return fullContentsRect
+        }
+        return CGRect(x: 0, y: 0, width: 1, height: visibleHeightFraction)
+    }
+}
+
 struct ZoomyThumbnailImageView: UIViewRepresentable {
     let image: UIImage?
     let cornerRadius: CGFloat
     let contentMode: UIView.ContentMode
     let contentAlignment: ZoomyImageContentAlignment
+    var sourceAnchor: ZoomySourceAnchor? = nil
     func makeUIView(context _: Context) -> ZoomyThumbnailUIImageView {
         let imageView = ZoomyThumbnailUIImageView()
         imageView.backgroundColor = .clear
@@ -208,6 +240,7 @@ struct ZoomyThumbnailImageView: UIViewRepresentable {
         imageView.isUserInteractionEnabled = false
         imageView.displayContentMode = contentMode
         imageView.contentAlignment = contentAlignment
+        imageView.sourceAnchor = sourceAnchor
         for axis: NSLayoutConstraint.Axis in [.horizontal, .vertical] {
             imageView.setContentHuggingPriority(.defaultLow, for: axis)
             imageView.setContentCompressionResistancePriority(.defaultLow, for: axis)
@@ -217,42 +250,87 @@ struct ZoomyThumbnailImageView: UIViewRepresentable {
         return imageView
     }
     func updateUIView(_ imageView: ZoomyThumbnailUIImageView, context _: Context) {
-        imageView.image = image
-        imageView.displayContentMode = contentMode
-        imageView.contentAlignment = contentAlignment
-        imageView.layer.cornerRadius = cornerRadius
+        if imageView.image !== image { imageView.image = image }
+        if imageView.displayContentMode != contentMode { imageView.displayContentMode = contentMode }
+        if imageView.contentAlignment != contentAlignment { imageView.contentAlignment = contentAlignment }
+        if imageView.layer.cornerRadius != cornerRadius { imageView.layer.cornerRadius = cornerRadius }
+        if imageView.sourceAnchor !== sourceAnchor {
+            imageView.sourceAnchor = sourceAnchor
+        }
+        imageView.reportSourceAnchorIfNeeded()
     }
 }
 
-final class ZoomyThumbnailUIImageView: UIView {
-    var image: UIImage? { didSet { if image !== oldValue { setNeedsDisplay() } } }
-    var displayContentMode: UIView.ContentMode = .scaleAspectFill {
-        didSet { if displayContentMode != oldValue { setNeedsDisplay() } }
+final class ZoomyThumbnailUIImageView: UIImageView {
+    override var image: UIImage? {
+        didSet {
+            if image !== oldValue { updateContentsRect() }
+        }
     }
-    var contentAlignment: ZoomyImageContentAlignment = .center { didSet { setNeedsDisplay() } }
+    var displayContentMode: UIView.ContentMode = .scaleAspectFill {
+        didSet {
+            if displayContentMode != oldValue {
+                contentMode = displayContentMode
+                updateContentsRect()
+            }
+        }
+    }
+    var contentAlignment: ZoomyImageContentAlignment = .center {
+        didSet {
+            if contentAlignment != oldValue { updateContentsRect() }
+        }
+    }
+    weak var sourceAnchor: ZoomySourceAnchor?
+    private var lastReportedAnchorFrame = CGRect.null
     override var intrinsicContentSize: CGSize { .zero }
+
+    convenience init() {
+        self.init(frame: .zero)
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentMode = displayContentMode
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        contentMode = displayContentMode
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        setNeedsDisplay()
+        updateContentsRect()
+        reportSourceAnchorIfNeeded()
     }
-    override func draw(_ rect: CGRect) {
-        guard let image, image.size.width > 0, image.size.height > 0, bounds.width > 0, bounds.height > 0 else {
-            return
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        reportSourceAnchorIfNeeded()
+    }
+
+    func reportSourceAnchorIfNeeded() {
+        guard let sourceAnchor, let window, bounds.width > 1, bounds.height > 1 else { return }
+        let frame = convert(bounds, to: window).integral
+        guard frame != lastReportedAnchorFrame || sourceAnchor.view !== self else { return }
+        lastReportedAnchorFrame = frame
+        sourceAnchor.update(view: self, windowFrame: frame)
+    }
+
+    private func updateContentsRect() {
+        let targetRect: CGRect
+        if let image {
+            targetRect = ZoomyThumbnailContentsRectPolicy.contentsRect(
+                imageSize: image.size,
+                boundsSize: bounds.size,
+                contentMode: displayContentMode,
+                contentAlignment: contentAlignment)
+        } else {
+            targetRect = ZoomyThumbnailContentsRectPolicy.fullContentsRect
         }
-        UIGraphicsGetCurrentContext()?.interpolationQuality = .high
-        let widthScale = bounds.width / image.size.width
-        let heightScale = bounds.height / image.size.height
-        let scale: CGFloat
-        switch displayContentMode {
-        case .scaleAspectFit: scale = min(widthScale, heightScale)
-        case .scaleAspectFill: scale = max(widthScale, heightScale)
-        default:
-            image.draw(in: bounds)
-            return
+        if layer.contentsRect != targetRect {
+            layer.contentsRect = targetRect
         }
-        let scaledSize = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-        let originY = contentAlignment == .center ? bounds.midY - scaledSize.height / 2 : bounds.minY
-        image.draw(in: CGRect(origin: CGPoint(x: bounds.midX - scaledSize.width / 2, y: originY), size: scaledSize))
     }
 }
 
@@ -285,6 +363,10 @@ nonisolated enum ZoomyPreviewAccessibilityPolicy {
 }
 
 struct ZoomyRemoteImage<Placeholder: View>: View {
+    private struct LoadTaskKey: Equatable {
+        let identity: String
+        let needsLoad: Bool
+    }
     let url, fallbackURL, viewerURL: URL?
     let viewerItems: [ZoomyImagePreviewItem]
     let viewerItemID: String?
@@ -296,6 +378,8 @@ struct ZoomyRemoteImage<Placeholder: View>: View {
     let contentAlignment: ZoomyImageContentAlignment
     let onImageLoaded: ((UIImage) -> Void)?
     let onViewerPresentationChange: ((Bool) -> Void)?
+    private let resolvedURLs: [URL]
+    private let cacheIdentity: String
     @ViewBuilder let placeholder: (RemoteImageLoadingPhase) -> Placeholder
     @StateObject private var loader = CachedRemoteImageLoader()
     @StateObject private var sourceAnchor = ZoomySourceAnchor()
@@ -339,62 +423,69 @@ struct ZoomyRemoteImage<Placeholder: View>: View {
         self.contentAlignment = contentAlignment
         self.onImageLoaded = onImageLoaded
         self.onViewerPresentationChange = onViewerPresentationChange
+        let urls = CachedRemoteImage<EmptyView, EmptyView>.resolveUniquePair(url: url, fallbackURL: fallbackURL)
+        self.resolvedURLs = urls
+        self.cacheIdentity = CachedRemoteImage<EmptyView, EmptyView>.makeCacheIdentity(
+            urls: urls, targetPixelSize: targetPixelSize, scale: 1, cachePolicy: .standard)
         self.placeholder = phasePlaceholder
     }
     var body: some View {
-        let cacheIdentity =
-            [url, fallbackURL].compactMap { $0?.absoluteString }.joined(separator: "|") + "|\(targetPixelSize ?? 0)"
+        let displayedImage = resolvedDisplayedImage()
+        let needsLoad = displayedImage == nil
+        let taskKey = LoadTaskKey(identity: cacheIdentity, needsLoad: needsLoad)
         let shouldHide = viewerGroup?.isItemHidden(resolvedViewerItemID) ?? isSourceContentHidden
         let items = resolvedViewerItems
         let currentIndex = items.firstIndex(where: { $0.id == resolvedViewerItemID })
         let currentItem = currentIndex.map { items[$0] } ?? items.first
         let isFailedLoad: Bool = {
-            if case .failed = loader.phase, loader.image == nil { return true }
+            if case .failed = loader.phase, displayedImage == nil { return true }
             return false
         }()
-        let canOpenViewer = loader.image != nil || items.contains(where: { $0.displayURL != nil })
-        Button(action: presentViewer) {
+        let canOpenViewer = displayedImage != nil || items.contains(where: { $0.displayURL != nil })
+        Button {
+            presentViewer(initialImage: displayedImage)
+        } label: {
             ZStack {
                 ZoomyThumbnailImageView(
-                    image: loader.image, cornerRadius: cornerRadius, contentMode: contentMode.uiViewContentMode,
-                    contentAlignment: contentAlignment
+                    image: displayedImage, cornerRadius: cornerRadius, contentMode: contentMode.uiViewContentMode,
+                    contentAlignment: contentAlignment, sourceAnchor: sourceAnchor
                 ).frame(maxWidth: .infinity, maxHeight: .infinity).allowsHitTesting(false)
-                if loader.image == nil {
+                if displayedImage == nil {
                     placeholder(loader.phase).frame(maxWidth: .infinity, maxHeight: .infinity).allowsHitTesting(false)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity).opacity(shouldHide ? 0 : 1).animation(
                 nil, value: shouldHide
-            ).contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)).background(
-                ZoomySourceFrameReader { view, frame in sourceAnchor.update(view: view, windowFrame: frame) })
-        }.buttonStyle(.plain).task(id: cacheIdentity) {
-            registerWithViewerGroup()
-            await loader.load(
-                url: url, fallbackURL: fallbackURL, scale: 1, targetPixelSize: targetPixelSize,
+            ).contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        }.buttonStyle(.plain).task(id: taskKey) {
+            registerWithViewerGroup(image: displayedImage)
+            if let displayedImage {
+                if loader.cachedImage(for: cacheIdentity) == nil,
+                    RemoteImageDiagnosticsSettings.isRecordingEnabled
+                {
+                    RemoteImageDisplayMemoryCache.shared.recordSyncDisplayHitIfRecording()
+                }
+                reportLoadedImageIfNeeded(displayedImage)
+                return
+            }
+            await loader.loadResolved(
+                urls: resolvedURLs, identity: cacheIdentity, scale: 1, targetPixelSize: targetPixelSize,
                 displayCachePolicy: .transient)
-            reportLoadedImageIfNeeded()
-        }.onAppear { registerWithViewerGroup() }.onChange(of: loader.image) { _, _ in reportLoadedImageIfNeeded() }
+            reportLoadedImageIfNeeded(loader.image)
+        }.onAppear { registerWithViewerGroup(image: displayedImage) }
+            .onChange(of: loader.image) { _, newImage in reportLoadedImageIfNeeded(newImage) }
             .onDisappear {
                 loader.cancel()
                 viewerLoadTask?.cancel()
                 viewerLoadTask = nil
                 viewerGroup?.unregister(anchor: sourceAnchor, itemID: resolvedViewerItemID)
                 isSourceContentHidden = false
-                if isViewerPresented { viewerGroup?.activeItemID = nil }
+                if isViewerPresented {
+                    isViewerPresented = false
+                    viewerGroup?.activeItemID = nil
+                }
                 onViewerPresentationChange?(false)
                 if loader.image == nil { loader.reset() }
-            }.background(
-                ZoomyImageViewerPresenter(
-                    isPresented: $isViewerPresented, initialImage: loader.image, url: viewerURL ?? url,
-                    items: resolvedViewerItems, initialItemID: resolvedViewerItemID, viewerGroup: viewerGroup,
-                    targetPixelSize: viewerTargetPixelSize, sourceAnchor: sourceAnchor,
-                    sourceCornerRadius: cornerRadius, sourceContentMode: contentMode.uiViewContentMode,
-                    onDismissed: {
-                        isSourceContentHidden = false
-                        if viewerGroup?.activeItemID != nil { viewerGroup?.activeItemID = nil }
-                        onViewerPresentationChange?(false)
-                    }
-                ).frame(width: 0, height: 0)
-            )
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityLabel(
                 ZoomyPreviewAccessibilityPolicy.accessibilityLabel(
@@ -407,6 +498,13 @@ struct ZoomyRemoteImage<Placeholder: View>: View {
             .accessibilityHint(ZoomyPreviewAccessibilityPolicy.accessibilityHint(canOpenViewer: canOpenViewer))
             .accessibilityAddTraits(.isImage)
     }
+    private func resolvedDisplayedImage() -> UIImage? {
+        if let loaded = loader.cachedImage(for: cacheIdentity) { return loaded }
+        if let displayCached = RemoteImageDisplayMemoryCache.shared.image(for: cacheIdentity) { return displayCached }
+        return CachedRemoteImage<EmptyView, EmptyView>.syncMemoryCachedImage(
+            urls: resolvedURLs, identity: cacheIdentity, scale: 1, targetPixelSize: targetPixelSize,
+            cachePolicy: .standard, displayCachePolicy: .transient)
+    }
     private var resolvedViewerItemID: String {
         viewerItemID ?? (viewerURL ?? fallbackURL ?? url)?.absoluteString ?? "single-image"
     }
@@ -418,9 +516,11 @@ struct ZoomyRemoteImage<Placeholder: View>: View {
                     viewerURL: viewerURL ?? fallbackURL ?? url)
             ] : viewerItems
     }
-    private func presentViewer() {
-        guard loader.image != nil || resolvedViewerItems.contains(where: { $0.displayURL != nil }) else { return }
-        let viewerItem = resolvedViewerItems.first(where: { $0.id == resolvedViewerItemID }) ?? resolvedViewerItems[0]
+    private func presentViewer(initialImage: UIImage?) {
+        guard !isViewerPresented else { return }
+        let items = resolvedViewerItems
+        guard initialImage != nil || items.contains(where: { $0.displayURL != nil }) else { return }
+        let viewerItem = items.first(where: { $0.id == resolvedViewerItemID }) ?? items[0]
         if let loadingURL = viewerItem.loadingURL(targetPixelSize: viewerTargetPixelSize),
             !viewerItem.needsOriginalMedia
         {
@@ -436,14 +536,31 @@ struct ZoomyRemoteImage<Placeholder: View>: View {
         viewerGroup?.activeItemID = resolvedViewerItemID
         isSourceContentHidden = true
         isViewerPresented = true
+        ZoomyNativeViewerPresenter.present(
+            initialImage: initialImage,
+            url: viewerURL ?? url,
+            items: items,
+            initialItemID: resolvedViewerItemID,
+            viewerGroup: viewerGroup,
+            targetPixelSize: viewerTargetPixelSize,
+            sourceAnchor: sourceAnchor,
+            sourceCornerRadius: cornerRadius,
+            sourceContentMode: contentMode.uiViewContentMode,
+            from: sourceAnchor.view,
+            onDismissed: {
+                isViewerPresented = false
+                isSourceContentHidden = false
+                if viewerGroup?.activeItemID != nil { viewerGroup?.activeItemID = nil }
+                onViewerPresentationChange?(false)
+            })
     }
-    private func registerWithViewerGroup() {
+    private func registerWithViewerGroup(image: UIImage?) {
         guard let viewerGroup else { return }
         viewerGroup.register(anchor: sourceAnchor, itemID: resolvedViewerItemID)
-        if let image = loader.image { viewerGroup.setImage(image, for: resolvedViewerItemID) }
+        if let image { viewerGroup.setImage(image, for: resolvedViewerItemID) }
     }
-    private func reportLoadedImageIfNeeded() {
-        guard let image = loader.image else { return }
+    private func reportLoadedImageIfNeeded(_ image: UIImage?) {
+        guard let image else { return }
         let identifier = ObjectIdentifier(image)
         guard reportedImageIdentifier != identifier else { return }
         reportedImageIdentifier = identifier
@@ -468,14 +585,23 @@ struct ZoomyRemoteImage<Placeholder: View>: View {
         sourceAnchor: ZoomySourceAnchor,
         sourceCornerRadius: CGFloat,
         sourceContentMode: UIView.ContentMode = .scaleAspectFill,
-        from sourceView: UIView,
+        from sourceView: UIView?,
         onDismissed: (() -> Void)? = nil
     ) {
-        guard let window = sourceView.window, var presenter = window.rootViewController else { return }
+        let resolvedWindow: UIWindow? =
+            sourceView?.window
+            ?? UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)
+        guard let window = resolvedWindow, var presenter = window.rootViewController else {
+            onDismissed?()
+            return
+        }
         while let presented = presenter.presentedViewController {
             presenter = presented
         }
-        if let winFrame = sourceView.window.map({ sourceView.convert(sourceView.bounds, to: $0).integral }) {
+        if let sourceView, let winFrame = sourceView.window.map({ sourceView.convert(sourceView.bounds, to: $0).integral }) {
             sourceAnchor.update(view: sourceView, windowFrame: winFrame)
         }
         let resolvedItems =
@@ -529,95 +655,6 @@ struct ZoomyRemoteImage<Placeholder: View>: View {
         hosting.transitioningDelegate = delegate
         hosting.isModalInPresentation = false
         presenter.present(hosting, animated: !UIAccessibility.isReduceMotionEnabled)
-    }
-}
-
-private struct ZoomyImageViewerPresenter: UIViewControllerRepresentable {
-    @Binding var isPresented: Bool
-    let initialImage: UIImage?
-    let url: URL?
-    let items: [ZoomyImagePreviewItem]
-    let initialItemID: String
-    let viewerGroup: ZoomyImagePreviewGroup?
-    let targetPixelSize: Int
-    let sourceAnchor: ZoomySourceAnchor
-    let sourceCornerRadius: CGFloat
-    let sourceContentMode: UIView.ContentMode
-    let onDismissed: () -> Void
-    func makeUIViewController(context: Context) -> PresenterViewController {
-        let controller = PresenterViewController()
-        controller.view.backgroundColor = .clear
-        return controller
-    }
-    func updateUIViewController(_ controller: PresenterViewController, context: Context) {
-        context.coordinator.update(
-            isPresented: isPresented, initialImage: initialImage, url: url, items: items, initialItemID: initialItemID,
-            viewerGroup: viewerGroup, targetPixelSize: targetPixelSize, sourceAnchor: sourceAnchor,
-            sourceCornerRadius: sourceCornerRadius, sourceContentMode: sourceContentMode, onDismissed: onDismissed,
-            from: controller, binding: $isPresented)
-    }
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    final class PresenterViewController: UIViewController {}
-    final class Coordinator {
-        private weak var presentedController: UIViewController?
-        private var transitionDelegate: ZoomyImageViewerTransitioningDelegate?
-        @MainActor func update(
-            isPresented: Bool, initialImage: UIImage?, url: URL?, items: [ZoomyImagePreviewItem], initialItemID: String,
-            viewerGroup: ZoomyImagePreviewGroup?, targetPixelSize: Int, sourceAnchor: ZoomySourceAnchor,
-            sourceCornerRadius: CGFloat, sourceContentMode: UIView.ContentMode, onDismissed: @escaping () -> Void,
-            from presenter: UIViewController, binding: Binding<Bool>
-        ) {
-            if isPresented {
-                if presentedController != nil {
-                    transitionDelegate?.sourceAnchor = sourceAnchor
-                    transitionDelegate?.sourceCornerRadius = sourceCornerRadius
-                    transitionDelegate?.sourceContentMode = sourceContentMode
-                    return
-                }
-                let resolvedItems =
-                    items.isEmpty
-                    ? [ZoomyImagePreviewItem(id: initialItemID, thumbnailURL: url, fallbackURL: url, viewerURL: url)]
-                    : items
-                let resolvedInitialID =
-                    resolvedItems.contains(where: { $0.id == initialItemID })
-                    ? initialItemID : (resolvedItems.first?.id ?? initialItemID)
-                let delegate = ZoomyImageViewerTransitioningDelegate(
-                    sourceAnchor: sourceAnchor, sourceAnchorProvider: { viewerGroup?.sourceAnchor(for: $0) },
-                    currentItemID: resolvedInitialID, sourceCornerRadius: sourceCornerRadius,
-                    sourceContentMode: sourceContentMode, image: initialImage,
-                    imageAspectRatio: resolvedItems.first(where: { $0.id == resolvedInitialID })?.resolvedAspectRatio)
-                let viewer = ZoomyFullScreenImageViewer(
-                    initialImage: initialImage, url: url, items: resolvedItems, initialItemID: resolvedInitialID,
-                    viewerGroup: viewerGroup, targetPixelSize: targetPixelSize, isPresented: binding,
-                    onSelectedItemChanged: { [weak delegate, weak viewerGroup] item, image in
-                        viewerGroup?.activeItemID = item.id
-                        delegate?.currentItemID = item.id
-                        delegate?.currentImage = image
-                        delegate?.currentImageAspectRatio = item.resolvedAspectRatio
-                    },
-                    onDismissDragChanged: { [weak delegate] offset, scale, bgOpacity in
-                        delegate?.dismissDragOffset = offset
-                        delegate?.dismissDragScale = scale
-                        delegate?.dismissBackgroundOpacity = CGFloat(bgOpacity)
-                    }, onImageUpdated: { [weak delegate] image in delegate?.currentImage = image })
-                let hosting = UIHostingController(rootView: viewer)
-                hosting.safeAreaRegions = []
-                hosting.view.backgroundColor = .clear
-                hosting.modalPresentationStyle = .custom
-                hosting.transitioningDelegate = delegate
-                hosting.isModalInPresentation = false
-                presentedController = hosting
-                transitionDelegate = delegate
-                presenter.present(hosting, animated: !UIAccessibility.isReduceMotionEnabled)
-            } else if let presentedController {
-                self.presentedController = nil
-                presentedController.dismiss(animated: !UIAccessibility.isReduceMotionEnabled) { [weak self] in
-                    viewerGroup?.releaseViewerImages()
-                    self?.transitionDelegate = nil
-                    onDismissed()
-                }
-            }
-        }
     }
 }
 

@@ -472,23 +472,36 @@ struct DynamicAdaptiveImageGrid: View {
 struct DynamicImageThumbnailStrip: View {
     @StateObject private var previewGroup = ZoomyImagePreviewGroup()
     @State private var availableWidth: CGFloat = 330
-    let images: [DynamicImageItem]
     var horizontalBleed: CGFloat = 0
     let knownAvailableWidth: CGFloat?
     let usesDetailSingleImageLayout: Bool
+    private let totalImageCount: Int
     private let displayedImages: [DynamicImageDisplayItem]
+    private let gridDisplayedImages: [DynamicImageDisplayItem]
     private let previewItems: [ZoomyImagePreviewItem]
     init(
         images: [DynamicImageItem], horizontalBleed: CGFloat = 0, availableWidth: CGFloat? = nil,
         usesDetailSingleImageLayout: Bool = false
     ) {
-        self.images = images
+        let allDisplayed = DynamicImageDisplayItems.make(from: images)
+        let previewItems = DynamicImageDisplayItems.previewItems(from: allDisplayed)
+        self.init(
+            displayItems: allDisplayed, previewItems: previewItems, totalImageCount: images.count,
+            horizontalBleed: horizontalBleed, availableWidth: availableWidth,
+            usesDetailSingleImageLayout: usesDetailSingleImageLayout)
+    }
+    init(
+        displayItems: [DynamicImageDisplayItem], previewItems: [ZoomyImagePreviewItem],
+        totalImageCount: Int? = nil, horizontalBleed: CGFloat = 0, availableWidth: CGFloat? = nil,
+        usesDetailSingleImageLayout: Bool = false
+    ) {
         self.horizontalBleed = horizontalBleed
         self.knownAvailableWidth = availableWidth.map { floor($0) }.flatMap { $0 > 1 ? $0 : nil }
         self.usesDetailSingleImageLayout = usesDetailSingleImageLayout
-        let allDisplayed = DynamicImageDisplayItems.make(from: images)
-        self.displayedImages = allDisplayed
-        self.previewItems = DynamicImageDisplayItems.previewItems(from: allDisplayed)
+        self.totalImageCount = totalImageCount ?? displayItems.count
+        self.displayedImages = displayItems
+        self.gridDisplayedImages = Array(displayItems.prefix(9))
+        self.previewItems = previewItems
     }
     private var resolvedWidth: CGFloat {
         if let knownAvailableWidth { return knownAvailableWidth }
@@ -502,7 +515,7 @@ struct DynamicImageThumbnailStrip: View {
             let gridKnownWidth = knownAvailableWidth.map { floor(max($0 + horizontalBleed * 2, 1)) }
             measuredContent(knownWidth: gridKnownWidth) {
                 DynamicAdaptiveImageGrid(
-                    imagesCount: images.count, displayedImages: Array(displayedImages.prefix(9)),
+                    imagesCount: totalImageCount, displayedImages: gridDisplayedImages,
                     previewItems: previewItems, previewGroup: previewGroup, width: gridKnownWidth ?? resolvedWidth,
                     outerCornerRadius: DynamicFeedMediaMetrics.coverCornerRadius, accessibilityName: nil)
             }.padding(.horizontal, -horizontalBleed)
@@ -528,7 +541,7 @@ struct DynamicImageThumbnailStrip: View {
         if let item = displayedImages.first {
             let fullWidth = max(width + horizontalBleed * 2, 1)
             let aspectRatio = max(item.aspectRatio, 0.1)
-            let label = images.count > 1 ? "查看第 \(item.index + 1) 张图片，共 \(images.count) 张" : "查看图片"
+            let label = totalImageCount > 1 ? "查看第 \(item.index + 1) 张图片，共 \(totalImageCount) 张" : "查看图片"
             if usesDetailSingleImageLayout {
                 let maxDetailHeight = ceil(fullWidth * 5 / 4)
                 let naturalHeight = ceil(fullWidth / aspectRatio)

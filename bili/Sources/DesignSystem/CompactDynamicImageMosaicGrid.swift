@@ -56,15 +56,34 @@ struct CompactDynamicImageMosaicGrid: View {
     @StateObject private var previewGroup = ZoomyImagePreviewGroup()
     private let imageCount: Int
     private let displayedImages: [CompactDynamicImageDisplayItem]
+    private let adaptiveDisplayedImages: [DynamicImageDisplayItem]
     private let previewItems: [ZoomyImagePreviewItem]
     private let accessibilityName: String
     private let placeholderFill: Color
     init(images: [DynamicImageItem], accessibilityName: String, placeholderFill: Color) {
         let visibleImages = images.filter { $0.normalizedURL != nil }
-        self.imageCount = visibleImages.count
-        self.displayedImages = CompactDynamicImageDisplayItems.make(from: visibleImages, limit: 9)
-        self.previewItems = CompactDynamicImageDisplayItems.previewItems(
-            from: CompactDynamicImageDisplayItems.make(from: visibleImages))
+        let allDisplayed = CompactDynamicImageDisplayItems.make(from: visibleImages)
+        self.init(
+            displayItems: allDisplayed,
+            previewItems: CompactDynamicImageDisplayItems.previewItems(from: allDisplayed),
+            totalImageCount: visibleImages.count,
+            accessibilityName: accessibilityName,
+            placeholderFill: placeholderFill)
+    }
+    init(
+        displayItems: [CompactDynamicImageDisplayItem],
+        previewItems: [ZoomyImagePreviewItem],
+        totalImageCount: Int? = nil,
+        accessibilityName: String,
+        placeholderFill: Color
+    ) {
+        let gridItems = Array(displayItems.prefix(9))
+        self.imageCount = totalImageCount ?? displayItems.count
+        self.displayedImages = gridItems
+        self.adaptiveDisplayedImages = gridItems.map {
+            DynamicImageDisplayItem(id: $0.id, index: $0.index, image: $0.image, aspectRatio: $0.aspectRatio)
+        }
+        self.previewItems = previewItems
         self.accessibilityName = accessibilityName
         self.placeholderFill = placeholderFill
     }
@@ -75,10 +94,8 @@ struct CompactDynamicImageMosaicGrid: View {
                     if proxy.size.width > DynamicImageGridMetrics.spacing * 2 {
                         DynamicAdaptiveImageGrid(
                             imagesCount: imageCount,
-                            displayedImages: displayedImages.map {
-                                DynamicImageDisplayItem(
-                                    id: $0.id, index: $0.index, image: $0.image, aspectRatio: $0.aspectRatio)
-                            }, previewItems: previewItems, previewGroup: previewGroup, width: proxy.size.width,
+                            displayedImages: adaptiveDisplayedImages, previewItems: previewItems,
+                            previewGroup: previewGroup, width: proxy.size.width,
                             outerCornerRadius: CompactDynamicImageMosaicMetrics.groupCornerRadius,
                             accessibilityName: accessibilityName)
                     }
