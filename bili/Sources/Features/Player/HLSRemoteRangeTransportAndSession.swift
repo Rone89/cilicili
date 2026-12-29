@@ -575,16 +575,25 @@ nonisolated final class HLSRemoteRangeStreamHandler: Sendable {
         }
     }
 
+    private nonisolated final class ConsumerCancellationToken: Sendable {
+        private let onDeinit: @Sendable () -> Void
+        init(onDeinit: @escaping @Sendable () -> Void) { self.onDeinit = onDeinit }
+        deinit { onDeinit() }
+    }
+
     var chunks: AsyncThrowingStream<Data, Error> {
-        AsyncThrowingStream(
-            unfolding: { [weak self] in
-                guard let self else { return nil }
-                return try await self.nextChunk()
-            },
-            onCancel: { [weak self] in
-                self?.cancelFromConsumer()
+        let cancellationToken = ConsumerCancellationToken { [weak self] in
+            self?.cancelFromConsumer()
+        }
+        return AsyncThrowingStream(unfolding: { [weak self] in
+            _ = cancellationToken
+            guard let self else { return nil }
+            return try await withTaskCancellationHandler {
+                try await self.nextChunk()
+            } onCancel: {
+                self.cancelFromConsumer()
             }
-        )
+        })
     }
 
     var bufferedByteCount: Int {

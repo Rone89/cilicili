@@ -199,6 +199,8 @@ import UIKit
         startupMaintenanceTask = Task(priority: .utility) { @MainActor [weak self] in
             await Self.waitForColdStartForegroundWindowIfNeeded(initialGraceNanoseconds: 350_000_000)
             guard !Task.isCancelled, let self else { return }
+            PlaybackURLPreferenceStore.shared.prewarmAsync()
+            _ = await Task.detached(priority: .utility) { await HLSSourcePreferenceCache.shared.prewarm() }.value
             await RemoteImageCache.shared.applyAdaptiveBudget()
             await RemoteImageCache.shared.cleanupLegacyImageURLCacheIfNeeded()
             await ResourceCacheCenter.enforceConfiguredLimit()

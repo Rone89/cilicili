@@ -511,8 +511,9 @@ final class BiliReplyMainListCodecTests: XCTestCase {
         let briefHit = await cache.loadAsync(for: "brief-key", allowingStale: true, now: start)
         XCTAssertNil(briefHit)
 
-        let freshHit = try XCTUnwrap(
-            await cache.loadAsync(for: "detail-key", allowingStale: false, now: start.addingTimeInterval(60)))
+        let freshLoaded = await cache.loadAsync(
+            for: "detail-key", allowingStale: false, now: start.addingTimeInterval(60))
+        let freshHit = try XCTUnwrap(freshLoaded)
         XCTAssertEqual(freshHit.data, payload)
         XCTAssertTrue(freshHit.isFresh)
 
@@ -520,8 +521,9 @@ final class BiliReplyMainListCodecTests: XCTestCase {
             for: "detail-key", allowingStale: false, now: start.addingTimeInterval(400))
         XCTAssertNil(staleRejected)
 
-        let staleHit = try XCTUnwrap(
-            await cache.loadAsync(for: "detail-key", allowingStale: true, now: start.addingTimeInterval(400)))
+        let staleLoaded = await cache.loadAsync(
+            for: "detail-key", allowingStale: true, now: start.addingTimeInterval(400))
+        let staleHit = try XCTUnwrap(staleLoaded)
         XCTAssertEqual(staleHit.data, payload)
         XCTAssertFalse(staleHit.isFresh)
 
