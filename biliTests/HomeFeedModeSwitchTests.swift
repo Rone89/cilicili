@@ -380,8 +380,18 @@ final class HomeFeedModeSwitchTests: XCTestCase {
             HomePageSwipeNavigationPolicy.shouldCommitSwitch(
                 movingToNext: true, translationX: -110, velocityX: 240, containerWidth: 390))
 
-        // Driver keeps pending committed selection across rapid back-to-back swipes before async feed mode catches up.
+        // Driver keeps pending committed selection across rapid back-to-back swipes before async feed mode catches up,
+        // and drives UIView.transform directly without altering alpha (avoiding full-screen allowsGroupOpacity passes).
         let driver = HomePageSwipeDriver()
+        let superview = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let hostView = UIView(frame: superview.bounds)
+        superview.addSubview(hostView)
+        driver.beginInteractiveDrag(on: hostView, offsetX: -48, reduceMotion: false)
+        XCTAssertEqual(hostView.transform.tx, -48, accuracy: 0.01)
+        XCTAssertEqual(hostView.alpha, 1.0, accuracy: 0.001)
+        driver.resetImmediately(on: hostView)
+        XCTAssertEqual(hostView.transform, .identity)
+
         var selected: HomePageSelection = .dailyPicks
         driver.commitSwitch(to: .feed(.popular), movingToNext: true, reduceMotion: true) { selected = $0 }
         XCTAssertEqual(selected, .feed(.popular))

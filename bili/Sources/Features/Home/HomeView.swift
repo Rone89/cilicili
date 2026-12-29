@@ -1,4 +1,3 @@
-import Combine
 import CoreGraphics
 import Foundation
 import SwiftUI
@@ -331,10 +330,13 @@ nonisolated enum HomePageSwipeNavigationPolicy {
     }
 }
 
-@MainActor final class HomePageSwipeDriver: ObservableObject {
-    @Published private(set) var offsetX: CGFloat = 0
-    @Published private(set) var contentOpacity: Double = 1
+@MainActor final class HomePageSwipeDriver {
     private(set) var pendingCommittedSelection: HomePageSelection?
+    private weak var activeHostView: UIView?
+    private weak var activeSnapshotView: UIView?
+    private weak var activeBackdropView: UIView?
+    private var activeAnimator: UIViewPropertyAnimator?
+    private var animationGeneration: UInt64 = 0
 
     func resolvedCurrentSelection(reported: HomePageSelection) -> HomePageSelection {
         if pendingCommittedSelection == reported {
@@ -354,95 +356,175 @@ nonisolated enum HomePageSwipeNavigationPolicy {
         pendingCommittedSelection = selection
     }
 
-    func updateInteractiveDrag(offsetX nextOffset: CGFloat, reduceMotion: Bool) {
-        guard !reduceMotion else {
-            resetImmediately()
-            return
-        }
-        let nextOpacity = max(0.88, 1.0 - Double(abs(nextOffset)) / 900.0)
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            if offsetX != nextOffset { offsetX = nextOffset }
-            if abs(contentOpacity - nextOpacity) > 0.002 { contentOpacity = nextOpacity }
-        }
+    func beginInteractiveDrag(on hostView: UIView, offsetX: CGFloat, reduceMotion: Bool) {
+        stopActiveTransition(on: hostView)
+        guard !reduceMotion else { return }
+        activeHostView = hostView
+        ensureBackdropView(behind: hostView)
+        hostView.transform = CGAffineTransform(translationX: offsetX, y: 0)
     }
 
-    func cancelInteractiveDrag(reduceMotion: Bool) {
-        guard !reduceMotion else {
-            resetImmediately()
+    func updateInteractiveDrag(on hostView: UIView, offsetX: CGFloat, reduceMotion: Bool) {
+        guard !reduceMotion else { return }
+        activeHostView = hostView
+        ensureBackdropView(behind: hostView)
+        hostView.transform = CGAffineTransform(translationX: offsetX, y: 0)
+    }
+
+    func cancelInteractiveDrag(on hostView: UIView?, velocityX: CGFloat, reduceMotion: Bool) {
+        guard let hostView else {
+            resetImmediately(on: nil)
             return
         }
-        withAnimation(.spring(duration: 0.22, bounce: 0.0)) {
-            offsetX = 0
-            contentOpacity = 1
+        guard !reduceMotion else {
+            resetImmediately(on: hostView)
+            return
         }
+        let currentX = hostView.transform.tx
+        guard abs(currentX) > 0.5 else {
+            resetImmediately(on: hostView)
+            return
+        }
+        animationGeneration &+= 1
+        let generation = animationGeneration
+        let unitVelocity = min(max(-velocityX / currentX, 0), 12)
+        let timing = UISpringTimingParameters(dampingRatio: 1.0, initialVelocity: CGVector(dx: unitVelocity, dy: 0))
+        let animator = UIViewPropertyAnimator(duration: 0.22, timingParameters: timing)
+        animator.isInterruptible = true
+        activeAnimator = animator
+        animator.addAnimations {
+            hostView.transform = .identity
+        }
+        animator.addCompletion { [weak self, weak hostView] _ in
+            guard let self, self.animationGeneration == generation else { return }
+            self.cleanupTransitionArtifacts(hostView: hostView)
+        }
+        animator.startAnimation()
     }
 
     func commitSwitch(
+        on hostView: UIView? = nil,
         to target: HomePageSelection,
         movingToNext: Bool,
+        velocityX: CGFloat = 0,
         reduceMotion: Bool,
         onSelect: (HomePageSelection) -> Void
     ) {
         pendingCommittedSelection = target
         Haptics.light()
-        if reduceMotion {
-            resetImmediately()
-            onSelect(target)
+        if reduceMotion || hostView == nil {
+            resetImmediately(on: hostView)
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { onSelect(target) }
             return
         }
-        let incomingStartOffset =
-            movingToNext
-            ? HomePageSwipeNavigationPolicy.incomingSlideOffset
-            : -HomePageSwipeNavigationPolicy.incomingSlideOffset
+        guard let hostView else { return }
+        stopActiveTransition(on: hostView)
+        activeHostView = hostView
+        let width = max(hostView.bounds.width, 1)
+        let currentTransform = hostView.transform
+        ensureBackdropView(behind: hostView)
+
+        let snapshot: UIView?
+        if let superview = hostView.superview, let captured = hostView.snapshotView(afterScreenUpdates: false) {
+            captured.isUserInteractionEnabled = false
+            captured.bounds = hostView.bounds
+            captured.center = hostView.center
+            captured.transform = currentTransform
+            superview.insertSubview(captured, aboveSubview: hostView)
+            activeSnapshotView = captured
+            snapshot = captured
+        } else {
+            snapshot = nil
+        }
+
+        let incomingOffset: CGFloat = movingToNext ? width * 0.20 : -width * 0.20
+        hostView.transform = CGAffineTransform(translationX: incomingOffset, y: 0)
+
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            offsetX = incomingStartOffset
-            contentOpacity = 0.78
+            onSelect(target)
         }
-        onSelect(target)
-        withAnimation(.spring(duration: 0.24, bounce: 0.0)) {
-            offsetX = 0
-            contentOpacity = 1
+
+        animationGeneration &+= 1
+        let generation = animationGeneration
+        let exitX: CGFloat = movingToNext ? -width * 0.42 : width * 0.42
+        let directionalVelocity = movingToNext ? max(0, -velocityX) : max(0, velocityX)
+        let unitVelocity = min(directionalVelocity / max(abs(incomingOffset), 1), 10)
+
+        // Defer the CoreAnimation spring by 1 runloop tick so SwiftUI finishes mounting the incoming tab
+        // while the opaque GPU snapshot smoothly covers the swap—keeping every animation frame locked at 120Hz.
+        DispatchQueue.main.async { [weak self, weak hostView, weak snapshot] in
+            guard let self, self.animationGeneration == generation, let hostView else {
+                snapshot?.removeFromSuperview()
+                return
+            }
+            let timing = UISpringTimingParameters(
+                dampingRatio: 1.0,
+                initialVelocity: CGVector(dx: unitVelocity, dy: 0))
+            let animator = UIViewPropertyAnimator(duration: 0.24, timingParameters: timing)
+            animator.isInterruptible = true
+            self.activeAnimator = animator
+            animator.addAnimations {
+                hostView.transform = .identity
+                snapshot?.transform = CGAffineTransform(translationX: exitX, y: 0)
+                snapshot?.alpha = 0
+            }
+            animator.addCompletion { [weak self, weak hostView, weak snapshot] _ in
+                snapshot?.removeFromSuperview()
+                guard let self, self.animationGeneration == generation else { return }
+                self.cleanupTransitionArtifacts(hostView: hostView)
+            }
+            animator.startAnimation()
         }
     }
 
-    func resetImmediately() {
-        guard offsetX != 0 || contentOpacity != 1 else { return }
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            offsetX = 0
-            contentOpacity = 1
+    func resetImmediately(on hostView: UIView? = nil) {
+        animationGeneration &+= 1
+        activeAnimator?.stopAnimation(true)
+        activeAnimator = nil
+        activeSnapshotView?.removeFromSuperview()
+        activeSnapshotView = nil
+        activeBackdropView?.removeFromSuperview()
+        activeBackdropView = nil
+        (hostView ?? activeHostView)?.transform = .identity
+    }
+
+    private func stopActiveTransition(on hostView: UIView) {
+        if activeAnimator != nil || activeSnapshotView != nil {
+            animationGeneration &+= 1
+            activeAnimator?.stopAnimation(true)
+            activeAnimator = nil
+            activeSnapshotView?.removeFromSuperview()
+            activeSnapshotView = nil
+            hostView.transform = .identity
         }
     }
-}
 
-private struct HomePageSwipeModifier: ViewModifier {
-    @ObservedObject var driver: HomePageSwipeDriver
-    let isSwipeActive: Bool
-    let currentSelection: HomePageSelection
-    let orderedPages: [HomePageSelection]
-    let usesDuoVerticalBar: Bool
-    let reduceMotion: Bool
-    let onSelect: (HomePageSelection) -> Void
+    private func ensureBackdropView(behind hostView: UIView) {
+        guard let superview = hostView.superview else { return }
+        if let backdrop = activeBackdropView, backdrop.superview === superview {
+            backdrop.frame = hostView.bounds
+            return
+        }
+        activeBackdropView?.removeFromSuperview()
+        let backdrop = UIView(frame: hostView.bounds)
+        backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        backdrop.isUserInteractionEnabled = false
+        backdrop.backgroundColor = .systemBackground
+        superview.insertSubview(backdrop, belowSubview: hostView)
+        activeBackdropView = backdrop
+    }
 
-    func body(content: Content) -> some View {
-        content
-            .offset(x: driver.offsetX)
-            .opacity(driver.contentOpacity)
-            .background(
-                HomePageSwipeGestureInstaller(
-                    driver: driver,
-                    isSwipeActive: isSwipeActive,
-                    currentSelection: currentSelection,
-                    orderedPages: orderedPages,
-                    usesDuoVerticalBar: usesDuoVerticalBar,
-                    reduceMotion: reduceMotion,
-                    onSelect: onSelect)
-            )
+    private func cleanupTransitionArtifacts(hostView: UIView?) {
+        activeAnimator = nil
+        activeSnapshotView?.removeFromSuperview()
+        activeSnapshotView = nil
+        activeBackdropView?.removeFromSuperview()
+        activeBackdropView = nil
+        (hostView ?? activeHostView)?.transform = .identity
     }
 }
 
@@ -539,18 +621,19 @@ private struct HomePageSwipeGestureInstaller: UIViewRepresentable {
             panGesture.isEnabled = parent.isSwipeActive
             if !parent.isSwipeActive {
                 activeDragSession = nil
-                driver.resetImmediately()
+                driver.resetImmediately(on: attachedHostView)
             }
         }
 
         func detach() {
             activeDragSession = nil
-            if let attachedHostView {
-                attachedHostView.removeGestureRecognizer(panGesture)
+            let previousHostView = attachedHostView
+            if let previousHostView {
+                previousHostView.removeGestureRecognizer(panGesture)
             }
             attachedHostView = nil
             hostViewController = nil
-            driver.resetImmediately()
+            driver.resetImmediately(on: previousHostView)
         }
 
         private var isHostTopAndUnpresented: Bool {
@@ -603,8 +686,9 @@ private struct HomePageSwipeGestureInstaller: UIViewRepresentable {
                 isHostTopAndUnpresented,
                 let hostView = attachedHostView
             else { return false }
-            let velocity = panGesture.velocity(in: hostView)
-            let translation = panGesture.translation(in: hostView)
+            let coordinateView = hostView.superview ?? hostView
+            let velocity = panGesture.velocity(in: coordinateView)
+            let translation = panGesture.translation(in: coordinateView)
             let effectiveCurrent = driver.resolvedCurrentSelection(reported: parent.currentSelection)
             return HomePageSwipeNavigationPolicy.targetPage(
                 from: effectiveCurrent,
@@ -622,9 +706,11 @@ private struct HomePageSwipeGestureInstaller: UIViewRepresentable {
 
         @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
             guard let hostView = attachedHostView else { return }
+            // Read translation/velocity in hostView.superview so translating hostView itself never creates feedback jitter!
+            let coordinateView = hostView.superview ?? hostView
             let containerWidth = max(hostView.bounds.width, 1)
-            let translation = gesture.translation(in: hostView)
-            let velocity = gesture.velocity(in: hostView)
+            let translation = gesture.translation(in: coordinateView)
+            let velocity = gesture.velocity(in: coordinateView)
 
             switch gesture.state {
             case .began:
@@ -637,7 +723,7 @@ private struct HomePageSwipeGestureInstaller: UIViewRepresentable {
                         translation: translation)
                 else {
                     activeDragSession = nil
-                    driver.resetImmediately()
+                    driver.resetImmediately(on: hostView)
                     return
                 }
                 let movingToNext = HomePageSwipeNavigationPolicy.isMovingToNext(
@@ -645,17 +731,17 @@ private struct HomePageSwipeGestureInstaller: UIViewRepresentable {
                 activeDragSession = DragSession(targetSelection: target, movingToNext: movingToNext)
                 let offset = HomePageSwipeNavigationPolicy.interactiveDragOffset(
                     for: translation.x, movingToNext: movingToNext, containerWidth: containerWidth)
-                driver.updateInteractiveDrag(offsetX: offset, reduceMotion: parent.reduceMotion)
+                driver.beginInteractiveDrag(on: hostView, offsetX: offset, reduceMotion: parent.reduceMotion)
 
             case .changed:
                 guard let session = activeDragSession else { return }
                 let offset = HomePageSwipeNavigationPolicy.interactiveDragOffset(
                     for: translation.x, movingToNext: session.movingToNext, containerWidth: containerWidth)
-                driver.updateInteractiveDrag(offsetX: offset, reduceMotion: parent.reduceMotion)
+                driver.updateInteractiveDrag(on: hostView, offsetX: offset, reduceMotion: parent.reduceMotion)
 
             case .ended:
                 guard let session = activeDragSession else {
-                    driver.cancelInteractiveDrag(reduceMotion: parent.reduceMotion)
+                    driver.cancelInteractiveDrag(on: hostView, velocityX: velocity.x, reduceMotion: parent.reduceMotion)
                     return
                 }
                 activeDragSession = nil
@@ -670,17 +756,19 @@ private struct HomePageSwipeGestureInstaller: UIViewRepresentable {
                         containerWidth: containerWidth)
                 if shouldCommit {
                     driver.commitSwitch(
+                        on: hostView,
                         to: session.targetSelection,
                         movingToNext: session.movingToNext,
+                        velocityX: velocity.x,
                         reduceMotion: parent.reduceMotion,
                         onSelect: parent.onSelect)
                 } else {
-                    driver.cancelInteractiveDrag(reduceMotion: parent.reduceMotion)
+                    driver.cancelInteractiveDrag(on: hostView, velocityX: velocity.x, reduceMotion: parent.reduceMotion)
                 }
 
             case .cancelled, .failed:
                 activeDragSession = nil
-                driver.cancelInteractiveDrag(reduceMotion: parent.reduceMotion)
+                driver.cancelInteractiveDrag(on: hostView, velocityX: velocity.x, reduceMotion: parent.reduceMotion)
 
             default:
                 break
@@ -778,7 +866,7 @@ struct HomeView: View {
     @StateObject private var titleState = FeedChromeTitleState()
     @StateObject private var liveFeedHolder = LiveViewModelHolder()
     @StateObject private var dailyPicksHolder = DailyPicksViewModelHolder()
-    @StateObject private var pageSwipeDriver = HomePageSwipeDriver()
+    @State private var pageSwipeDriver = HomePageSwipeDriver()
     init(
         viewModel: HomeViewModel, detailPath: Binding<NavigationPath>, pageSelection: Binding<HomePageSelection>,
         actionStore: HomeFeedScreenActionStore, launchConfiguration: HomeFeedLaunchConfiguration
@@ -820,8 +908,8 @@ struct HomeView: View {
                     launchConfiguration: launchConfiguration)
             }
         }
-        .modifier(
-            HomePageSwipeModifier(
+        .background(
+            HomePageSwipeGestureInstaller(
                 driver: pageSwipeDriver,
                 isSwipeActive: isPageSwipeActive,
                 currentSelection: activeSelection,
