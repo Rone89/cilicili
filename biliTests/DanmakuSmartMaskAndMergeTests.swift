@@ -687,7 +687,7 @@ import zlib
         XCTAssertEqual(fps60, DanmakuFrameRatePolicy.staticAnchoredFrameRateRange)
         XCTAssertEqual(loadShed, DanmakuFrameRatePolicy.staticAnchoredFrameRateRange)
         XCTAssertLessThanOrEqual(auto120.maximum, 30)
-        XCTAssertLessThan(auto120.preferred, 60)
+        XCTAssertLessThan(try XCTUnwrap(auto120.preferred), 60)
 
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let view = DanmakuSynchronizedLayerView(frame: CGRect(x: 0, y: 0, width: 844, height: 390))

@@ -878,7 +878,7 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
             #if DEBUG
                 recoveryScope.event(recoveryTicket, RecoveryTraceDiagnostics.rangeFailureEvent(error))
             #endif
-            if Task.isCancelled || error is CancellationError || isClosed {
+            if Task.isCancelled || error is CancellationError || isSessionClosed {
                 queue.async { connection.cancel() }
                 return
             }
@@ -1640,6 +1640,6 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
             })
     }
     nonisolated private func isConnectionActive(_ identifier: ObjectIdentifier) -> Bool {
-        !isClosed && hub.isConnectionActive(identifier)
+        !isSessionClosed && hub.isConnectionActive(identifier)
     }
 }

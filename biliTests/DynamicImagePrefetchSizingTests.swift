@@ -159,8 +159,8 @@ final class ZoomyThumbnailContentsRectPolicyTests: XCTestCase {
             (CGSize(width: 0, height: 3000), CGSize(width: 200, height: 300)),
             (CGSize(width: 1000, height: 0), CGSize(width: 200, height: 300)),
             (CGSize(width: -100, height: 300), CGSize(width: 200, height: 300)),
-            (CGSize(width: .nan, height: 300), CGSize(width: 200, height: 300)),
-            (CGSize(width: 1000, height: .infinity), CGSize(width: 200, height: 300)),
+            (CGSize(width: CGFloat.nan, height: 300), CGSize(width: 200, height: 300)),
+            (CGSize(width: 1000, height: CGFloat.infinity), CGSize(width: 200, height: 300)),
         ]
         for (imageSize, boundsSize) in invalidCases {
             XCTAssertEqual(

@@ -1792,7 +1792,7 @@ nonisolated enum HLSDynamicSegmentRouteParser {
     }
 }
 
-struct HLSBridgeRenderedPlaylists: Sendable {
+nonisolated struct HLSBridgeRenderedPlaylists: Sendable {
     let masterPlaylistURL: URL
     let routes: [String: HLSProxyRoute]
     let dynamicSegmentTracks: [String: HLSDynamicSegmentTrack]

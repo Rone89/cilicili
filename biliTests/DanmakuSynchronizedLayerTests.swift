@@ -983,16 +983,14 @@ import XCTest
         XCTAssertEqual(scrollLoadShed.maximum, 30)
         let static120 = DanmakuFrameRatePolicy.staticFrameRateRange(
             displayMaximum: 120, isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: false)
-        XCTAssertEqual(static120, CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120))
+        XCTAssertEqual(static120, DanmakuFrameRatePolicy.staticAnchoredFrameRateRange)
         let static60 = DanmakuFrameRatePolicy.staticFrameRateRange(
             displayMaximum: 120, requestedFrameRate: .fps60,
             isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: false)
-        XCTAssertEqual(static60, CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60))
+        XCTAssertEqual(static60, DanmakuFrameRatePolicy.staticAnchoredFrameRateRange)
         let staticLoadShed = DanmakuFrameRatePolicy.staticFrameRateRange(
             displayMaximum: 120, isLoadShedding: true, isLowPowerMode: false, isThermallyConstrained: false)
-        XCTAssertEqual(staticLoadShed.minimum, 30)
-        XCTAssertEqual(staticLoadShed.preferred, 30)
-        XCTAssertEqual(staticLoadShed.maximum, 30)
+        XCTAssertEqual(staticLoadShed, DanmakuFrameRatePolicy.staticAnchoredFrameRateRange)
     }
     func testVideoViewportAspectFitScrollingCanvasAndFullscreenInsets() {
         let letterboxBounds = CGRect(x: 12, y: 24, width: 500, height: 900)
@@ -1468,9 +1466,9 @@ import XCTest
             CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60))
         XCTAssertEqual(
             view.debugFirstStaticAnimationFrameRateRange,
-            CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60))
+            DanmakuFrameRatePolicy.staticAnchoredFrameRateRange)
 
-        // 跟随屏幕模式在 120Hz 屏幕上锁定 120Hz
+        // 跟随屏幕模式在 120Hz 屏幕上滚动弹幕锁定 120Hz，静止弹幕保持低频离散显隐
         let autoFollowSettings = DanmakuSettings(
             hidesInPortrait: false, danmakuKit: DanmakuKitRenderSettings(preferredFrameRate: .auto))
         view.apply(configuration: DanmakuOverlayConfiguration(
@@ -1485,7 +1483,7 @@ import XCTest
             CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120))
         XCTAssertEqual(
             view.debugFirstStaticAnimationFrameRateRange,
-            CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120))
+            DanmakuFrameRatePolicy.staticAnchoredFrameRateRange)
 
         // 切至紧凑竖屏内联小窗（<=500x360）仍保持 120Hz
         view.frame = CGRect(x: 0, y: 0, width: 390, height: 220)
@@ -1506,7 +1504,7 @@ import XCTest
             view.debugFirstScrollAnimationFrameRateRange,
             CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120))
 
-        // 用户手动切换帧率档位（60fps / 90fps）：在屏滚动与静止弹幕立即统一刷新
+        // 用户手动切换帧率档位（60fps / 90fps）：在屏滚动弹幕立即刷新，静止弹幕保持低频离散显隐
         clockSnapshot = (mediaTime: 0.6, isAdvancing: true, rate: 1.0)
         view.apply(configuration: DanmakuOverlayConfiguration(
             items: [scrollItem, staticItem], itemsRevision: 1, currentTime: 0.6, isPlaying: true, playbackRate: 1.0,
@@ -1520,7 +1518,7 @@ import XCTest
             CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60))
         XCTAssertEqual(
             view.debugFirstStaticAnimationFrameRateRange,
-            CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60))
+            DanmakuFrameRatePolicy.staticAnchoredFrameRateRange)
 
         view.apply(configuration: DanmakuOverlayConfiguration(
             items: [scrollItem, staticItem], itemsRevision: 1, currentTime: 0.7, isPlaying: true, playbackRate: 1.0,
@@ -1534,7 +1532,7 @@ import XCTest
             CAFrameRateRange(minimum: 90, maximum: 90, preferred: 90))
         XCTAssertEqual(
             view.debugFirstStaticAnimationFrameRateRange,
-            CAFrameRateRange(minimum: 90, maximum: 90, preferred: 90))
+            DanmakuFrameRatePolicy.staticAnchoredFrameRateRange)
 
         // 1.0x 真实降载模式（Seek/缓冲）：在屏与新入场弹幕降为 30Hz；退出降载后恢复用户所选 90Hz
         clockSnapshot = (mediaTime: 15.0, isAdvancing: true, rate: 1.0)

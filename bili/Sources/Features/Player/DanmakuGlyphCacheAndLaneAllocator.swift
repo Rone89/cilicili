@@ -423,9 +423,10 @@ enum DanmakuSharedTextGlyphCache {
                 scale: resolvedScale, usesSingleStroke: resolvedUsesSingleStroke, emotes: [:]))
         }
         guard !jobs.isEmpty else { return }
+        let jobsToEnqueue = jobs
         _ = lifecycleRegistration
         let shouldStartWorker: Bool = prewarmState.withLock { state in
-            for job in jobs {
+            for job in jobsToEnqueue {
                 guard state.pendingKeys.insert(job.key).inserted else { continue }
                 state.pendingJobs.append(job)
             }
