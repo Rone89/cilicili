@@ -17,11 +17,11 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
 
-### 首页左右滑切换升级为视频页同款双页 1:1 真跟手架构（2026-12-29，2.3.1 Build 1337 · 本地 `main`）
-- **分支与基线**　在 `main`（接续 `e643cdc6`）将首页左右滑切页彻底重构为与视频详情页 `VideoDetailTabSwipeDriver` 同款的双页 `UIView` `slideView` 1:1 真跟手架构并完成编译验证，6 项构建配置同步递进至 `2.3.1`（Build `1337`），保持本地未推送。
+### 首页左右滑切换升级为视频页同款双页 1:1 真跟手架构（2026-12-29，2.3.1 Build 1337 · 本地 `main`，已安装真机）
+- **分支与基线**　在 `main`（功能提交 `c7dca2b5`，接续 `e643cdc6`）将首页左右滑切页彻底重构为与视频详情页 `VideoDetailTabSwipeDriver` 同款的双页 `UIView` `slideView` 1:1 真跟手架构、编译验证与真机安装，6 项构建配置为 `2.3.1`（Build `1337`，纯真机安装不递增构建号），保持本地未推送。
 - **已实现**　① **4 页独立常驻槽位与冷启动零侵入预热**（`bili/Sources/Features/Home/HomeView.swift`、`bili/Sources/App/RootTabView.swift`、`bili/Sources/Features/Live/LiveFeedView.swift`）：将 `HomePageSelection` 升级为 `Hashable`，为「热门」分配独立 `RootHomeViewModelHolder`（`initialMode: .popular`）与 `HomeFeedScreenActionStore`（与「推荐 / 每日必看 / 直播」彻底解耦，各自保留独立 `UICollectionView`/`ScrollView` 与滚动位置）；冷启动仅挂载当前首页（0 额外首帧开销），空闲 450ms 后静默预挂载相邻页到隐藏槽位；为 `LiveFeedScreenContent` 透传 `onOpenAccountManagement` 避免嵌套宿主内 `NavigationLink` 失效；② **独立 UIKit `slideView` 容器与系统环境全量透传**（`HomeView.swift`）：新增 `HomePageSlideSlotHost` / `HomePageSlideSlotViewController` / `HomePagePassthroughContainerView`，通过 `@Environment(\.self)` 完整透传全部环境键，非激活页用 `slideView.isHidden = true` 零绘制且穿透点击、隔离独立 `inactiveTitleState` 避免污染顶栏标题，并在稳态切换时将激活页主纵向 `UIScrollView` 对接至 `navChildVC.setContentScrollView(_, for: .all)` 与 `scrollsToTop` 保持底部 TabBar 自动收起与顶部边缘模糊；③ **1:1 双页并排跟手与落地后提交状态**（`HomeView.swift`）：重写 `HomePageSwipeDriver` 与 `HomePageSwipeNavigationPolicy`（对齐视频页 `1.25x` 水平偏置、`0.25` 提交距离、`380 pt/s` 速度阈值与 `0.26s` 临界阻尼 `UIViewPropertyAnimator`），拖动及弹性回落全程仅更新相邻两页 `slideView.transform`（`alpha == 1.0`，0 离屏、0 快照、0 视图重建、0 SwiftUI 重算），直到动画完全落地（`addCompletion`）后再隐藏旧页并提交顶栏状态；④ 更新 `biliTests/HomeFeedModeSwitchTests.swift` 覆盖相邻页预热策略、1:1 双页坐标计算与双 `MockSlideSlot` 真跟手切换状态机。
-- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，改动文件 **0 新增告警 / 0 错误**），`git diff --check` 通过。
-- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），尚未在模拟器运行单测，也尚未安装 Build `1337` 到真机 `RCe2027`（真机当前为 Build `1336`）；待安装真机实测首页推荐 / 每日必看 / 热门 / 直播间双页 1:1 并排左右滑 120Hz 手感、切页后滚屏底栏自动收起与各页滚动位置保留效果。
+- **已验证（编译与真机安装）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing`（`** TEST BUILD SUCCEEDED **`，改动文件 **0 新增告警 / 0 错误**）与真机 arm64 Release 无签构建（`** BUILD SUCCEEDED **`）均通过，`git diff --check` 通过；产物经 `SKIP_BUILD=1 BUNDLE_ID=nsk-1695.v-team.cn DEVICE_UDID=00008160-001C311028434036 ./Scripts/install_device.sh` 重签校验、无线原位安装并成功拉起于 `RCe2027`（`nsk-1695.v-team.cn` `2.3.1 (1337)`，签名二进制 SHA-256 `c90277374084a22391d21d6eb91ca66ca3568d70abe9fdf3c9430f83fbf2c413`）。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未擅自切用 `iPhone Duo` 跑测），尚未在模拟器运行单测；待在真机 `RCe2027` 实测首页推荐 / 每日必看 / 热门 / 直播间双页 1:1 并排左右滑 120Hz 手感、切页后滚屏底栏自动收起与各页滚动位置保留效果。
 
 ### 首页左右滑切换帧率优化与热门内存缓存（2026-12-29，2.3.1 Build 1336 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能提交 `f60f7951`，接续 `c5fd66f3`）针对真机反馈的首页左右滑掉帧问题完成深度性能优化、编译验证与真机安装，6 项构建配置为 `2.3.1`（Build `1336`，纯真机安装不递增构建号），保持本地未推送。
