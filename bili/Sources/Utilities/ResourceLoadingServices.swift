@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 nonisolated struct ResourceCacheSummary: Sendable {
     let playURL: PlayURLCacheStatistics
@@ -19,6 +20,80 @@ nonisolated struct ResourceCacheSummary: Sendable {
     var managedBytes: Int { diskBytes + estimatedMemoryBytes }
 }
 
+private nonisolated final class ResourceCacheLimitSettingsCache: @unchecked Sendable {
+    private struct Snapshot: Sendable {
+        var isEnabled: Bool
+        var limitMegabytes: Int
+        var isLoaded: Bool
+        var generation: UInt64
+    }
+
+    private let lock = OSAllocatedUnfairLock(
+        initialState: Snapshot(
+            isEnabled: ResourceCacheLimitSettings.defaultIsEnabled,
+            limitMegabytes: ResourceCacheLimitSettings.defaultLimitMegabytes,
+            isLoaded: false,
+            generation: 0))
+    private var observerToken: NSObjectProtocol?
+
+    init() {
+        observerToken = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: UserDefaults.standard,
+            queue: nil
+        ) { [weak self] _ in
+            self?.invalidate()
+        }
+    }
+
+    deinit {
+        if let observerToken {
+            NotificationCenter.default.removeObserver(observerToken)
+        }
+    }
+
+    func invalidate() {
+        lock.withLock { s in
+            s.isLoaded = false
+            s.generation &+= 1
+        }
+    }
+
+    func current() -> (isEnabled: Bool, limitMegabytes: Int) {
+        for _ in 0..<2 {
+            let probe = lock.withLock { s -> (cached: (Bool, Int)?, generation: UInt64) in
+                s.isLoaded ? ((s.isEnabled, s.limitMegabytes), s.generation) : (nil, s.generation)
+            }
+            if let cached = probe.cached {
+                return cached
+            }
+            let defaults = UserDefaults.standard
+            let enabled = defaults.object(forKey: ResourceCacheLimitSettings.isEnabledKey) as? Bool
+                ?? ResourceCacheLimitSettings.defaultIsEnabled
+            let storedMB = defaults.integer(forKey: ResourceCacheLimitSettings.megabytesKey)
+            let normalizedMB = ResourceCacheLimitSettings.normalizedLimitMegabytes(
+                storedMB > 0 ? storedMB : ResourceCacheLimitSettings.defaultLimitMegabytes)
+            let committed = lock.withLock { s -> Bool in
+                guard s.generation == probe.generation else { return false }
+                s.isEnabled = enabled
+                s.limitMegabytes = normalizedMB
+                s.isLoaded = true
+                return true
+            }
+            if committed {
+                return (enabled, normalizedMB)
+            }
+        }
+        let defaults = UserDefaults.standard
+        let enabled = defaults.object(forKey: ResourceCacheLimitSettings.isEnabledKey) as? Bool
+            ?? ResourceCacheLimitSettings.defaultIsEnabled
+        let storedMB = defaults.integer(forKey: ResourceCacheLimitSettings.megabytesKey)
+        let normalizedMB = ResourceCacheLimitSettings.normalizedLimitMegabytes(
+            storedMB > 0 ? storedMB : ResourceCacheLimitSettings.defaultLimitMegabytes)
+        return (enabled, normalizedMB)
+    }
+}
+
 nonisolated enum ResourceCacheLimitSettings {
     static let isEnabledKey = "ResourceCacheLimitSettings.isEnabled"
     static let megabytesKey = "ResourceCacheLimitSettings.limitMegabytes"
@@ -27,12 +102,27 @@ nonisolated enum ResourceCacheLimitSettings {
     static let minimumLimitMegabytes = 256
     static let maximumLimitMegabytes = 4096
     static let limitMegabytePresets = [256, 512, 1024, 2048, 4096]
-    static var isEnabled: Bool { UserDefaults.standard.object(forKey: isEnabledKey) as? Bool ?? defaultIsEnabled }
-    static var limitMegabytes: Int {
-        let stored = UserDefaults.standard.integer(forKey: megabytesKey)
-        return normalizedLimitMegabytes(stored > 0 ? stored : defaultLimitMegabytes)
+    private static let cache = ResourceCacheLimitSettingsCache()
+    static var isEnabled: Bool {
+        get { cache.current().isEnabled }
+        set {
+            UserDefaults.standard.set(newValue, forKey: isEnabledKey)
+            cache.invalidate()
+        }
     }
-    static var limitBytes: Int? { isEnabled ? limitMegabytes * 1024 * 1024 : nil }
+    static var limitMegabytes: Int {
+        get { cache.current().limitMegabytes }
+        set {
+            let normalized = normalizedLimitMegabytes(newValue)
+            UserDefaults.standard.set(normalized, forKey: megabytesKey)
+            cache.invalidate()
+        }
+    }
+    static var limitBytes: Int? {
+        let snapshot = cache.current()
+        return snapshot.isEnabled ? snapshot.limitMegabytes * 1024 * 1024 : nil
+    }
+    static func invalidateCache() { cache.invalidate() }
     static func clampedMegabytes(_ value: Int) -> Int { normalizedLimitMegabytes(value) }
     static func normalizedLimitMegabytes(_ value: Int) -> Int {
         let clampedValue = min(max(value, minimumLimitMegabytes), maximumLimitMegabytes)
@@ -40,25 +130,54 @@ nonisolated enum ResourceCacheLimitSettings {
     }
 }
 
-actor ResourceCacheAutoTrimCoordinator {
-    static let shared = ResourceCacheAutoTrimCoordinator()
-    private var scheduledTask: Task<Void, Never>?
-    func scheduleIfNeeded() {
-        guard ResourceCacheLimitSettings.isEnabled, scheduledTask == nil else { return }
-        scheduledTask = Task(priority: .utility) {
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
-            guard !Task.isCancelled else { return }
-            await ResourceCacheCenter.enforceConfiguredLimit()
-            await ResourceCacheAutoTrimCoordinator.shared.finishScheduledTask()
-        }
+nonisolated final class ResourceCacheAutoTrimGate: Sendable {
+    private let isScheduledLock = OSAllocatedUnfairLock(initialState: false)
+    private let delayNanoseconds: UInt64
+    private let isEnabled: @Sendable () -> Bool
+    private let action: @Sendable () async -> Void
+
+    init(
+        delayNanoseconds: UInt64 = ResourceCacheAutoTrim.coalesceWindowNanoseconds,
+        isEnabled: @escaping @Sendable () -> Bool = { ResourceCacheLimitSettings.isEnabled },
+        action: @escaping @Sendable () async -> Void = { _ = await ResourceCacheCenter.enforceConfiguredLimit() }
+    ) {
+        self.delayNanoseconds = delayNanoseconds
+        self.isEnabled = isEnabled
+        self.action = action
     }
-    func finishScheduledTask() { scheduledTask = nil }
+
+    var isScheduled: Bool { isScheduledLock.withLock { $0 } }
+
+    @discardableResult
+    func schedule() -> Bool {
+        guard isEnabled() else { return false }
+        let acquired = isScheduledLock.withLock { scheduled -> Bool in
+            guard !scheduled else { return false }
+            scheduled = true
+            return true
+        }
+        guard acquired else { return false }
+        let delay = delayNanoseconds
+        let checkEnabled = isEnabled
+        let performAction = action
+        Task(priority: .utility) { [weak self] in
+            defer { self?.isScheduledLock.withLock { $0 = false } }
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: delay)
+            }
+            guard self != nil, !Task.isCancelled, checkEnabled() else { return }
+            await performAction()
+        }
+        return true
+    }
 }
 
 nonisolated enum ResourceCacheAutoTrim {
+    static let coalesceWindowNanoseconds: UInt64 = 10_000_000_000
+    private static let gate = ResourceCacheAutoTrimGate(delayNanoseconds: coalesceWindowNanoseconds)
+    static var isScheduled: Bool { gate.isScheduled }
     static func schedule() {
-        guard ResourceCacheLimitSettings.isEnabled else { return }
-        Task(priority: .utility) { await ResourceCacheAutoTrimCoordinator.shared.scheduleIfNeeded() }
+        _ = gate.schedule()
     }
 }
 

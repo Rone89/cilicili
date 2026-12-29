@@ -465,6 +465,7 @@ nonisolated final class HLSRemoteRangeStreamingSession: NSObject, URLSessionData
             s.handlers[ObjectIdentifier(task)] = handler
             return task
         }
+        handler.attach(task: task)
         task.resume()
         return (task, handler)
     }
@@ -513,19 +514,98 @@ nonisolated final class HLSRemoteRangeStreamingSession: NSObject, URLSessionData
 }
 
 nonisolated final class HLSRemoteRangeStreamHandler: Sendable {
-    private struct State: Sendable {
+    static let defaultHighWatermarkBytes = 3 * 1024 * 1024
+    static let defaultLowWatermarkBytes = 1 * 1024 * 1024
+
+    private enum TerminalState: Sendable {
+        case finished
+        case failed(Error)
+    }
+
+    private struct State: @unchecked Sendable {
+        weak var task: URLSessionTask?
         var responseContinuation: CheckedContinuation<URLResponse, Error>?
         var responseResult: Result<URLResponse, Error>?
-        var didFinishChunks = false
+        var bufferedChunks: [Data] = []
+        var bufferedHeadIndex = 0
+        var bufferedBytes = 0
+        var isTaskSuspended = false
+        var chunkWaiter: CheckedContinuation<Data?, Error>?
+        var terminalState: TerminalState?
     }
-    let chunks: AsyncThrowingStream<Data, Error>
+
+    private let highWatermarkBytes: Int
+    private let lowWatermarkBytes: Int
+    private let onSuspend: (@Sendable () -> Void)?
+    private let onResume: (@Sendable () -> Void)?
     private let state = OSAllocatedUnfairLock(initialState: State())
-    private let chunkContinuation: AsyncThrowingStream<Data, Error>.Continuation
-    init() {
-        var continuation: AsyncThrowingStream<Data, Error>.Continuation?
-        self.chunks = AsyncThrowingStream(Data.self, bufferingPolicy: .unbounded) { continuation = $0 }
-        self.chunkContinuation = continuation!
+
+    init(
+        highWatermarkBytes: Int = defaultHighWatermarkBytes,
+        lowWatermarkBytes: Int = defaultLowWatermarkBytes,
+        onSuspend: (@Sendable () -> Void)? = nil,
+        onResume: (@Sendable () -> Void)? = nil
+    ) {
+        let resolvedHigh = max(1, highWatermarkBytes)
+        let resolvedLow = min(max(0, lowWatermarkBytes), resolvedHigh)
+        self.highWatermarkBytes = resolvedHigh
+        self.lowWatermarkBytes = resolvedLow
+        self.onSuspend = onSuspend
+        self.onResume = onResume
     }
+
+    deinit {
+        let cleanup = state.withLock { s -> (task: URLSessionTask?, wasSuspended: Bool, waiter: CheckedContinuation<Data?, Error>?) in
+            let task = s.task
+            s.task = nil
+            let wasSuspended = s.isTaskSuspended
+            s.isTaskSuspended = false
+            let waiter = s.chunkWaiter
+            s.chunkWaiter = nil
+            s.bufferedChunks.removeAll(keepingCapacity: false)
+            s.bufferedHeadIndex = 0
+            s.bufferedBytes = 0
+            return (task, wasSuspended, waiter)
+        }
+        cleanup.waiter?.resume(throwing: CancellationError())
+        if cleanup.wasSuspended {
+            cleanup.task?.cancel()
+            cleanup.task?.resume()
+            onResume?()
+        }
+    }
+
+    var chunks: AsyncThrowingStream<Data, Error> {
+        AsyncThrowingStream(
+            unfolding: { [weak self] in
+                guard let self else { return nil }
+                return try await self.nextChunk()
+            },
+            onCancel: { [weak self] in
+                self?.cancelFromConsumer()
+            }
+        )
+    }
+
+    var bufferedByteCount: Int {
+        state.withLock(\.bufferedBytes)
+    }
+
+    var isBackpressureActive: Bool {
+        state.withLock(\.isTaskSuspended)
+    }
+
+    func attach(task: URLSessionTask) {
+        let shouldSuspendNow: Bool = state.withLock { s in
+            guard s.terminalState == nil else { return false }
+            s.task = task
+            return s.isTaskSuspended
+        }
+        if shouldSuspendNow {
+            task.suspend()
+        }
+    }
+
     func response() async throws -> URLResponse {
         try await withCheckedThrowingContinuation { continuation in
             let resolved = state.withLock { s -> Result<URLResponse, Error>? in
@@ -538,11 +618,51 @@ nonisolated final class HLSRemoteRangeStreamHandler: Sendable {
             }
         }
     }
+
     func receive(response: URLResponse) { completeResponse(.success(response)) }
-    func receive(data: Data) { chunkContinuation.yield(data) }
+
+    func receive(data: Data) {
+        guard !data.isEmpty else { return }
+        enum ReceiveAction {
+            case deliver(CheckedContinuation<Data?, Error>)
+            case suspend(URLSessionTask?)
+            case buffered
+        }
+        let action: ReceiveAction = state.withLock { s in
+            guard s.terminalState == nil else { return .buffered }
+            if let waiter = s.chunkWaiter {
+                s.chunkWaiter = nil
+                return .deliver(waiter)
+            }
+            s.bufferedChunks.append(data)
+            s.bufferedBytes += data.count
+            if !s.isTaskSuspended && s.bufferedBytes >= highWatermarkBytes {
+                s.isTaskSuspended = true
+                return .suspend(s.task)
+            }
+            return .buffered
+        }
+        switch action {
+        case .deliver(let waiter):
+            waiter.resume(returning: data)
+        case .suspend(let task):
+            task?.suspend()
+            onSuspend?()
+        case .buffered:
+            break
+        }
+    }
+
     func complete(error: Error?) {
-        let (pendingResponse, shouldFinishChunks) = state.withLock {
-            s -> ((CheckedContinuation<URLResponse, Error>, Result<URLResponse, Error>)?, Bool) in
+        let isCancellation = error is CancellationError
+        let outcome = state.withLock {
+            s -> (
+                pendingResponse: (CheckedContinuation<URLResponse, Error>, Result<URLResponse, Error>)?,
+                waiter: CheckedContinuation<Data?, Error>?,
+                terminal: TerminalState?,
+                task: URLSessionTask?,
+                wasSuspended: Bool
+            ) in
             var pending: (CheckedContinuation<URLResponse, Error>, Result<URLResponse, Error>)?
             if s.responseResult == nil {
                 let result: Result<URLResponse, Error> =
@@ -553,26 +673,169 @@ nonisolated final class HLSRemoteRangeStreamHandler: Sendable {
                     pending = (continuation, result)
                 }
             }
-            let finishChunks: Bool
-            if !s.didFinishChunks {
-                s.didFinishChunks = true
-                finishChunks = true
-            } else {
-                finishChunks = false
+            let wasSuspended = s.isTaskSuspended
+            s.isTaskSuspended = false
+            let task = s.task
+            s.task = nil
+            var resolvedTerminal: TerminalState?
+            if s.terminalState == nil {
+                let terminal: TerminalState = error.map { .failed($0) } ?? .finished
+                s.terminalState = terminal
+                resolvedTerminal = terminal
+                if isCancellation {
+                    s.bufferedChunks.removeAll(keepingCapacity: false)
+                    s.bufferedHeadIndex = 0
+                    s.bufferedBytes = 0
+                }
             }
-            return (pending, finishChunks)
+            let waiter = s.chunkWaiter
+            if waiter != nil {
+                s.chunkWaiter = nil
+                resolvedTerminal = s.terminalState
+            }
+            return (pending, waiter, resolvedTerminal, task, wasSuspended)
         }
-        if let pendingResponse {
+        if let pendingResponse = outcome.pendingResponse {
             pendingResponse.0.resume(with: pendingResponse.1)
         }
-        if shouldFinishChunks {
-            if let error {
-                chunkContinuation.finish(throwing: error)
-            } else {
-                chunkContinuation.finish()
+        if let waiter = outcome.waiter {
+            switch outcome.terminal {
+            case .failed(let terminalError):
+                waiter.resume(throwing: terminalError)
+            case .finished, nil:
+                waiter.resume(returning: nil)
             }
         }
+        if isCancellation {
+            outcome.task?.cancel()
+        }
+        if outcome.wasSuspended {
+            if !isCancellation, error != nil {
+                outcome.task?.cancel()
+            }
+            outcome.task?.resume()
+            onResume?()
+        }
     }
+
+    private func cancelFromConsumer() {
+        let shouldComplete = state.withLock { $0.terminalState == nil }
+        guard shouldComplete else { return }
+        complete(error: CancellationError())
+    }
+
+    private func nextChunk() async throws -> Data? {
+        enum ImmediateAction {
+            case yield(Data, URLSessionTask?, Bool)
+            case finish
+            case fail(Error)
+            case wait
+        }
+        let immediate: ImmediateAction = state.withLock { s in
+            if let chunk = popBufferedChunkLocked(&s) {
+                let (task, didResume) = resumeIfBelowLowWatermarkLocked(&s)
+                return .yield(chunk, task, didResume)
+            }
+            if let terminal = s.terminalState {
+                switch terminal {
+                case .finished: return .finish
+                case .failed(let error): return .fail(error)
+                }
+            }
+            return .wait
+        }
+        switch immediate {
+        case .yield(let chunk, let task, let didResume):
+            if didResume {
+                task?.resume()
+                onResume?()
+            }
+            return chunk
+        case .finish:
+            return nil
+        case .fail(let error):
+            throw error
+        case .wait:
+            break
+        }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                enum WaitAction {
+                    case yield(Data, URLSessionTask?, Bool)
+                    case finish
+                    case fail(Error)
+                    case parked
+                }
+                let action: WaitAction = state.withLock { s in
+                    if let chunk = popBufferedChunkLocked(&s) {
+                        let (task, didResume) = resumeIfBelowLowWatermarkLocked(&s)
+                        return .yield(chunk, task, didResume)
+                    }
+                    if let terminal = s.terminalState {
+                        switch terminal {
+                        case .finished: return .finish
+                        case .failed(let error): return .fail(error)
+                        }
+                    }
+                    if Task.isCancelled {
+                        return .fail(CancellationError())
+                    }
+                    s.chunkWaiter = continuation
+                    return .parked
+                }
+                switch action {
+                case .yield(let chunk, let task, let didResume):
+                    if didResume {
+                        task?.resume()
+                        onResume?()
+                    }
+                    continuation.resume(returning: chunk)
+                case .finish:
+                    continuation.resume(returning: nil)
+                case .fail(let error):
+                    continuation.resume(throwing: error)
+                case .parked:
+                    break
+                }
+            }
+        } onCancel: {
+            self.cancelPendingChunkWaiter()
+        }
+    }
+
+    private func cancelPendingChunkWaiter() {
+        let waiter = state.withLock { s -> CheckedContinuation<Data?, Error>? in
+            let pending = s.chunkWaiter
+            s.chunkWaiter = nil
+            return pending
+        }
+        waiter?.resume(throwing: CancellationError())
+    }
+
+    private func popBufferedChunkLocked(_ s: inout State) -> Data? {
+        guard s.bufferedHeadIndex < s.bufferedChunks.count else { return nil }
+        let chunk = s.bufferedChunks[s.bufferedHeadIndex]
+        s.bufferedChunks[s.bufferedHeadIndex] = Data()
+        s.bufferedHeadIndex += 1
+        s.bufferedBytes = max(0, s.bufferedBytes - chunk.count)
+        if s.bufferedHeadIndex == s.bufferedChunks.count {
+            s.bufferedChunks.removeAll(keepingCapacity: true)
+            s.bufferedHeadIndex = 0
+        } else if s.bufferedHeadIndex >= 32 && s.bufferedHeadIndex * 2 >= s.bufferedChunks.count {
+            s.bufferedChunks.removeFirst(s.bufferedHeadIndex)
+            s.bufferedHeadIndex = 0
+        }
+        return chunk
+    }
+
+    private func resumeIfBelowLowWatermarkLocked(_ s: inout State) -> (URLSessionTask?, Bool) {
+        guard s.isTaskSuspended, s.terminalState == nil, s.bufferedBytes <= lowWatermarkBytes else {
+            return (nil, false)
+        }
+        s.isTaskSuspended = false
+        return (s.task, true)
+    }
+
     private func completeResponse(_ result: Result<URLResponse, Error>) {
         let continuation = state.withLock { s -> CheckedContinuation<URLResponse, Error>? in
             guard s.responseResult == nil else { return nil }
@@ -597,7 +860,7 @@ enum VideoRangeStreamCachePayload: Sendable {
     nonisolated func loadData() throws -> Data {
         switch self {
         case .data(let data): data
-        case .file(let url): try Data(contentsOf: url, options: .mappedIfSafe)
+        case .file(let url): try Data(contentsOf: url)
         }
     }
     nonisolated func cleanup() {
@@ -606,13 +869,74 @@ enum VideoRangeStreamCachePayload: Sendable {
 }
 
 nonisolated final class VideoRangeStreamCacheCollector: Sendable {
-    private struct State: @unchecked Sendable {
+    private final class FileWriterBox: @unchecked Sendable {
+        private struct Status: Sendable {
+            var isCancelled = false
+            var writeError: Error?
+        }
+        private let status = OSAllocatedUnfairLock(initialState: Status())
+        // Owned exclusively by `ioQueue` — never accessed under `OSAllocatedUnfairLock`.
+        private var handle: FileHandle?
+        private var isClosed = false
+
+        init(handle: FileHandle) {
+            self.handle = handle
+        }
+
+        var recordedError: Error? {
+            status.withLock(\.writeError)
+        }
+
+        func markCancelled() {
+            status.withLock { $0.isCancelled = true }
+        }
+
+        func writeOnIOQueue(_ chunk: Data) {
+            guard !isClosed, let handle else { return }
+            let shouldSkip = status.withLock { $0.isCancelled || $0.writeError != nil }
+            guard !shouldSkip else { return }
+            do {
+                try handle.write(contentsOf: chunk)
+            } catch {
+                status.withLock {
+                    if $0.writeError == nil { $0.writeError = error }
+                }
+            }
+        }
+
+        func closeForFinishOnIOQueue() throws {
+            if !isClosed {
+                isClosed = true
+                let activeHandle = handle
+                handle = nil
+                try activeHandle?.close()
+            }
+            if let error = status.withLock(\.writeError) {
+                throw error
+            }
+        }
+
+        func closeAndDeleteOnIOQueue(at url: URL) {
+            if !isClosed {
+                isClosed = true
+                let activeHandle = handle
+                handle = nil
+                try? activeHandle?.close()
+            }
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private struct State: Sendable {
         var data: Data?
-        var handle: FileHandle?
+        var fileWriter: FileWriterBox?
         var isFinished = false
     }
+
     private let fileURL: URL?
+    private let ioQueue: DispatchQueue?
     private let state: OSAllocatedUnfairLock<State>
+
     init?(range: HTTPByteRange, cacheLimit: Int64) {
         guard range.length <= cacheLimit else { return nil }
         if range.length > 1_500_000 {
@@ -623,56 +947,94 @@ nonisolated final class VideoRangeStreamCacheCollector: Sendable {
             FileManager.default.createFile(atPath: candidateURL.path, contents: nil)
             if let handle = try? FileHandle(forWritingTo: candidateURL) {
                 self.fileURL = candidateURL
-                self.state = OSAllocatedUnfairLock(initialState: State(data: nil, handle: handle))
+                self.ioQueue = DispatchQueue(label: "cc.bili.hls-stream-cache-io", qos: .utility)
+                self.state = OSAllocatedUnfairLock(initialState: State(data: nil, fileWriter: FileWriterBox(handle: handle)))
             } else {
+                try? FileManager.default.removeItem(at: candidateURL)
                 self.fileURL = nil
-                self.state = OSAllocatedUnfairLock(initialState: State(data: Data(), handle: nil))
+                self.ioQueue = nil
+                self.state = OSAllocatedUnfairLock(initialState: State(data: Data(), fileWriter: nil))
             }
         } else {
             self.fileURL = nil
+            self.ioQueue = nil
             var buffer = Data()
             buffer.reserveCapacity(Int(range.length))
-            self.state = OSAllocatedUnfairLock(initialState: State(data: buffer, handle: nil))
+            self.state = OSAllocatedUnfairLock(initialState: State(data: buffer, fileWriter: nil))
         }
     }
+
     func append(_ chunk: Data) throws {
-        try state.withLock { s in
-            guard !s.isFinished else { return }
-            if let handle = s.handle {
-                try handle.write(contentsOf: chunk)
-            } else {
-                s.data?.append(chunk)
+        guard !chunk.isEmpty else { return }
+        let errorToThrow: Error? = state.withLock { s in
+            guard !s.isFinished else { return nil }
+            if let writer = s.fileWriter, let ioQueue {
+                if let existingError = writer.recordedError {
+                    return existingError
+                }
+                ioQueue.async {
+                    writer.writeOnIOQueue(chunk)
+                }
+                return nil
+            }
+            s.data?.append(chunk)
+            return nil
+        }
+        if let errorToThrow { throw errorToThrow }
+    }
+
+    func finish() throws -> VideoRangeStreamCachePayload? {
+        enum FinishOutcome {
+            case alreadyFinished
+            case memory(Data?)
+            case file(FileWriterBox, URL, DispatchQueue)
+        }
+        let outcome = state.withLock { s -> FinishOutcome in
+            guard !s.isFinished else { return .alreadyFinished }
+            s.isFinished = true
+            if let writer = s.fileWriter, let fileURL, let ioQueue {
+                s.fileWriter = nil
+                return .file(writer, fileURL, ioQueue)
+            }
+            let data = s.data
+            s.data = nil
+            return .memory(data)
+        }
+        switch outcome {
+        case .alreadyFinished:
+            return nil
+        case .memory(let data):
+            return data.map { .data($0) }
+        case .file(let writer, let fileURL, let ioQueue):
+            do {
+                try ioQueue.sync {
+                    try writer.closeForFinishOnIOQueue()
+                }
+                return .file(fileURL)
+            } catch {
+                try? FileManager.default.removeItem(at: fileURL)
+                throw error
             }
         }
     }
-    func finish() throws -> VideoRangeStreamCachePayload? {
-        let outcome = state.withLock { s -> (handle: FileHandle?, data: Data?)? in
+
+    func cancel() {
+        let fileCleanup = state.withLock { s -> (FileWriterBox, URL, DispatchQueue)? in
             guard !s.isFinished else { return nil }
             s.isFinished = true
-            let handle = s.handle
-            s.handle = nil
-            let data = s.data
             s.data = nil
-            return (handle, data)
+            if let writer = s.fileWriter, let fileURL, let ioQueue {
+                s.fileWriter = nil
+                return (writer, fileURL, ioQueue)
+            }
+            return nil
         }
-        guard let outcome else { return nil }
-        if let handle = outcome.handle {
-            try handle.close()
+        guard let (writer, fileURL, ioQueue) = fileCleanup else { return }
+        writer.markCancelled()
+        ioQueue.sync {
+            writer.closeAndDeleteOnIOQueue(at: fileURL)
         }
-        return fileURL.map { .file($0) } ?? outcome.data.map { .data($0) }
     }
-    func cancel() {
-        let cleanup = state.withLock { s -> (shouldCleanup: Bool, handle: FileHandle?) in
-            guard !s.isFinished else { return (false, nil) }
-            s.isFinished = true
-            let handle = s.handle
-            s.handle = nil
-            s.data = nil
-            return (true, handle)
-        }
-        guard cleanup.shouldCleanup else { return }
-        try? cleanup.handle?.close()
-        if let fileURL { try? FileManager.default.removeItem(at: fileURL) }
-    }
+
     deinit { cancel() }
 }

@@ -717,6 +717,224 @@ final class ResourceLoadingExperimentTests: XCTestCase {
             VideoDetailViewModel.postFirstFrameRelatedDelayNanoseconds(shouldPreferConservativePlayback: true),
             450_000_000)
     }
+    func testVideoRangeCacheAdoptTempFileMovesAtomicallyWithoutHotMemoryMmapAndDeduplicatesCDNMirrors() async throws {
+        let rootURL = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "VideoRangeAdoptTest-\(UUID().uuidString)", isDirectory: true)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "VideoRangeAdoptTemp-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: rootURL)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let cache = VideoRangeCache(rootURL: rootURL)
+        await cache.waitForPendingDiskWrites()
+
+        let aliURL = try XCTUnwrap(
+            URL(string: "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/12/34/998877665/998877665-1-30080.m4s?sign=a")
+        )
+        let cosURL = try XCTUnwrap(
+            URL(string: "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/12/34/998877665/998877665-1-30080.m4s?sign=b")
+        )
+        let payload = Data((0..<65_536).map { UInt8($0 & 0xFF) })
+        let range = HTTPByteRange(start: 0, endInclusive: Int64(payload.count - 1))
+        let tempFileURL = tempDir.appendingPathComponent("segment.tmp")
+        try payload.write(to: tempFileURL)
+
+        let adopted = await cache.adoptTempFile(at: tempFileURL, url: aliURL, additionalURLs: [cosURL], range: range)
+        XCTAssertTrue(adopted)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tempFileURL.path))
+
+        // Adopting a temp file must not populate hotMemoryEntries with an unlinked temp mmap,
+        // and canonical CDN mirrors must collapse into a single file on disk.
+        let hotBeforeRead = await cache.hotMemoryStatistics()
+        XCTAssertEqual(hotBeforeRead.entryCount, 0)
+        XCTAssertEqual(hotBeforeRead.bytes, 0)
+
+        let diskStats = await cache.statistics()
+        XCTAssertEqual(diskStats.entryCount, 1)
+        XCTAssertEqual(diskStats.estimatedBytes, payload.count)
+
+        let subrange = HTTPByteRange(start: 1024, endInclusive: 4095)
+        let subrangeData = await cache.data(url: cosURL, range: subrange)
+        XCTAssertEqual(subrangeData, payload.subdata(in: 1024..<4096))
+
+        let fullData = await cache.data(url: cosURL, range: range)
+        XCTAssertEqual(fullData, payload)
+        await cache.clear()
+    }
+    func testVideoRangeCacheAsyncTrimAndClearOperateAsynchronously() async throws {
+        let rootURL = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "VideoRangeAsyncTrim-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+
+        let cache = VideoRangeCache(rootURL: rootURL)
+        await cache.waitForPendingDiskWrites()
+
+        let firstURL = try XCTUnwrap(
+            URL(string: "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/10/20/111111111/111111111-1-30080.m4s?sign=1")
+        )
+        let secondURL = try XCTUnwrap(
+            URL(string: "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/10/20/222222222/222222222-1-30080.m4s?sign=2")
+        )
+        let chunkA = Data(repeating: 0x11, count: 4096)
+        let chunkB = Data(repeating: 0x22, count: 4096)
+        let range = HTTPByteRange(start: 0, endInclusive: 4095)
+
+        await cache.store(chunkA, url: firstURL, range: range)
+        try await Task.sleep(nanoseconds: 15_000_000)
+        await cache.store(chunkB, url: secondURL, range: range)
+        await cache.waitForPendingDiskWrites()
+        await cache.clearHotMemoryCache()
+
+        await cache.trim(to: 4096)
+        let afterTrim = await cache.statistics()
+        XCTAssertEqual(afterTrim.estimatedBytes, 4096)
+        let firstAfterTrim = await cache.data(url: firstURL, range: range)
+        let secondAfterTrim = await cache.data(url: secondURL, range: range)
+        XCTAssertNil(firstAfterTrim)
+        XCTAssertEqual(secondAfterTrim, chunkB)
+
+        await cache.clear()
+        let afterClear = await cache.statistics()
+        XCTAssertEqual(afterClear.estimatedBytes, 0)
+        let secondAfterClear = await cache.data(url: secondURL, range: range)
+        XCTAssertNil(secondAfterClear)
+    }
+    func testLocalHLSProxyServerDeduplicatesCacheLookupURLsByCanonicalMediaIdentity() throws {
+        let aliURL = try XCTUnwrap(
+            URL(string: "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/12/34/567890123/567890123-1-30080.m4s?sign=a")
+        )
+        let cosURL = try XCTUnwrap(
+            URL(string: "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/12/34/567890123/567890123-1-30080.m4s?sign=b")
+        )
+        let hwURL = try XCTUnwrap(
+            URL(string: "https://upos-sz-mirrorhw.bilivideo.com/upgcxcode/12/34/567890123/567890123-1-30080.m4s?sign=c")
+        )
+        let otherStreamURL = try XCTUnwrap(
+            URL(string: "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/12/34/567890123/567890123-1-30280.m4s?sign=a")
+        )
+        let customA = try XCTUnwrap(URL(string: "https://cdn-a.example.invalid/video/1.m4s?t=1"))
+        let customB = try XCTUnwrap(URL(string: "https://cdn-b.example.invalid/video/1.m4s?t=2"))
+
+        let deduplicated = LocalHLSProxyServer.deduplicatedCacheLookupURLs(
+            [aliURL, cosURL, hwURL, otherStreamURL, customA, customB])
+        XCTAssertEqual(deduplicated, [aliURL, otherStreamURL, customA, customB])
+    }
+    func testHLSRemoteRangeStreamHandlerBackpressureSuspendsResumesAndUnblocksOnCancel() async throws {
+        let counters = BackpressureCounterBox()
+        let handler = HLSRemoteRangeStreamHandler(
+            highWatermarkBytes: 1024,
+            lowWatermarkBytes: 256,
+            onSuspend: { counters.recordSuspend() },
+            onResume: { counters.recordResume() })
+
+        let chunk = Data(repeating: 0x7E, count: 512)
+        handler.receive(data: chunk)
+        XCTAssertFalse(handler.isBackpressureActive)
+        XCTAssertEqual(counters.snapshot().suspends, 0)
+
+        handler.receive(data: chunk)
+        XCTAssertTrue(handler.isBackpressureActive)
+        XCTAssertEqual(counters.snapshot().suspends, 1)
+
+        handler.receive(data: chunk)
+        XCTAssertEqual(handler.bufferedByteCount, 1536)
+        XCTAssertEqual(counters.snapshot().suspends, 1)
+
+        var iterator = handler.chunks.makeAsyncIterator()
+        let first = try await iterator.next()
+        XCTAssertEqual(first, chunk)
+        XCTAssertTrue(handler.isBackpressureActive)
+        XCTAssertEqual(counters.snapshot().resumes, 0)
+
+        let second = try await iterator.next()
+        XCTAssertEqual(second, chunk)
+        XCTAssertTrue(handler.isBackpressureActive)
+        XCTAssertEqual(counters.snapshot().resumes, 0)
+
+        let third = try await iterator.next()
+        XCTAssertEqual(third, chunk)
+        XCTAssertFalse(handler.isBackpressureActive)
+        XCTAssertEqual(counters.snapshot().resumes, 1)
+
+        // Trigger backpressure again and ensure cancellation unsuspends and terminates cleanly.
+        handler.receive(data: chunk)
+        handler.receive(data: chunk)
+        XCTAssertTrue(handler.isBackpressureActive)
+        XCTAssertEqual(counters.snapshot().suspends, 2)
+
+        handler.complete(error: CancellationError())
+        XCTAssertFalse(handler.isBackpressureActive)
+        XCTAssertEqual(counters.snapshot().resumes, 2)
+        XCTAssertEqual(handler.bufferedByteCount, 0)
+        do {
+            _ = try await iterator.next()
+            XCTFail("Expected CancellationError after cancel")
+        } catch is CancellationError {}
+    }
+    func testResourceCacheLimitSettingsCacheTracksUserDefaultsUpdatesAndAutoTrimGateCoalesces() async {
+        let defaults = UserDefaults.standard
+        let originalEnabled = defaults.object(forKey: ResourceCacheLimitSettings.isEnabledKey)
+        let originalMegabytes = defaults.object(forKey: ResourceCacheLimitSettings.megabytesKey)
+        defer {
+            if let originalEnabled {
+                defaults.set(originalEnabled, forKey: ResourceCacheLimitSettings.isEnabledKey)
+            } else {
+                defaults.removeObject(forKey: ResourceCacheLimitSettings.isEnabledKey)
+            }
+            if let originalMegabytes {
+                defaults.set(originalMegabytes, forKey: ResourceCacheLimitSettings.megabytesKey)
+            } else {
+                defaults.removeObject(forKey: ResourceCacheLimitSettings.megabytesKey)
+            }
+            ResourceCacheLimitSettings.invalidateCache()
+        }
+
+        defaults.set(true, forKey: ResourceCacheLimitSettings.isEnabledKey)
+        defaults.set(512, forKey: ResourceCacheLimitSettings.megabytesKey)
+        XCTAssertTrue(ResourceCacheLimitSettings.isEnabled)
+        XCTAssertEqual(ResourceCacheLimitSettings.limitMegabytes, 512)
+        XCTAssertEqual(ResourceCacheLimitSettings.limitBytes, 512 * 1024 * 1024)
+
+        // Updating UserDefaults directly must immediately invalidate the lock-cached snapshot.
+        defaults.set(false, forKey: ResourceCacheLimitSettings.isEnabledKey)
+        XCTAssertFalse(ResourceCacheLimitSettings.isEnabled)
+        XCTAssertNil(ResourceCacheLimitSettings.limitBytes)
+
+        ResourceCacheLimitSettings.isEnabled = true
+        ResourceCacheLimitSettings.limitMegabytes = 2048
+        XCTAssertTrue(ResourceCacheLimitSettings.isEnabled)
+        XCTAssertEqual(ResourceCacheLimitSettings.limitMegabytes, 2048)
+
+        XCTAssertEqual(ResourceCacheAutoTrim.coalesceWindowNanoseconds, 10_000_000_000)
+
+        let counter = RequestCounter()
+        let gate = ResourceCacheAutoTrimGate(
+            delayNanoseconds: 40_000_000,
+            isEnabled: { true },
+            action: { await counter.increment() })
+
+        var acceptedCount = 0
+        for _ in 0..<20 {
+            if gate.schedule() { acceptedCount += 1 }
+        }
+        XCTAssertEqual(acceptedCount, 1)
+        XCTAssertTrue(gate.isScheduled)
+
+        let ranOnce = await eventually(timeout: .seconds(1)) {
+            await counter.value == 1 && !gate.isScheduled
+        }
+        XCTAssertTrue(ranOnce)
+
+        // Once reset, a subsequent burst schedules again cleanly.
+        XCTAssertTrue(gate.schedule())
+        let ranTwice = await eventually(timeout: .seconds(1)) {
+            await counter.value == 2 && !gate.isScheduled
+        }
+        XCTAssertTrue(ranTwice)
+    }
     private func makeUserDefaults() -> UserDefaults {
         let suiteName = "cc.bili.tests.resource-loading.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -730,6 +948,15 @@ private actor RequestCounter {
     private var count = 0
     func increment() { count += 1 }
     var value: Int { count }
+}
+
+private nonisolated final class BackpressureCounterBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var suspends = 0
+    private var resumes = 0
+    func recordSuspend() { lock.withLock { suspends += 1 } }
+    func recordResume() { lock.withLock { resumes += 1 } }
+    func snapshot() -> (suspends: Int, resumes: Int) { lock.withLock { (suspends, resumes) } }
 }
 
 private actor CoalescerProbe {

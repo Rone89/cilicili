@@ -1,6 +1,8 @@
 import AVFoundation
 import Combine
 import CryptoKit
+import Darwin
+import Foundation
 import ImageIO
 import OSLog
 import SwiftUI
@@ -36,6 +38,12 @@ nonisolated final class VideoRangeSharedFetch: Sendable {
     var isJoinable: Bool {
         state.withLock { s in
             s.publishedResult == nil && !s.cancellationRequested && (hasExternalOwner || !s.registeredLeases.isEmpty)
+        }
+    }
+    var hasActiveLeasesOrWaiters: Bool {
+        state.withLock { s in
+            !s.registeredLeases.isEmpty
+                || s.waiters.values.contains { $0.state == .prepared || $0.state == .waiting }
         }
     }
     func makeLease(offset: Int = 0, length: Int? = nil) -> VideoRangeFetchLease {
@@ -305,7 +313,7 @@ nonisolated struct VideoRangeCacheStatistics: Sendable {
 
 actor VideoRangeCache {
     static let shared = VideoRangeCache()
-    private struct CachedRangeEntry: Sendable {
+    private nonisolated struct CachedRangeEntry: Sendable {
         let range: HTTPByteRange
         let fileURL: URL
     }
@@ -326,6 +334,7 @@ actor VideoRangeCache {
     private let fileManager = FileManager.default
     private let rootURL: URL
     private let diskIOQueue: DispatchQueue
+    private let diskReadQueue: DispatchQueue
     private let diskIndex: OSAllocatedUnfairLock<DiskCacheFileIndex>
     private let diskDirectory = DiskCacheDirectory()
     private var hotMemoryEntries: [String: HotMemoryEntry] = [:]
@@ -349,6 +358,8 @@ actor VideoRangeCache {
             .appendingPathComponent("VideoRangeCache", isDirectory: true)
         self.maxCacheBytes = max(0, maxCacheBytes)
         self.diskIOQueue = DispatchQueue(label: "cc.bili.video-range-disk-io", qos: .utility, target: targetQueue)
+        self.diskReadQueue = DispatchQueue(
+            label: "cc.bili.video-range-disk-read", qos: .userInitiated, attributes: .concurrent)
         self.diskIndex = OSAllocatedUnfairLock(
             initialState: DiskCacheFileIndex(capacityBytes: Int(clamping: max(0, maxCacheBytes))))
         let targetRoot = self.rootURL
@@ -370,9 +381,53 @@ actor VideoRangeCache {
                 || lowerPath.hasSuffix(".m4s") || lowerPath.hasSuffix(".mp4") || lowerPath.hasSuffix(".flv"))
         return isStableMediaPath ? "bili-media:\(path)" : url.absoluteString
     }
-    func data(url: URL, range: HTTPByteRange) -> Data? {
-        let storageKey = mediaCacheKey(url: url, range: range)
+    func data(url: URL, range: HTTPByteRange) async -> Data? {
+        let mHash = mediaHash(for: url)
+        let storageKey = "\(mHash)-\(range.start)-\(range.endInclusive)"
         let now = CFAbsoluteTimeGetCurrent()
+        if let hot = lookupHotMemory(storageKey: storageKey, url: url, range: range, now: now) {
+            return hot
+        }
+        let fileURL = cacheFileURL(forStorageKey: storageKey)
+        let fileName = fileURL.lastPathComponent
+        let diskCheck = diskIndex.withLock { $0.touch(fileName) }
+        if diskCheck.found || !diskCheck.indexed {
+            let readQueue = diskReadQueue
+            let mapped: Data? = await withCheckedContinuation { continuation in
+                readQueue.async {
+                    guard FileManager.default.fileExists(atPath: fileURL.path),
+                        let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe),
+                        !data.isEmpty
+                    else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    continuation.resume(returning: data)
+                }
+            }
+            if let mapped {
+                if !diskCheck.found {
+                    diskIndex.withLock { s in
+                        if !s.isIndexed, !s.touch(fileName).found { s.record(fileName, bytes: mapped.count) }
+                    }
+                }
+                storeInHotMemory(
+                    mapped, storageKey: storageKey, mediaHash: mHash, range: range,
+                    now: CFAbsoluteTimeGetCurrent())
+                return mapped
+            } else if diskCheck.found {
+                scheduleMissingFileCleanup(fileName: fileName, fileURL: fileURL)
+            }
+            // Re-check hot memory in case a concurrent store landed while suspended on disk read.
+            if let hot = lookupHotMemory(
+                storageKey: storageKey, url: url, range: range, now: CFAbsoluteTimeGetCurrent())
+            {
+                return hot
+            }
+        }
+        return await containingCachedData(mediaHash: mHash, range: range)
+    }
+    private func lookupHotMemory(storageKey: String, url: URL, range: HTTPByteRange, now: TimeInterval) -> Data? {
         if var hot = hotMemoryEntries[storageKey] {
             hot.lastAccess = now
             hotMemoryEntries[storageKey] = hot
@@ -383,23 +438,7 @@ actor VideoRangeCache {
             hotMemoryHits += 1
             return hotSubrange
         }
-        let fileURL = cacheFileURL(forStorageKey: storageKey)
-        let fileName = fileURL.lastPathComponent
-        let diskCheck = diskIndex.withLock { $0.touch(fileName) }
-        if diskCheck.found || (!diskCheck.indexed && fileManager.fileExists(atPath: fileURL.path)) {
-            if let mapped = try? Data(contentsOf: fileURL, options: .mappedIfSafe), !mapped.isEmpty {
-                if !diskCheck.found {
-                    diskIndex.withLock { s in
-                        if !s.isIndexed, !s.touch(fileName).found { s.record(fileName, bytes: mapped.count) }
-                    }
-                }
-                storeInHotMemory(mapped, storageKey: storageKey, mediaHash: mediaHash(for: url), range: range, now: now)
-                return mapped
-            } else if diskCheck.found {
-                scheduleMissingFileCleanup(fileName: fileName, fileURL: fileURL)
-            }
-        }
-        return containingCachedData(url: url, range: range, now: now)
+        return nil
     }
     func cachedOrFetch(url: URL, range: HTTPByteRange, loader: @escaping @Sendable () async throws -> Data) async throws
         -> Data { try await cachedOrFetchWithSource(url: url, range: range, loader: loader).data }
@@ -408,7 +447,7 @@ actor VideoRangeCache {
         #if DEBUG
             let recoveryContext = RecoveryRangeTaskContext.current
         #endif
-        if let cached = data(url: url, range: range) {
+        if let cached = await data(url: url, range: range) {
             #if DEBUG
                 recoveryContext?.record("rangeTaskCacheHit", url: url, range: range)
             #endif
@@ -469,12 +508,12 @@ actor VideoRangeCache {
         removePendingRange(url: url, range: range)
         if case .success(let data) = result { store(data, url: url, range: range) }
     }
-    func reserveExternalFetch(url: URL, range: HTTPByteRange, maxCacheBytes: Int64)
+    func reserveExternalFetch(url: URL, range: HTTPByteRange, maxCacheBytes: Int64) async
         -> VideoRangeExternalFetchReservation {
         #if DEBUG
             let recoveryContext = RecoveryRangeTaskContext.current
         #endif
-        if let cached = data(url: url, range: range) {
+        if let cached = await data(url: url, range: range) {
             #if DEBUG
                 recoveryContext?.record("rangeTaskCacheHit", url: url, range: range)
             #endif
@@ -508,6 +547,52 @@ actor VideoRangeCache {
     }
     func finishExternalFetch(_ token: VideoRangeExternalFetchToken, data: Data) {
         completeExternalFetch(token, result: .success(data), debugEvent: "rangeTaskCompleted")
+    }
+    @discardableResult
+    func finishExternalFetch(
+        _ token: VideoRangeExternalFetchToken, adoptingTempFile tempURL: URL, additionalURLs: [URL] = []
+    ) async -> Bool {
+        guard pendingFetches[token.key] === token.completion else {
+            diskIOQueue.async { try? FileManager.default.removeItem(at: tempURL) }
+            return false
+        }
+        let targets = deduplicatedStorageTargets(primaryURL: token.url, additionalURLs: additionalURLs, range: token.range)
+        let (adopted, primaryFileURL) = await adoptTempFileOnIOQueue(at: tempURL, targets: targets)
+        guard pendingFetches[token.key] === token.completion else { return false }
+        #if DEBUG
+            RecoveryRangeTaskContext.current?.record(
+                adopted ? "rangeTaskCompleted" : "rangeTaskFailed",
+                owner: recoveryTaskOwners.removeValue(forKey: token.key), url: token.url, range: token.range)
+        #endif
+        pendingFetches[token.key] = nil
+        removePendingRange(url: token.url, range: token.range)
+        guard adopted, let primaryFileURL else {
+            token.completion.complete(.failure(CocoaError(.fileWriteUnknown)))
+            return false
+        }
+        for target in targets {
+            evictHotMemoryEntry(storageKey: target.storageKey)
+            indexCachedRange(mediaHash: target.mediaHash, range: token.range, fileURL: target.fileURL)
+        }
+        scheduleTrimIfNeeded()
+        ResourceCacheAutoTrim.schedule()
+        if token.completion.hasActiveLeasesOrWaiters {
+            let readQueue = diskReadQueue
+            let waiterData: Data? = await withCheckedContinuation { continuation in
+                readQueue.async {
+                    let loaded = try? Data(contentsOf: primaryFileURL, options: .mappedIfSafe)
+                    continuation.resume(returning: loaded)
+                }
+            }
+            if let waiterData, !waiterData.isEmpty {
+                token.completion.complete(.success(waiterData))
+            } else {
+                token.completion.complete(.failure(CocoaError(.fileReadUnknown)))
+            }
+        } else {
+            token.completion.complete(.success(Data()))
+        }
+        return true
     }
     func failExternalFetch(_ token: VideoRangeExternalFetchToken, error: Error) {
         completeExternalFetch(token, result: .failure(error), debugEvent: "rangeTaskFailed")
@@ -547,6 +632,148 @@ actor VideoRangeCache {
         scheduleTrimIfNeeded()
         ResourceCacheAutoTrim.schedule()
     }
+    @discardableResult
+    func adoptTempFile(
+        at tempURL: URL, url: URL, additionalURLs: [URL] = [], range: HTTPByteRange
+    ) async -> Bool {
+        let targets = deduplicatedStorageTargets(primaryURL: url, additionalURLs: additionalURLs, range: range)
+        let (adopted, _) = await adoptTempFileOnIOQueue(at: tempURL, targets: targets)
+        guard adopted else { return false }
+        for target in targets {
+            evictHotMemoryEntry(storageKey: target.storageKey)
+            indexCachedRange(mediaHash: target.mediaHash, range: range, fileURL: target.fileURL)
+        }
+        scheduleTrimIfNeeded()
+        ResourceCacheAutoTrim.schedule()
+        return true
+    }
+    private nonisolated struct StorageTarget: Sendable {
+        let mediaHash: String
+        let storageKey: String
+        let fileURL: URL
+    }
+    private func deduplicatedStorageTargets(
+        primaryURL: URL, additionalURLs: [URL], range: HTTPByteRange
+    ) -> [StorageTarget] {
+        var seenHashes = Set<String>()
+        var targets: [StorageTarget] = []
+        for candidate in [primaryURL] + additionalURLs {
+            let mHash = mediaHash(for: candidate)
+            guard seenHashes.insert(mHash).inserted else { continue }
+            let storageKey = "\(mHash)-\(range.start)-\(range.endInclusive)"
+            targets.append(
+                StorageTarget(mediaHash: mHash, storageKey: storageKey, fileURL: cacheFileURL(forStorageKey: storageKey))
+            )
+        }
+        return targets
+    }
+    private func evictHotMemoryEntry(storageKey: String) {
+        guard let removed = hotMemoryEntries.removeValue(forKey: storageKey) else { return }
+        hotMemoryBytes = max(0, hotMemoryBytes - removed.data.count)
+        hotMemoryKeysByMediaHash[removed.mediaHash]?.remove(storageKey)
+        if hotMemoryKeysByMediaHash[removed.mediaHash]?.isEmpty == true {
+            hotMemoryKeysByMediaHash[removed.mediaHash] = nil
+        }
+    }
+    private func adoptTempFileOnIOQueue(
+        at tempURL: URL, targets: [StorageTarget]
+    ) async -> (adopted: Bool, primaryFileURL: URL?) {
+        guard let primary = targets.first else {
+            diskIOQueue.async { try? FileManager.default.removeItem(at: tempURL) }
+            return (false, nil)
+        }
+        let rootURL = rootURL
+        let index = diskIndex
+        let directory = diskDirectory
+        let queue = diskIOQueue
+        return await withCheckedContinuation { continuation in
+            queue.async {
+                let result = Self.performAtomicAdoptOnIOQueue(
+                    tempURL: tempURL, targets: targets, rootURL: rootURL, diskDirectory: directory, index: index)
+                continuation.resume(returning: (result, result ? primary.fileURL : nil))
+            }
+        }
+    }
+    private nonisolated static func performAtomicAdoptOnIOQueue(
+        tempURL: URL, targets: [StorageTarget], rootURL: URL, diskDirectory: DiskCacheDirectory,
+        index: OSAllocatedUnfairLock<DiskCacheFileIndex>
+    ) -> Bool {
+        let fm = FileManager.default
+        defer {
+            if fm.fileExists(atPath: tempURL.path) {
+                try? fm.removeItem(at: tempURL)
+            }
+        }
+        guard let primary = targets.first,
+            let fileSize = try? tempURL.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+            fileSize > 0
+        else {
+            return false
+        }
+        do {
+            try ensureCacheDirectory(at: rootURL, diskDirectory: diskDirectory) {
+                index.withLock { $0.clear() }
+            }
+            for extra in targets.dropFirst() {
+                let stagingURL = rootURL.appendingPathComponent(".adopt-\(UUID().uuidString).tmp")
+                defer { try? fm.removeItem(at: stagingURL) }
+                try fm.copyItem(at: tempURL, to: stagingURL)
+                try moveFileAtomically(
+                    from: stagingURL, to: extra.fileURL, rootURL: rootURL, diskDirectory: diskDirectory, index: index)
+                index.withLock { $0.record(extra.fileURL.lastPathComponent, bytes: fileSize) }
+            }
+            try moveFileAtomically(
+                from: tempURL, to: primary.fileURL, rootURL: rootURL, diskDirectory: diskDirectory, index: index)
+            index.withLock { $0.record(primary.fileURL.lastPathComponent, bytes: fileSize) }
+            return true
+        } catch {
+            return false
+        }
+    }
+    private nonisolated static func ensureCacheDirectory(
+        at directory: URL, diskDirectory: DiskCacheDirectory, onDirectoryLoss: () -> Void
+    ) throws {
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: directory.path) else { return }
+        diskDirectory.reset()
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        var url = directory
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+        onDirectoryLoss()
+    }
+    private nonisolated static func moveFileAtomically(
+        from sourceURL: URL, to destinationURL: URL, rootURL: URL, diskDirectory: DiskCacheDirectory,
+        index: OSAllocatedUnfairLock<DiskCacheFileIndex>
+    ) throws {
+        func renameOnce() -> Int32 {
+            sourceURL.withUnsafeFileSystemRepresentation { src in
+                destinationURL.withUnsafeFileSystemRepresentation { dst in
+                    guard let src, let dst else { return Int32(-1) }
+                    return Darwin.rename(src, dst)
+                }
+            }
+        }
+        if renameOnce() == 0 { return }
+        var lastErrno = errno
+        if lastErrno == ENOENT {
+            try ensureCacheDirectory(at: rootURL, diskDirectory: diskDirectory) {
+                index.withLock { $0.clear() }
+            }
+            if renameOnce() == 0 { return }
+            lastErrno = errno
+        }
+        let fm = FileManager.default
+        if fm.fileExists(atPath: destinationURL.path) {
+            try? fm.removeItem(at: destinationURL)
+        }
+        do {
+            try fm.moveItem(at: sourceURL, to: destinationURL)
+        } catch {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(lastErrno), userInfo: [NSUnderlyingErrorKey: error])
+        }
+    }
     func clearHotMemoryCache() {
         hotMemoryEntries.removeAll(keepingCapacity: false)
         hotMemoryKeysByMediaHash.removeAll(keepingCapacity: false)
@@ -571,7 +798,7 @@ actor VideoRangeCache {
         return VideoRangeCacheStatistics(entryCount: max(entries.count, hotMemoryEntries.count),
             estimatedBytes: Int(min(Int64(Int.max), totalSize)), byteCapacity: Int(min(Int64(Int.max), maxCacheBytes)))
     }
-    func clear() {
+    func clear() async {
         trimTask?.cancel()
         trimTask = nil
         clearHotMemoryCache()
@@ -580,13 +807,17 @@ actor VideoRangeCache {
         let rootURL = rootURL
         let index = diskIndex
         let directory = diskDirectory
-        diskIOQueue.sync {
-            try? FileManager.default.removeItem(at: rootURL)
-            directory.reset()
-            index.withLock { $0.clear() }
+        let queue = diskIOQueue
+        await withCheckedContinuation { continuation in
+            queue.async {
+                try? FileManager.default.removeItem(at: rootURL)
+                directory.reset()
+                index.withLock { $0.clear() }
+                continuation.resume()
+            }
         }
     }
-    func invalidate(urls: Set<String>) {
+    func invalidate(urls: Set<String>) async {
         guard !urls.isEmpty else { return }
         trimTask?.cancel()
         trimTask = nil
@@ -619,22 +850,26 @@ actor VideoRangeCache {
         let rootURL = rootURL
         let index = diskIndex
         let prefixes = mediaHashesToPurge.map { "\($0)-" }
-        diskIOQueue.sync {
-            let removedNames = index.withLock { state in
-                state.removeMatching { name in prefixes.contains { name.hasPrefix($0) } }
-            }
-            for name in removedNames { try? FileManager.default.removeItem(at: rootURL.appendingPathComponent(name)) }
-            if removedNames.isEmpty,
-                let allFiles = try? FileManager.default.contentsOfDirectory(
-                    at: rootURL, includingPropertiesForKeys: nil)
-            {
-                for fileURL in allFiles where prefixes.contains(where: { fileURL.lastPathComponent.hasPrefix($0) }) {
-                    try? FileManager.default.removeItem(at: fileURL)
+        let queue = diskIOQueue
+        await withCheckedContinuation { continuation in
+            queue.async {
+                let removedNames = index.withLock { state in
+                    state.removeMatching { name in prefixes.contains { name.hasPrefix($0) } }
                 }
+                for name in removedNames { try? FileManager.default.removeItem(at: rootURL.appendingPathComponent(name)) }
+                if removedNames.isEmpty,
+                    let allFiles = try? FileManager.default.contentsOfDirectory(
+                        at: rootURL, includingPropertiesForKeys: nil)
+                {
+                    for fileURL in allFiles where prefixes.contains(where: { fileURL.lastPathComponent.hasPrefix($0) }) {
+                        try? FileManager.default.removeItem(at: fileURL)
+                    }
+                }
+                continuation.resume()
             }
         }
     }
-    func trim(to targetBytes: Int64) { trimCache(to: max(0, targetBytes)) }
+    func trim(to targetBytes: Int64) async { await trimCacheAsync(to: max(0, targetBytes)) }
     private func storeInHotMemory(
         _ data: Data, storageKey: String, mediaHash: String, range: HTTPByteRange, now: TimeInterval
     ) {
@@ -682,27 +917,35 @@ actor VideoRangeCache {
         hotMemoryEntries[candidateKey] = entry
         return entry.data.subdata(in: lowerBound..<(lowerBound + length))
     }
-    private func containingCachedData(url: URL, range: HTTPByteRange, now: TimeInterval) -> Data? {
+    private func containingCachedData(mediaHash: String, range: HTTPByteRange) async -> Data? {
         guard range.length > 0,
-            let entries = cachedRangesByURLHash[mediaHash(for: url)], !entries.isEmpty
+            let entries = cachedRangesByURLHash[mediaHash], !entries.isEmpty
         else { return nil }
         let candidates = entries.filter { $0.range.start <= range.start && $0.range.endInclusive >= range.endInclusive }
             .sorted { $0.range.length < $1.range.length }
-        for candidate in candidates {
-            guard fileManager.fileExists(atPath: candidate.fileURL.path),
-                let lowerBound = Int(exactly: range.start - candidate.range.start),
-                let length = Int(exactly: range.length), length > 0,
-                let cachedData = try? Data(contentsOf: candidate.fileURL, options: .mappedIfSafe),
-                lowerBound >= 0, lowerBound + length <= cachedData.count
-            else { continue }
-            let fileName = candidate.fileURL.lastPathComponent
-            diskIndex.withLock { _ = $0.touch(fileName) }
-            PlayerMetricsLog.logger.info(
-                "videoRangeCacheSubrangeHit bytes=\(length, privacy: .public) sourceBytes=\(cachedData.count, privacy: .public)"
-            )
-            return cachedData.subdata(in: lowerBound..<(lowerBound + length))
+        guard !candidates.isEmpty else { return nil }
+        let index = diskIndex
+        let readQueue = diskReadQueue
+        return await withCheckedContinuation { continuation in
+            readQueue.async {
+                for candidate in candidates {
+                    guard FileManager.default.fileExists(atPath: candidate.fileURL.path),
+                        let lowerBound = Int(exactly: range.start - candidate.range.start),
+                        let length = Int(exactly: range.length), length > 0,
+                        let cachedData = try? Data(contentsOf: candidate.fileURL, options: .mappedIfSafe),
+                        lowerBound >= 0, lowerBound + length <= cachedData.count
+                    else { continue }
+                    let fileName = candidate.fileURL.lastPathComponent
+                    index.withLock { _ = $0.touch(fileName) }
+                    PlayerMetricsLog.logger.info(
+                        "videoRangeCacheSubrangeHit bytes=\(length, privacy: .public) sourceBytes=\(cachedData.count, privacy: .public)"
+                    )
+                    continuation.resume(returning: cachedData.subdata(in: lowerBound..<(lowerBound + length)))
+                    return
+                }
+                continuation.resume(returning: nil)
+            }
         }
-        return nil
     }
     private func containingPendingFetch(url: URL, range: HTTPByteRange) -> VideoRangeFetchLease? {
         guard range.length > 0,
@@ -794,16 +1037,6 @@ actor VideoRangeCache {
             queue.async {
                 continuation.resume(returning: Self.evictFilesOnIOQueue(at: rootURL, index: index, to: target))
             }
-        }
-        if shouldPurgeRangeIndex { cachedRangesByURLHash.removeAll(keepingCapacity: true) }
-    }
-    private func trimCache(to targetBytes: Int64) {
-        storeCountSinceTrim = 0
-        let rootURL = rootURL
-        let index = diskIndex
-        let target = Int(clamping: max(0, targetBytes))
-        let shouldPurgeRangeIndex = diskIOQueue.sync {
-            Self.evictFilesOnIOQueue(at: rootURL, index: index, to: target)
         }
         if shouldPurgeRangeIndex { cachedRangesByURLHash.removeAll(keepingCapacity: true) }
     }

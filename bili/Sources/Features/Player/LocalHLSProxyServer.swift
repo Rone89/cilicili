@@ -867,9 +867,22 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
             upperBoundInclusive >= lowerBound, upperBoundInclusive < data.count else { return Data() }
         return data.subdata(in: lowerBound..<(upperBoundInclusive + 1))
     }
+    nonisolated static func deduplicatedCacheLookupURLs(_ sourceURLs: [URL]) -> [URL] {
+        var seenIdentities = Set<String>()
+        seenIdentities.reserveCapacity(sourceURLs.count)
+        var unique: [URL] = []
+        unique.reserveCapacity(sourceURLs.count)
+        for url in sourceURLs {
+            let identity = VideoRangeCache.canonicalMediaIdentity(for: url)
+            if seenIdentities.insert(identity).inserted {
+                unique.append(url)
+            }
+        }
+        return unique
+    }
     nonisolated private func cachedRange(_ range: HTTPByteRange, sourceURLs: [URL], transform: HLSMediaSegmentTransform?
     ) async -> Data? {
-        for url in sourceURLs {
+        for url in Self.deduplicatedCacheLookupURLs(sourceURLs) {
             if let cached = await VideoRangeCache.shared.data(url: url, range: range) {
                 return transform?.apply(to: cached) ?? cached
             }
@@ -1002,22 +1015,32 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
         _ cacheData: VideoRangeStreamCachePayload?, url: URL, primaryURL: URL, range: HTTPByteRange, path: String,
         isHedge: Bool) async {
         guard let cacheData else { return }
-        do {
-            let data = try cacheData.loadData()
-            await VideoRangeCache.shared.store(data, url: url, range: range)
-            if url != primaryURL { await VideoRangeCache.shared.store(data, url: primaryURL, range: range) }
-        } catch {
-            if isHedge {
-                PlayerMetricsLog.logger.error(
-                    "hlsProxyStartupHedgeCacheWriteFailed path=\(path, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
-                )
-            } else {
-                PlayerMetricsLog.logger.error(
-                    "hlsProxyRangeStreamCacheWriteFailed path=\(path, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
-                )
+        let targetURLs = Self.deduplicatedCacheLookupURLs([url, primaryURL])
+        guard let firstURL = targetURLs.first else {
+            cacheData.cleanup()
+            return
+        }
+        let additionalURLs = Array(targetURLs.dropFirst())
+        switch cacheData {
+        case .data(let data):
+            for targetURL in targetURLs {
+                await VideoRangeCache.shared.store(data, url: targetURL, range: range)
+            }
+        case .file(let tempURL):
+            let adopted = await VideoRangeCache.shared.adoptTempFile(
+                at: tempURL, url: firstURL, additionalURLs: additionalURLs, range: range)
+            if !adopted {
+                if isHedge {
+                    PlayerMetricsLog.logger.error(
+                        "hlsProxyStartupHedgeCacheWriteFailed path=\(path, privacy: .public) error=adoptTempFileFailed"
+                    )
+                } else {
+                    PlayerMetricsLog.logger.error(
+                        "hlsProxyRangeStreamCacheWriteFailed path=\(path, privacy: .public) error=adoptTempFileFailed"
+                    )
+                }
             }
         }
-        cacheData.cleanup()
     }
     nonisolated private func streamHedgedStartupRange(
         _ range: HTTPByteRange, canonicalURLs: [URL], sourceURLs: [URL], environment: PlaybackEnvironment,
@@ -1495,17 +1518,26 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
                 }
                 if case .reserved(let token) = reservation {
                     if let cacheData {
-                        do {
-                            let data = try cacheData.loadData()
+                        let extraURLs = Array(
+                            Self.deduplicatedCacheLookupURLs([url, resolvedURL, primaryURL]).dropFirst())
+                        switch cacheData {
+                        case .data(let data):
                             await VideoRangeCache.shared.finishExternalFetch(token, data: data)
-                            if resolvedURL != url {
-                                await VideoRangeCache.shared.store(data, url: resolvedURL, range: range)
+                            for extraURL in extraURLs {
+                                await VideoRangeCache.shared.store(data, url: extraURL, range: range)
                             }
-                        } catch { await VideoRangeCache.shared.failExternalFetch(token, error: error) }
+                        case .file(let tempURL):
+                            let adopted = await VideoRangeCache.shared.finishExternalFetch(
+                                token, adoptingTempFile: tempURL, additionalURLs: extraURLs)
+                            if !adopted {
+                                PlayerMetricsLog.logger.error(
+                                    "hlsProxyRangeStreamCacheWriteFailed path=\(request.path, privacy: .public) error=adoptTempFileFailed"
+                                )
+                            }
+                        }
                     } else {
                         await VideoRangeCache.shared.failExternalFetch(token, error: HLSRangeStreamError.notCacheable)
                     }
-                    cacheData?.cleanup()
                 } else {
                     await persistUnreservedStreamCachePayload(
                         cacheData, url: resolvedURL, primaryURL: primaryURL, range: range, path: request.path,
