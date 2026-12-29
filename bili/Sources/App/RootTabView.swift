@@ -307,8 +307,6 @@ struct RootTabView: View {
             ).environment(
                 \.defaultHomePageOption, rootSettings.defaultHomePageOption
             ).environment(
-                \.homePageSwipeSwitchEnabled, rootSettings.homePageSwipeSwitchEnabled
-            ).environment(
                 \.homeTopBarActions, resolvedHomeTopBarActions
             ).environment(
                 \.portraitFeedHomeSwitcherActions,
@@ -706,9 +704,11 @@ struct RootTabView: View {
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground))
                     .task {
+                        let initialMode: HomeFeedMode =
+                            Self.initialBaseHomeSelection() == .feed(.popular) ? .popular : .recommend
                         homeViewModelHolder.configure(
                             api: dependencies.api, libraryStore: dependencies.libraryStore,
-                            sessionStore: dependencies.sessionStore, initialMode: .recommend)
+                            sessionStore: dependencies.sessionStore, initialMode: initialMode)
                     }
             }
         case .dynamic: DynamicView()
@@ -883,10 +883,16 @@ struct RootTabView: View {
     }
     func selectHomePageFromPortraitFeed(_ selection: HomePageSelection) {
         homePageSelection = selection
-        if case .feed = selection, homeViewModelHolder.viewModel == nil {
-            homeViewModelHolder.configure(
-                api: dependencies.api, libraryStore: dependencies.libraryStore,
-                sessionStore: dependencies.sessionStore, initialMode: .recommend)
+        if case .feed(let mode) = selection {
+            if let viewModel = homeViewModelHolder.viewModel {
+                homeActionStore.mode.switchMode(
+                    mode, viewModel: viewModel, scrollActions: homeActionStore.scroll,
+                    nativeRefreshActionStore: homeActionStore.nativeRefresh)
+            } else {
+                homeViewModelHolder.configure(
+                    api: dependencies.api, libraryStore: dependencies.libraryStore,
+                    sessionStore: dependencies.sessionStore, initialMode: mode)
+            }
         }
         if selectedTab != .home {
             selectRootPageFromMenu(.home)

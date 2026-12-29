@@ -418,9 +418,6 @@ extension LibraryStore {
             HomePageOption.normalizedDefaultPage(
                 userDefaults.string(forKey: Self.defaultHomePageOptionKey), visibleOptions: loadedHomeOptions),
             notifyObjectWillChange: n)
-        updateValue(s, \.homePageSwipeSwitchEnabled,
-            readBool(Self.homePageSwipeSwitchEnabledKey, default: Self.defaultHomePageSwipeSwitchEnabled),
-            notifyObjectWillChange: n)
         let clampedCount = DailyPicksScoringConfiguration.clampedItemsPerRegion(
             userDefaults.object(forKey: Self.dailyPicksPerRegionCountKey) as? Int
                 ?? DailyPicksScoringConfiguration.defaultItemsPerRegion)

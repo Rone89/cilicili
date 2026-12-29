@@ -44,7 +44,6 @@ private enum RecommendationUndoRecord {
     var modeSwitchRefreshPending = false
     var retainedRecommendVideos = [VideoItem]()
     var retainedRecommendLastSeenMarkerIndex: Int?
-    var retainedPopularVideos = [VideoItem]()
     let pageCoordinator: HomeFeedPageCoordinator
     let snapshotCoordinator: HomeFeedSnapshotCoordinator
     let mediaPreloadCoordinator: HomeFeedMediaPreloadCoordinator
@@ -251,20 +250,15 @@ private enum RecommendationUndoRecord {
         if previousMode == .recommend, !videos.isEmpty {
             retainedRecommendVideos = videos
             retainedRecommendLastSeenMarkerIndex = lastSeenMarkerIndex
-        } else if previousMode == .popular, !videos.isEmpty {
-            retainedPopularVideos = videos
         }
         mode = newMode
         updateLastSeenMarkerIndex(nil)
+        updateFeed([])
         if newMode == .recommend, !retainedRecommendVideos.isEmpty {
             updateFeed(retainedRecommendVideos)
             updateLastSeenMarkerIndex(retainedRecommendLastSeenMarkerIndex)
             state = .loaded
-        } else if newMode == .popular, !retainedPopularVideos.isEmpty {
-            updateFeed(retainedPopularVideos)
-            state = .loaded
         } else {
-            updateFeed([])
             state = .loading
             await restoreCachedVideosIfAvailable()
         }

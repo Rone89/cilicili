@@ -37,7 +37,6 @@ import UIKit
     var visibleRootTabs: [AppTab] = AppTab.defaultVisibleTabs
     var visibleHomePageOptions: [HomePageOption] = HomePageOption.defaultOrder
     var defaultHomePageOption: HomePageOption = HomePageOption.defaultDefaultPage
-    var homePageSwipeSwitchEnabled: Bool = LibraryStore.defaultHomePageSwipeSwitchEnabled
     var dailyPicksPerRegionCount: Int = DailyPicksScoringConfiguration.defaultItemsPerRegion
     var dailyPicksRecommendationStyle: DailyPicksRecommendationStyle = .balanced
     var visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder
@@ -93,7 +92,6 @@ extension LibraryStore {
     var visibleRootTabs: [AppTab] { navigationState.visibleRootTabs }
     var visibleHomePageOptions: [HomePageOption] { navigationState.visibleHomePageOptions }
     var defaultHomePageOption: HomePageOption { navigationState.defaultHomePageOption }
-    var homePageSwipeSwitchEnabled: Bool { navigationState.homePageSwipeSwitchEnabled }
     var visibleDynamicFeedKinds: [DynamicFeedKind] { navigationState.visibleDynamicFeedKinds }
     var visibleDynamicFeedLayoutModes: [DynamicFeedLayoutMode] { navigationState.visibleDynamicFeedLayoutModes }
     var dynamicFeedDefaultLayoutMode: DynamicFeedLayoutMode { navigationState.dynamicFeedDefaultLayoutMode }
@@ -283,11 +281,6 @@ extension LibraryStore {
         guard normalized != defaultHomePageOption else { return }
         updateValue(navigationState, \.defaultHomePageOption, normalized)
         userDefaults.set(normalized.rawValue, forKey: Self.defaultHomePageOptionKey)
-    }
-    func setHomePageSwipeSwitchEnabled(_ isEnabled: Bool) {
-        store(
-            navigationState, \.homePageSwipeSwitchEnabled, isEnabled,
-            key: Self.homePageSwipeSwitchEnabledKey)
     }
     func setDailyPicksPerRegionCount(_ count: Int) {
         let clamped = DailyPicksScoringConfiguration.clampedItemsPerRegion(count)

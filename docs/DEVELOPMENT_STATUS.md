@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1337`，`origin/main` 同步至 Build `1328` `c040dcd6`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1338`，`origin/main` 同步至 Build `1328` `c040dcd6`）
 - **最新已发布版本**：`2.3.1`（Build `1324`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.1
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
+
+### 取消首页标签页左右滑动切换功能（2026-12-29，2.3.1 Build 1338 · 本地 `main`）
+- **分支与基线**　在 `main`（接续 `c58e073a`）按用户指令完整移除 Build `1335`–`1337` 引入的首页各标签页左右滑切换功能与对应设置项，6 项构建配置同步递进至 `2.3.1`（Build `1338`），保持本地未推送。
+- **已实现**　将首页左右滑切换涉及的 11 个源码与单测文件（`HomeView.swift`、`HomeViewModel.swift`、`RootTabView.swift`、`LiveFeedView.swift`、`MineSettingsViews.swift`、`MineView.swift`、`LibraryStore+Keys.swift`、`LibraryStore+AppearanceAndLayout.swift`、`LibraryStore+Persistence.swift`、`SettingsBackupService.swift`、`HomeFeedModeSwitchTests.swift`）完整恢复至 Build `1334`（`f9f36c6d`）状态，移除设置页「左右滑切换首页标签」开关、持久化/搜索条目及多页滑动宿主，完整保留 Build `1329`–`1334` 的其余改动（竖屏原生右滑返回、UP 主页优化、动态 UP 蜂窝排布与自动加载更多关注）。
+- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`），`git diff --check` 通过。
+- **待验证**　真机 `RCe2027` 当前仍为 Build `1337`，待按需安装 Build `1338` 覆盖回退版本。
 
 ### 首页左右滑切换升级为视频页同款双页 1:1 真跟手架构（2026-12-29，2.3.1 Build 1337 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能提交 `c7dca2b5`，接续 `e643cdc6`）将首页左右滑切页彻底重构为与视频详情页 `VideoDetailTabSwipeDriver` 同款的双页 `UIView` `slideView` 1:1 真跟手架构、编译验证与真机安装，6 项构建配置为 `2.3.1`（Build `1337`，纯真机安装不递增构建号），保持本地未推送。

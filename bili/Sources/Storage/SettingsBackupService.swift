@@ -161,7 +161,6 @@ struct RootRuntimeSettingsSnapshot: Equatable {
     var visibleRootTabs: [AppTab] = AppTab.defaultVisibleTabs
     var visibleHomePageOptions: [HomePageOption] = HomePageOption.defaultOrder
     var defaultHomePageOption: HomePageOption = HomePageOption.defaultDefaultPage
-    var homePageSwipeSwitchEnabled: Bool = LibraryStore.defaultHomePageSwipeSwitchEnabled
     var appTintColorHex: String = LibraryStore.defaultAppTintColorHex
     var appIconStyle: AppIconStyle = .defaultStyle
     var videoDetailActionButtonStyle: VideoDetailActionButtonStyle = .plain
@@ -191,7 +190,6 @@ extension RootRuntimeSettingsSnapshot {
             visibleRootTabs: libraryStore.visibleRootTabs,
             visibleHomePageOptions: libraryStore.visibleHomePageOptions,
             defaultHomePageOption: libraryStore.defaultHomePageOption,
-            homePageSwipeSwitchEnabled: libraryStore.homePageSwipeSwitchEnabled,
             appTintColorHex: libraryStore.appTintColorHex,
             appIconStyle: libraryStore.appIconStyle,
             videoDetailActionButtonStyle: libraryStore.videoDetailActionButtonStyle,
@@ -247,9 +245,6 @@ private struct VisibleHomePageOptionsEnvironmentKey: EnvironmentKey {
 private struct DefaultHomePageOptionEnvironmentKey: EnvironmentKey {
     static let defaultValue: HomePageOption = HomePageOption.defaultDefaultPage
 }
-private struct HomePageSwipeSwitchEnabledEnvironmentKey: EnvironmentKey {
-    static let defaultValue: Bool = LibraryStore.defaultHomePageSwipeSwitchEnabled
-}
 
 extension EnvironmentValues {
     var visibleRootTabs: [AppTab] {
@@ -263,10 +258,6 @@ extension EnvironmentValues {
     var defaultHomePageOption: HomePageOption {
         get { self[DefaultHomePageOptionEnvironmentKey.self] }
         set { self[DefaultHomePageOptionEnvironmentKey.self] = newValue }
-    }
-    var homePageSwipeSwitchEnabled: Bool {
-        get { self[HomePageSwipeSwitchEnabledEnvironmentKey.self] }
-        set { self[HomePageSwipeSwitchEnabledEnvironmentKey.self] = newValue }
     }
 }
 

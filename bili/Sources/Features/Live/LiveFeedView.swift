@@ -57,12 +57,10 @@ struct LiveFeedScreenContent: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @ObservedObject var holder: LiveViewModelHolder
     var showsNativeToolbar = false
-    var onOpenAccountManagement: (() -> Void)? = nil
     var body: some View {
         if let viewModel = holder.viewModel {
             LiveFeedView(viewModel: viewModel, showsNativeToolbar: showsNativeToolbar,
-                followedViewModel: holder.followedViewModel, refreshAction: holder.refresh,
-                onOpenAccountManagement: onOpenAccountManagement)
+                followedViewModel: holder.followedViewModel, refreshAction: holder.refresh)
         } else {
             GeometryReader { proxy in
                 let viewport = AdaptiveLayoutPolicy.viewport(for: proxy, kind: .grid)
@@ -134,7 +132,6 @@ struct LiveFeedView: View {
     var showsNativeToolbar = true
     var followedViewModel: LiveViewModel?
     var refreshAction: (() async -> Void)?
-    var onOpenAccountManagement: (() -> Void)? = nil
     @State private var containerSize: CGSize = .zero
     @State private var trailingChromeClearance: CGFloat = 0
     private var gridMetrics: (inset: CGFloat, columnCount: Int, columnSpacing: CGFloat, rowSpacing: CGFloat) {
@@ -190,11 +187,7 @@ struct LiveFeedView: View {
                             .strokeBorder(appTintColor.opacity(0.28), lineWidth: 0.75)
                     }.padding(.bottom, 12).accessibilityIdentifier("live.feed.activeCategoryBanner")
                 }
-                if let followedViewModel {
-                    LiveFeedFollowedSection(
-                        viewModel: followedViewModel,
-                        onOpenAccountManagement: onOpenAccountManagement)
-                }
+                if let followedViewModel { LiveFeedFollowedSection(viewModel: followedViewModel) }
                 LiveFeedContent(
                     viewModel: viewModel, columnCount: metrics.columnCount, columnSpacing: metrics.columnSpacing,
                     rowSpacing: metrics.rowSpacing)
@@ -234,7 +227,6 @@ struct LiveFeedView: View {
 
 private struct LiveFeedFollowedSection: View {
     @ObservedObject var viewModel: LiveViewModel
-    var onOpenAccountManagement: (() -> Void)? = nil
     var body: some View {
         content.font(.subheadline).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 4)
             .accessibilityIdentifier("live.feed.followed").task(id: viewModel.accountRevision) {
@@ -243,16 +235,8 @@ private struct LiveFeedFollowedSection: View {
     }
     @ViewBuilder private var content: some View {
         if viewModel.requiresLogin {
-            if let onOpenAccountManagement {
-                Button {
-                    onOpenAccountManagement()
-                } label: {
-                    Label("登录查看关注直播", systemImage: "person.crop.circle").frame(minHeight: 44)
-                }
-            } else {
-                NavigationLink(value: MineOverlayRoute.accountManagement) {
-                    Label("登录查看关注直播", systemImage: "person.crop.circle").frame(minHeight: 44)
-                }
+            NavigationLink(value: MineOverlayRoute.accountManagement) {
+                Label("登录查看关注直播", systemImage: "person.crop.circle").frame(minHeight: 44)
             }
         } else if viewModel.rooms.isEmpty, case .failed = viewModel.state {
             Button("关注直播加载失败，点按重试") { Task { await viewModel.refresh() } }.frame(minHeight: 44)
