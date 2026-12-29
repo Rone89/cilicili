@@ -255,4 +255,132 @@ final class AppleHIGPartFourDynamicArticleLiveTests: XCTestCase {
                 velocity: CGPoint(x: 0, y: -220), isTouchInsidePlayerArea: false, isTouchInsideScrollView: false,
                 isScrollViewAtTop: true))
     }
+
+    @MainActor func testDanmakuSharedTextGlyphCachePrewarmMatchesViewportSingleStrokeAndSkipsWhenPowerConstrained() async {
+        DanmakuSharedTextGlyphCache.removeAll()
+        let settings = DanmakuSettings.default.normalized
+        let item = DanmakuItem(
+            id: "p1-2-prewarm-1", time: 1.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "横屏单描边预热一致性")
+        let landscapeKey = DanmakuSynchronizedLayerView.cacheKey(
+            for: item, viewportWidth: 852, settings: settings, scale: 3, usesSingleStroke: true)
+        let mismatchedPortraitKey = DanmakuSynchronizedLayerView.cacheKey(
+            for: item, viewportWidth: 393, settings: settings, scale: 3, usesSingleStroke: false)
+
+        // Power-constrained mode must skip prewarming completely.
+        DanmakuSharedTextGlyphCache.prewarmPlainLiveItems(
+            [item], settings: settings, viewportWidth: 852, scale: 3, usesSingleStroke: true,
+            isPowerConstrained: true)
+        try? await Task.sleep(for: .milliseconds(80))
+        XCTAssertNil(DanmakuSharedTextGlyphCache.cachedGlyphDimensionsForTesting(forKey: landscapeKey))
+
+        // Normal mode must populate the exact viewport + single-stroke key.
+        DanmakuSharedTextGlyphCache.prewarmPlainLiveItems(
+            [item], settings: settings, viewportWidth: 852, scale: 3, usesSingleStroke: true,
+            isPowerConstrained: false)
+        for _ in 0..<80 where DanmakuSharedTextGlyphCache.cachedGlyphDimensionsForTesting(forKey: landscapeKey) == nil {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertNotNil(DanmakuSharedTextGlyphCache.cachedGlyphDimensionsForTesting(forKey: landscapeKey))
+        XCTAssertNil(DanmakuSharedTextGlyphCache.cachedGlyphDimensionsForTesting(forKey: mismatchedPortraitKey))
+        DanmakuSharedTextGlyphCache.removeAll()
+    }
+
+    func testLiveDanmakuFrameDiagnosticGatingSuppressesSteadyStateMainActorHops() {
+        // Initial transition from waitingForPackets -> receiving must emit even when verbose is off.
+        let firstReceive = LiveDanmakuService.shouldEmitFrameDiagnostics(
+            currentPhase: .waitingForPackets, sawAuthReply: false, hasItems: false,
+            isVerboseDiagnosticsEnabled: false)
+        XCTAssertTrue(firstReceive.shouldEmit)
+        XCTAssertEqual(firstReceive.nextPhase, .receiving)
+
+        // Steady-state empty frame while already receiving must not emit when diagnostics UI is closed.
+        let steadyEmpty = LiveDanmakuService.shouldEmitFrameDiagnostics(
+            currentPhase: .receiving, sawAuthReply: false, hasItems: false,
+            isVerboseDiagnosticsEnabled: false)
+        XCTAssertFalse(steadyEmpty.shouldEmit)
+        XCTAssertEqual(steadyEmpty.nextPhase, .receiving)
+
+        // First delivered danmaku transitions receiving -> rendering and must emit.
+        let firstRender = LiveDanmakuService.shouldEmitFrameDiagnostics(
+            currentPhase: .receiving, sawAuthReply: false, hasItems: true,
+            isVerboseDiagnosticsEnabled: false)
+        XCTAssertTrue(firstRender.shouldEmit)
+        XCTAssertEqual(firstRender.nextPhase, .rendering)
+
+        // Subsequent frames in rendering state skip diagnostics when UI is closed, and emit when UI is open.
+        let steadyRenderQuiet = LiveDanmakuService.shouldEmitFrameDiagnostics(
+            currentPhase: .rendering, sawAuthReply: false, hasItems: true,
+            isVerboseDiagnosticsEnabled: false)
+        XCTAssertFalse(steadyRenderQuiet.shouldEmit)
+        XCTAssertEqual(steadyRenderQuiet.nextPhase, .rendering)
+
+        let steadyRenderVerbose = LiveDanmakuService.shouldEmitFrameDiagnostics(
+            currentPhase: .rendering, sawAuthReply: false, hasItems: false,
+            isVerboseDiagnosticsEnabled: true)
+        XCTAssertTrue(steadyRenderVerbose.shouldEmit)
+        XCTAssertEqual(steadyRenderVerbose.nextPhase, .rendering)
+    }
+
+    @MainActor func testLiveDanmakuRenderStoreCachesDisplayedChatItemsAndFollowStateGatesScrollTo() {
+        let store = LiveDanmakuRenderStore(isEnabled: true, settings: .default)
+        let batch = (1...5).map { idx in
+            DanmakuItem(id: "chat-\(idx)", time: Double(idx), mode: 1, fontSize: 25, color: 0xFFFFFF, text: "msg \(idx)")
+        }
+        store.appendItems(batch, retainingLimit: 240)
+        store.flushPendingLiveItems()
+        XCTAssertEqual(store.displayedChatItems.map(\.id), ["chat-5", "chat-4", "chat-3", "chat-2", "chat-1"])
+
+        let snapshot = LiveRoomChatTimelineSnapshot(store: store)
+        XCTAssertEqual(snapshot.displayedItems.map(\.id), ["chat-5", "chat-4", "chat-3", "chat-2", "chat-1"])
+
+        var followState = LiveRoomChatFollowState()
+        XCTAssertFalse(followState.needsScrollToLatest)
+        followState.update(phase: .interacting, distanceFromLatest: 4)
+        followState.update(phase: .idle, distanceFromLatest: 4)
+        XCTAssertFalse(followState.needsScrollToLatest)
+        followState.update(phase: .interacting, distanceFromLatest: 20)
+        followState.update(phase: .idle, distanceFromLatest: 20)
+        XCTAssertTrue(followState.needsScrollToLatest)
+        followState.markScrolledToLatest()
+        XCTAssertFalse(followState.needsScrollToLatest)
+    }
+
+    func testLiveHLSLocalPrefetchProxyReleasesAfterStopAndResolvesCancelledStartContinuation() async throws {
+        struct StubFetcher: LiveHLSUpstreamFetcher {
+            func fetch(url: URL, headers: [String: String], timeout: TimeInterval) async throws -> LiveHLSUpstreamResponse {
+                LiveHLSUpstreamResponse(
+                    data: Data("#EXTM3U\n".utf8), finalURL: url, statusCode: 200,
+                    contentType: "application/vnd.apple.mpegurl")
+            }
+        }
+
+        let primaryURL = try XCTUnwrap(URL(string: "https://live-test.example.com/room/live.m3u8"))
+        weak var weakProxy: LiveHLSLocalPrefetchProxy?
+        do {
+            let proxy = try LiveHLSLocalPrefetchProxy(
+                primaryURL: primaryURL, headers: [:], metricsID: "live-leak-test", fetcher: StubFetcher())
+            weakProxy = proxy
+            _ = try await proxy.start()
+            proxy.stop()
+        }
+        for _ in 0..<40 where weakProxy != nil {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertNil(weakProxy, "LiveHLSLocalPrefetchProxy must not leak via listener handlers after stop()")
+
+        // Stopping immediately while start() is racing must resume the continuation cleanly without leaking.
+        weak var weakCancelledProxy: LiveHLSLocalPrefetchProxy?
+        do {
+            let proxy = try LiveHLSLocalPrefetchProxy(
+                primaryURL: primaryURL, headers: [:], metricsID: "live-cancel-start-test", fetcher: StubFetcher())
+            weakCancelledProxy = proxy
+            let startTask = Task { try await proxy.start() }
+            proxy.stop()
+            _ = try? await startTask.value
+        }
+        for _ in 0..<40 where weakCancelledProxy != nil {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertNil(weakCancelledProxy, "LiveHLSLocalPrefetchProxy must release cleanly after cancelled start()")
+    }
 }

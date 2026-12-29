@@ -42,7 +42,9 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
     @Published var currentQualityTitle: String?
     @Published var isDanmakuEnabled: Bool
     @Published private(set) var danmakuSettings: DanmakuSettings
-    @Published var isShowingLivePlaybackDiagnostics = false
+    @Published var isShowingLivePlaybackDiagnostics = false {
+        didSet { syncLiveDanmakuVerboseDiagnostics() }
+    }
     @Published var isShowingLiveDanmakuSettings = false
     @Published var isShowingPortraitPlaybackSettings = false
     @Published var isShowingPortraitCast = false
@@ -80,6 +82,8 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
     var didTransferToSystemMiniPlayer = false
     var pendingInAppMiniPlayerAfterSettingsDismiss = false
     var liveDanmakuService: LiveDanmakuService?
+    private var diagnosticsObserverCount = 0
+    var isObservingLiveDiagnostics: Bool { isShowingLivePlaybackDiagnostics || diagnosticsObserverCount > 0 }
     var liveDanmakuClockTask, liveDanmakuHistoryTask, liveDanmakuFallbackTask: Task<Void, Never>?
     var liveDanmakuStartDate: Date?
     var liveDanmakuDiagnosticsDraft = LiveDanmakuDiagnosticSnapshot(roomID: 0)
@@ -647,6 +651,17 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         }
     }
     func showLivePlaybackDiagnostics() { isShowingLivePlaybackDiagnostics = true }
+    func beginLiveDiagnosticsObservation() {
+        diagnosticsObserverCount += 1
+        syncLiveDanmakuVerboseDiagnostics()
+    }
+    func endLiveDiagnosticsObservation() {
+        diagnosticsObserverCount = max(0, diagnosticsObserverCount - 1)
+        syncLiveDanmakuVerboseDiagnostics()
+    }
+    private func syncLiveDanmakuVerboseDiagnostics() {
+        liveDanmakuService?.setVerboseDiagnosticsEnabled(isObservingLiveDiagnostics)
+    }
     func refreshLiveToLatest() {
         guard !isRefreshingLiveEdge else { return }
         isRefreshingLiveEdge = true
@@ -1065,6 +1080,7 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         let service = LiveDanmakuService(roomID: roomID, api: api,
             onDiagnosticBatch: { [weak self] events in self?.handleLiveDanmakuDiagnosticEvents(events) },
             onItems: { [weak self] items in self?.appendLiveDanmakuItems(items) })
+        service.setVerboseDiagnosticsEnabled(isObservingLiveDiagnostics)
         liveDanmakuService = service
         service.start()
         startLiveDanmakuClock()

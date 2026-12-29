@@ -98,6 +98,14 @@ import UIKit
         }
     }
     @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let width = bounds.width
+        if width > 1 {
+            let scale = window?.screen.scale ?? traitCollection.displayScale
+            liveViewModel?.liveDanmakuRenderStore.updateRenderViewport(width: width, scale: scale)
+        }
+    }
     var surfaceView: UIView { self }
     func attach(to parent: UIViewController) {
         guard !isTornDown, overlayHostingController.parent == nil else { return }
@@ -221,7 +229,7 @@ import UIKit
 private struct LiveRoomSurfaceRoot: View {
     @ObservedObject var state: LiveRoomSurfaceHost.State
     @ObservedObject var playbackControlsVisibility: PlayerPlaybackControlsVisibilityModel
-    @ObservedObject var danmakuOverlayState: LiveDanmakuOverlayState
+    let danmakuOverlayState: LiveDanmakuOverlayState
     @ObservedObject var viewModel: LiveRoomViewModel
     let dependencies: AppDependencies
     let onRequestFullscreen: (PlayerStateViewModel?) -> Void

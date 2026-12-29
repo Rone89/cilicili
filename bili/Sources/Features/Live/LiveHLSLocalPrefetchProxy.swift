@@ -612,7 +612,10 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
     private let routeLock = OSAllocatedUnfairLock(initialState: RouteTableState())
     private let maxTrackedResourceRoutes = 96
 
+    private static let headerTerminator = Data("\r\n\r\n".utf8)
     nonisolated(unsafe) private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
+    nonisolated(unsafe) private var inFlightRequestTasks: [UUID: Task<Void, Never>] = [:]
+    nonisolated(unsafe) private var pendingStartContinuation: CheckedContinuation<URL, Error>?
     nonisolated(unsafe) private var isStarted = false
     nonisolated(unsafe) private var isClosed = false
     nonisolated(unsafe) private var baseURL: URL?
@@ -638,8 +641,22 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
     }
 
     deinit {
+        listener.stateUpdateHandler = nil
+        listener.newConnectionHandler = nil
         listener.cancel()
-        activeConnections.values.forEach { $0.cancel() }
+        pendingStartContinuation?.resume(throwing: CancellationError())
+        pendingStartContinuation = nil
+        inFlightRequestTasks.values.forEach { $0.cancel() }
+        activeConnections.values.forEach {
+            $0.stateUpdateHandler = nil
+            $0.cancel()
+        }
+    }
+
+    private func resumePendingStart(with result: Result<URL, Error>) {
+        guard let continuation = pendingStartContinuation else { return }
+        pendingStartContinuation = nil
+        continuation.resume(with: result)
     }
 
     func start() async throws -> URL {
@@ -658,23 +675,24 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
                     return
                 }
                 self.isStarted = true
-                let claimed = OSAllocatedUnfairLock(initialState: false)
-                self.listener.stateUpdateHandler = { state in
+                self.pendingStartContinuation = continuation
+                self.listener.stateUpdateHandler = { [weak self] state in
+                    guard let self else { return }
                     switch state {
                     case .ready:
-                        guard claimed.withLock({ let was = $0; $0 = true; return !was }) else { return }
                         guard let port = self.listener.port,
                             let root = URL(string: "http://127.0.0.1:\(port.rawValue)")
                         else {
                             self.listener.cancel()
-                            continuation.resume(throwing: PlayerEngineError.unsupportedMedia)
+                            self.resumePendingStart(with: .failure(PlayerEngineError.unsupportedMedia))
                             return
                         }
                         self.baseURL = root
-                        continuation.resume(returning: root.appendingPathComponent("live.m3u8"))
+                        self.resumePendingStart(with: .success(root.appendingPathComponent("live.m3u8")))
                     case .failed(let error):
-                        guard claimed.withLock({ let was = $0; $0 = true; return !was }) else { return }
-                        continuation.resume(throwing: error)
+                        self.resumePendingStart(with: .failure(error))
+                    case .cancelled:
+                        self.resumePendingStart(with: .failure(CancellationError()))
                     default:
                         break
                     }
@@ -703,8 +721,16 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
             guard let self else { return }
             self.isClosed = true
             self.isStarted = false
+            self.listener.stateUpdateHandler = nil
+            self.listener.newConnectionHandler = nil
             self.listener.cancel()
-            self.activeConnections.values.forEach { $0.cancel() }
+            self.resumePendingStart(with: .failure(CancellationError()))
+            for task in self.inFlightRequestTasks.values { task.cancel() }
+            self.inFlightRequestTasks.removeAll(keepingCapacity: false)
+            for connection in self.activeConnections.values {
+                connection.stateUpdateHandler = nil
+                connection.cancel()
+            }
             self.activeConnections.removeAll(keepingCapacity: false)
         }
     }
@@ -746,18 +772,36 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
             }
             var buffer = accumulatedData
             if let data { buffer.append(data) }
-            if let endRange = buffer.range(of: Data("\r\n\r\n".utf8)) {
-                let singleRequest = Data(buffer[..<endRange.upperBound])
-                self.dispatchRequest(singleRequest, to: connection)
-            } else if isComplete || buffer.count > 64 * 1024 {
-                connection.cancel()
-            } else {
-                self.receiveRequest(from: connection, accumulatedData: buffer)
-            }
+            self.processBufferedRequests(in: buffer, isComplete: isComplete, on: connection)
         }
     }
 
-    private func dispatchRequest(_ requestData: Data, to connection: NWConnection) {
+    private func processBufferedRequests(in buffer: Data, isComplete: Bool, on connection: NWConnection) {
+        if let endRange = buffer.range(of: Self.headerTerminator) {
+            let singleRequest = Data(buffer[..<endRange.upperBound])
+            let remainder = endRange.upperBound < buffer.endIndex ? Data(buffer[endRange.upperBound...]) : Data()
+            dispatchRequest(singleRequest, remainder: remainder, to: connection)
+        } else if isComplete || buffer.count > 64 * 1024 {
+            connection.cancel()
+        } else {
+            receiveRequest(from: connection, accumulatedData: buffer)
+        }
+    }
+
+    private func launchRequestTask(_ operation: @escaping @Sendable () async -> Void) {
+        guard !isClosed else { return }
+        let taskID = UUID()
+        let task = Task.detached(priority: .userInitiated) { [weak self] in
+            await operation()
+            guard let self else { return }
+            self.queue.async { [weak self] in
+                self?.inFlightRequestTasks.removeValue(forKey: taskID)
+            }
+        }
+        inFlightRequestTasks[taskID] = task
+    }
+
+    private func dispatchRequest(_ requestData: Data, remainder: Data, to connection: NWConnection) {
         guard let request = HLSProxyRequest(data: requestData) else {
             sendError(400, reason: "Bad Request", to: connection)
             return
@@ -768,30 +812,33 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
         }
         let path = request.path
         if path == "/live.m3u8" {
-            Task.detached(priority: .userInitiated) { [weak self] in
+            launchRequestTask { [weak self] in
                 guard let self else { return }
-                await self.servePlaylist(explicitURL: nil, request: request, to: connection)
+                await self.servePlaylist(explicitURL: nil, request: request, remainder: remainder, to: connection)
             }
             return
         }
         if let nestedPlaylistURL = routeLock.withLock({ $0.playlistByPath[path] }) {
-            Task.detached(priority: .userInitiated) { [weak self] in
+            launchRequestTask { [weak self] in
                 guard let self else { return }
-                await self.servePlaylist(explicitURL: nestedPlaylistURL, request: request, to: connection)
+                await self.servePlaylist(
+                    explicitURL: nestedPlaylistURL, request: request, remainder: remainder, to: connection)
             }
             return
         }
         if let resource = routeLock.withLock({ $0.resourceByPath[path] }) {
-            Task.detached(priority: .userInitiated) { [weak self] in
+            launchRequestTask { [weak self] in
                 guard let self else { return }
-                await self.serveResource(resource, request: request, to: connection)
+                await self.serveResource(resource, request: request, remainder: remainder, to: connection)
             }
             return
         }
         sendError(404, reason: "Not Found", to: connection)
     }
 
-    private func servePlaylist(explicitURL: URL?, request: HLSProxyRequest, to connection: NWConnection) async {
+    private func servePlaylist(
+        explicitURL: URL?, request: HLSProxyRequest, remainder: Data, to connection: NWConnection
+    ) async {
         let (requestNumber, warmPlaylist): (Int, LiveHLSWarmPlaylist?) = routeLock.withLock { state in
             state.playlistRequestCount += 1
             let warm = (explicitURL == nil && state.playlistRequestCount == 1) ? state.initialWarmPlaylist : nil
@@ -832,16 +879,18 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
             )
             sendBody(
                 body, contentType: "application/vnd.apple.mpegurl", request: request,
-                extraHeaders: [("Cache-Control", "no-store")], to: connection)
+                extraHeaders: [("Cache-Control", "no-store")], remainder: remainder, to: connection)
             return
         }
 
         var lastStatus = 502
 
         for candidateURL in candidates {
+            guard !Task.isCancelled else { return }
             let start = CACurrentMediaTime()
             do {
                 let response = try await fetcher.fetch(url: candidateURL, headers: headers, timeout: playlistTimeout)
+                guard !Task.isCancelled else { return }
                 guard (200...299).contains(response.statusCode),
                     let playlistText = String(data: response.data, encoding: .utf8),
                     playlistText.contains("#EXTM3U")
@@ -857,14 +906,17 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
                     resolvedPlaylistURL: response.finalURL,
                     maxPrefetchMediaSegments: prefetchCount,
                     prefetchSegmentTimeout: prefetchSegmentTimeout)
+                guard !Task.isCancelled else { return }
                 sendBody(
                     body, contentType: "application/vnd.apple.mpegurl", request: request,
-                    extraHeaders: [("Cache-Control", "no-store")], to: connection)
+                    extraHeaders: [("Cache-Control", "no-store")], remainder: remainder, to: connection)
                 return
             } catch {
+                guard !Task.isCancelled else { return }
                 if explicitURL == nil { healthTracker.recordFailure(url: candidateURL) }
             }
         }
+        guard !Task.isCancelled else { return }
         sendError(lastStatus == 404 ? 404 : 502, reason: "Bad Gateway", to: connection)
     }
 
@@ -900,7 +952,9 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
         return Data(rewritten.rewrittenPlaylist.utf8)
     }
 
-    private func serveResource(_ route: ResourceRoute, request: HLSProxyRequest, to connection: NWConnection) async {
+    private func serveResource(
+        _ route: ResourceRoute, request: HLSProxyRequest, remainder: Data, to connection: NWConnection
+    ) async {
         let remoteURL = route.remoteURL
         let isInit = route.isInit
         let isStartupSegment = routeLock.withLock { state in
@@ -917,9 +971,13 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
                 guard let self else { throw CancellationError() }
                 return try await self.fetchResourceWithFailover(remoteURL: remoteURL, timeout: timeout)
             }
-            sendBody(segment.data, contentType: segment.contentType, request: request, extraHeaders: [], to: connection)
+            guard !Task.isCancelled else { return }
+            sendBody(
+                segment.data, contentType: segment.contentType, request: request,
+                extraHeaders: [], remainder: remainder, to: connection)
             return
         } catch {
+            guard !Task.isCancelled else { return }
             sendError(502, reason: "Bad Gateway", to: connection)
         }
     }
@@ -1010,7 +1068,7 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
 
     private func sendBody(
         _ data: Data, contentType: String, request: HLSProxyRequest,
-        extraHeaders: [(String, String)], to connection: NWConnection
+        extraHeaders: [(String, String)], remainder: Data, to connection: NWConnection
     ) {
         let bodyData: Data
         let servedRange: HTTPByteRange?
@@ -1027,16 +1085,29 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
         }
 
         let responseBody = request.method == "HEAD" ? Data() : bodyData
+        let closesConnection = request.shouldCloseConnection
         let built = HLSProxyHTTPResponseBuilder.dataResponse(
             contentType: contentType, request: request, responseLength: Int64(bodyData.count),
-            totalLength: Int64(data.count), servedRange: servedRange, closesConnection: true)
+            totalLength: Int64(data.count), servedRange: servedRange, closesConnection: closesConnection)
         var headers = built.headers
         for (key, value) in extraHeaders { headers[key] = value }
         var raw = HLSProxyHTTPResponse(statusLine: built.statusLine, headers: headers).headerData
         raw.append(responseBody)
-        queue.async { [raw] in
-            connection.send(content: raw, completion: .contentProcessed { _ in
+        queue.async { [weak self, raw, remainder] in
+            guard let self, !self.isClosed else {
                 connection.cancel()
+                return
+            }
+            connection.send(content: raw, completion: .contentProcessed { [weak self] error in
+                guard let self, error == nil, !closesConnection, !self.isClosed else {
+                    connection.cancel()
+                    return
+                }
+                if !remainder.isEmpty {
+                    self.processBufferedRequests(in: remainder, isComplete: false, on: connection)
+                } else {
+                    self.receiveRequest(from: connection, accumulatedData: Data())
+                }
             })
         }
     }

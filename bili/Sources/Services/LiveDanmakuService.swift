@@ -664,6 +664,8 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
     private let onDiagnosticBatch: DiagnosticBatchHandler?
     private let logger = Logger(subsystem: "cc.bili", category: "LiveDanmaku")
     private let stateQueue = DispatchQueue(label: "cc.bili.live-danmaku.state")
+    private let verboseDiagnosticsLock = OSAllocatedUnfairLock(initialState: false)
+    private let reportedPhaseLock = OSAllocatedUnfairLock<LiveDanmakuDiagnosticPhase>(initialState: .idle)
     private var activeTransport: (any LiveDanmakuTransport)?
     private var heartbeatTask, receiveTask, reconnectTask: Task<Void, Never>?
     private var isStopped = false
@@ -692,6 +694,9 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
         // The final reference may be released by a stateQueue callback.
         stopWithExclusiveAccess()
         session.invalidateAndCancel()
+    }
+    func setVerboseDiagnosticsEnabled(_ enabled: Bool) {
+        verboseDiagnosticsLock.withLock { $0 = enabled }
     }
     func start() {
         stateQueue.async { [weak self] in
@@ -749,8 +754,44 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
         }
     }
     private func emitDiagnostic(_ event: LiveDanmakuDiagnosticEvent) {
+        reportedPhaseLock.withLock { phase in
+            phase = Self.nextDiagnosticPhase(after: event, current: phase)
+        }
         guard let onDiagnosticBatch else { return }
         Task { @MainActor in onDiagnosticBatch([event]) }
+    }
+    private static func nextDiagnosticPhase(
+        after event: LiveDanmakuDiagnosticEvent, current: LiveDanmakuDiagnosticPhase
+    ) -> LiveDanmakuDiagnosticPhase {
+        switch event {
+        case .serviceStarted, .configRequestStarted: return .fetchingConfig
+        case .configLoaded, .endpointAttempt: return .connecting
+        case .webSocketResumed, .authSent: return .authenticating
+        case .heartbeatStarted: return .waitingForPackets
+        case .messageReceived: return current == .rendering ? .rendering : .receiving
+        case .authReply: return current == .rendering ? .rendering : .waitingForPackets
+        case .itemsDelivered: return .rendering
+        case .reconnectScheduled: return .reconnecting
+        case .stopped: return .stopped
+        case .historyLoaded, .historyFailed, .endpointFailed, .danmakuParsed, .danmakuParsedBatch, .renderState:
+            return current
+        }
+    }
+    static func shouldEmitFrameDiagnostics(
+        currentPhase: LiveDanmakuDiagnosticPhase,
+        sawAuthReply: Bool,
+        hasItems: Bool,
+        isVerboseDiagnosticsEnabled: Bool
+    ) -> (shouldEmit: Bool, nextPhase: LiveDanmakuDiagnosticPhase) {
+        var nextPhase = currentPhase == .rendering ? .rendering : LiveDanmakuDiagnosticPhase.receiving
+        if sawAuthReply, nextPhase != .rendering {
+            nextPhase = .waitingForPackets
+        }
+        if hasItems {
+            nextPhase = .rendering
+        }
+        let phaseChanged = nextPhase != currentPhase
+        return (shouldEmit: isVerboseDiagnosticsEnabled || phaseChanged, nextPhase: nextPhase)
     }
     private func setActiveTransport(_ transport: any LiveDanmakuTransport) async -> Bool {
         await withCheckedContinuation { continuation in
@@ -961,10 +1002,25 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
                 stateQueue.async { [weak self] in self?.reconnectAttempt = 0 }
             }
             let result = Self.parseItems(from: data, roomID: roomID, startDate: startDate)
-            let batchEvents = Self.makeFrameDiagnosticEvents(for: result)
             let items = result.items
-            if onDiagnosticBatch != nil || !items.isEmpty {
-                let diagBatch = onDiagnosticBatch
+            let isVerboseDiagnostics = verboseDiagnosticsLock.withLock { $0 }
+            let shouldEmitDiagnostics: Bool
+            if onDiagnosticBatch != nil {
+                shouldEmitDiagnostics = reportedPhaseLock.withLock { phase in
+                    let decision = Self.shouldEmitFrameDiagnostics(
+                        currentPhase: phase,
+                        sawAuthReply: result.sawAuthReply,
+                        hasItems: !items.isEmpty,
+                        isVerboseDiagnosticsEnabled: isVerboseDiagnostics)
+                    phase = decision.nextPhase
+                    return decision.shouldEmit
+                }
+            } else {
+                shouldEmitDiagnostics = false
+            }
+            if shouldEmitDiagnostics || !items.isEmpty {
+                let batchEvents = shouldEmitDiagnostics ? Self.makeFrameDiagnosticEvents(for: result) : []
+                let diagBatch = shouldEmitDiagnostics ? onDiagnosticBatch : nil
                 let itemsHandler = onItems
                 await MainActor.run {
                     if let diagBatch, !batchEvents.isEmpty { diagBatch(batchEvents) }

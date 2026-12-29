@@ -359,7 +359,14 @@ enum DanmakuSharedTextGlyphCache {
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil
         ) { _ in removeAll() }
     }()
-    private nonisolated static let generationLock = OSAllocatedUnfairLock(initialState: UInt64(0))
+    private nonisolated struct PrewarmWorkerState {
+        var pendingJobs: [DanmakuPrewarmRawJob] = []
+        var pendingKeys: Set<String> = []
+        var isWorkerRunning = false
+        var generation: UInt64 = 0
+    }
+    private nonisolated static let prewarmState = OSAllocatedUnfairLock(initialState: PrewarmWorkerState())
+    private nonisolated static let maxPendingPrewarmJobs = 64
     nonisolated static func object(forKey key: NSString) -> DanmakuSyncCachedText? {
         cache.object(forKey: key)
     }
@@ -369,18 +376,36 @@ enum DanmakuSharedTextGlyphCache {
         cache.setObject(value, forKey: key, cost: cost)
     }
     nonisolated static func removeAll() {
-        generationLock.withLock { $0 &+= 1 }
+        prewarmState.withLock { state in
+            state.generation &+= 1
+            state.pendingJobs.removeAll(keepingCapacity: false)
+            state.pendingKeys.removeAll(keepingCapacity: false)
+        }
         cache.removeAllObjects()
     }
     nonisolated static func cachedGlyphDimensionsForTesting(forKey key: String) -> (pixelWidth: Int, pixelHeight: Int, size: CGSize)? {
         guard let entry = cache.object(forKey: key as NSString) else { return nil }
         return (entry.image.width, entry.image.height, entry.size)
     }
-    @MainActor static func prewarmPlainLiveItems(_ items: [DanmakuItem], settings: DanmakuSettings) {
+    @MainActor static func prewarmPlainLiveItems(
+        _ items: [DanmakuItem],
+        settings: DanmakuSettings,
+        viewportWidth: CGFloat? = nil,
+        scale: CGFloat? = nil,
+        usesSingleStroke: Bool? = nil,
+        isPowerConstrained: Bool? = nil
+    ) {
         guard !items.isEmpty else { return }
+        let env = PlaybackEnvironment.current
+        let resolvedPowerConstrained = isPowerConstrained ?? (env.isLowPowerModeEnabled || env.isThermallyConstrained)
+        guard !resolvedPowerConstrained else { return }
+        let resolvedUsesSingleStroke = usesSingleStroke ?? DanmakuGlyphRasterPolicy.usesSimplifiedSingleStroke(
+            isPowerConstrained: resolvedPowerConstrained, isLoadShedding: false)
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        let viewportWidth = max(scene?.screen.bounds.width ?? 430, 1)
-        let scale = max(scene?.screen.scale ?? 3, 1)
+        let resolvedViewportWidth = max(
+            viewportWidth.flatMap { $0.isFinite && $0 > 1 ? $0 : nil } ?? scene?.screen.bounds.width ?? 430, 1)
+        let resolvedScale = max(
+            scale.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? scene?.screen.scale ?? 3, 1)
         let normalized = settings.normalized
         var jobs: [DanmakuPrewarmRawJob] = []
         jobs.reserveCapacity(min(items.count, 32))
@@ -389,29 +414,60 @@ enum DanmakuSharedTextGlyphCache {
             if jobs.count >= 32 { break }
             guard item.inlineEmotes.isEmpty, DanmakuRenderPolicy.supports(item, settings: normalized) else { continue }
             let key = DanmakuSynchronizedLayerView.cacheKey(
-                for: item, viewportWidth: viewportWidth, settings: normalized, scale: scale)
+                for: item, viewportWidth: resolvedViewportWidth, settings: normalized,
+                scale: resolvedScale, usesSingleStroke: resolvedUsesSingleStroke)
             guard seenKeys.insert(key).inserted, cache.object(forKey: key as NSString) == nil else { continue }
             jobs.append(DanmakuPrewarmRawJob(
-                key: key, item: item, viewportWidth: viewportWidth,
+                key: key, item: item, viewportWidth: resolvedViewportWidth,
                 fontWeight: normalized.danmakuKit.fontWeight, fontScale: normalized.danmakuKit.fontScale,
-                scale: scale, usesSingleStroke: false, emotes: [:]))
+                scale: resolvedScale, usesSingleStroke: resolvedUsesSingleStroke, emotes: [:]))
         }
         guard !jobs.isEmpty else { return }
         _ = lifecycleRegistration
-        let capturedGeneration = generationLock.withLock { $0 }
-        Task.detached(priority: .userInitiated) {
+        let shouldStartWorker: Bool = prewarmState.withLock { state in
             for job in jobs {
-                guard generationLock.withLock({ $0 == capturedGeneration }) else { return }
-                let nsKey = job.key as NSString
-                if cache.object(forKey: nsKey) != nil { continue }
-                let built = DanmakuSynchronizedLayerView.buildTextGlyph(
-                    item: job.item, viewportWidth: job.viewportWidth, fontWeight: job.fontWeight,
-                    fontScale: job.fontScale, scale: job.scale, cachedEmotes: [:])
-                guard generationLock.withLock({ $0 == capturedGeneration }) else { return }
-                setObject(
-                    built.cached, forKey: nsKey,
-                    cost: built.cached.image.bytesPerRow * built.cached.image.height)
+                guard state.pendingKeys.insert(job.key).inserted else { continue }
+                state.pendingJobs.append(job)
             }
+            if state.pendingJobs.count > maxPendingPrewarmJobs {
+                let overflow = state.pendingJobs.count - maxPendingPrewarmJobs
+                for dropped in state.pendingJobs.prefix(overflow) {
+                    state.pendingKeys.remove(dropped.key)
+                }
+                state.pendingJobs.removeFirst(overflow)
+            }
+            guard !state.isWorkerRunning, !state.pendingJobs.isEmpty else { return false }
+            state.isWorkerRunning = true
+            return true
+        }
+        guard shouldStartWorker else { return }
+        Task.detached(priority: .utility) {
+            drainPrewarmQueue()
+        }
+    }
+    private nonisolated static func drainPrewarmQueue() {
+        while true {
+            let next: (job: DanmakuPrewarmRawJob, generation: UInt64)? = prewarmState.withLock { state in
+                guard !state.pendingJobs.isEmpty else {
+                    state.isWorkerRunning = false
+                    return nil
+                }
+                let job = state.pendingJobs.removeFirst()
+                state.pendingKeys.remove(job.key)
+                return (job, state.generation)
+            }
+            guard let (job, capturedGeneration) = next else { return }
+            let nsKey = job.key as NSString
+            if cache.object(forKey: nsKey) != nil { continue }
+            let built = DanmakuSynchronizedLayerView.buildTextGlyph(
+                item: job.item, viewportWidth: job.viewportWidth, fontWeight: job.fontWeight,
+                fontScale: job.fontScale, scale: job.scale, cachedEmotes: [:],
+                usesSingleStroke: job.usesSingleStroke)
+            let stillValid = prewarmState.withLock { $0.generation == capturedGeneration }
+            guard stillValid else { continue }
+            setObject(
+                built.cached, forKey: nsKey,
+                cost: built.cached.image.bytesPerRow * built.cached.image.height)
         }
     }
 }

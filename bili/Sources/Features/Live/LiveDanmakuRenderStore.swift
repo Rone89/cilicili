@@ -3,9 +3,11 @@ import Foundation
 import SwiftUI
 
 @MainActor final class LiveDanmakuRenderStore: ObservableObject {
+    static let maxDisplayedChatItemCount = 120
     private(set) var items: [DanmakuItem] = []
     @Published private(set) var itemsRevision = 0
     private(set) var chatItems: [DanmakuItem] = []
+    private(set) var displayedChatItems: [DanmakuItem] = []
     @Published private(set) var chatItemsRevision = 0
     @Published private(set) var playbackTime: TimeInterval = 0
     @Published private(set) var isEnabled: Bool
@@ -14,6 +16,8 @@ import SwiftUI
     @Published private(set) var connectionError: String?
     @Published private(set) var isLoadingHistory = false
     @Published private(set) var historyError: String?
+    private(set) var prewarmViewportWidth: CGFloat = 0
+    private(set) var prewarmDisplayScale: CGFloat = 0
     private var pendingLiveItems = [DanmakuItem]()
     private var pendingLiveItemsRetainingLimit = 240
     private var pendingLiveItemsFlushTask: Task<Void, Never>?
@@ -38,6 +42,10 @@ import SwiftUI
     func updateSettings(_ settings: DanmakuSettings) {
         let normalized = settings.normalized
         if self.settings != normalized { self.settings = normalized }
+    }
+    func updateRenderViewport(width: CGFloat, scale: CGFloat = 0) {
+        if width.isFinite, width > 1 { prewarmViewportWidth = width }
+        if scale.isFinite, scale > 0 { prewarmDisplayScale = scale }
     }
     func updateConnectionState(phase: LiveDanmakuDiagnosticPhase, error: String?) {
         guard connectionPhase != phase || connectionError != error else { return }
@@ -80,7 +88,21 @@ import SwiftUI
     }
     func appendItems(_ newItems: [DanmakuItem], retainingLimit limit: Int) {
         guard !newItems.isEmpty else { return }
-        if isEnabled { DanmakuSharedTextGlyphCache.prewarmPlainLiveItems(newItems, settings: settings) }
+        if isEnabled {
+            let env = PlaybackEnvironment.current
+            let isPowerConstrained = env.isLowPowerModeEnabled || env.isThermallyConstrained
+            if !isPowerConstrained {
+                let usesSingleStroke = DanmakuGlyphRasterPolicy.usesSimplifiedSingleStroke(
+                    isPowerConstrained: isPowerConstrained, isLoadShedding: false)
+                DanmakuSharedTextGlyphCache.prewarmPlainLiveItems(
+                    newItems,
+                    settings: settings,
+                    viewportWidth: prewarmViewportWidth > 1 ? prewarmViewportWidth : nil,
+                    scale: prewarmDisplayScale > 0 ? prewarmDisplayScale : nil,
+                    usesSingleStroke: usesSingleStroke,
+                    isPowerConstrained: isPowerConstrained)
+            }
+        }
         let limit = max(0, limit)
         pendingLiveItemsRetainingLimit = limit
         pendingLiveItems.append(contentsOf: newItems.suffix(limit))
@@ -102,6 +124,7 @@ import SwiftUI
         if chatItems.count > pendingLiveItemsRetainingLimit {
             chatItems.removeFirst(chatItems.count - pendingLiveItemsRetainingLimit)
         }
+        rebuildDisplayedChatItems()
         chatItemsRevision &+= 1
     }
     private func schedulePendingLiveItemsFlush() {
@@ -134,7 +157,11 @@ import SwiftUI
         guard !uniqueItems.isEmpty else { return }
         chatItems.insert(contentsOf: uniqueItems, at: 0)
         if chatItems.count > limit { chatItems.removeLast(chatItems.count - limit) }
+        rebuildDisplayedChatItems()
         chatItemsRevision &+= 1
+    }
+    private func rebuildDisplayedChatItems() {
+        displayedChatItems = Array(chatItems.suffix(Self.maxDisplayedChatItemCount).reversed())
     }
     private func flushDeferredHistoryItems() {
         guard !defersRenderedUpdates, !deferredHistoryItems.isEmpty else { return }
@@ -157,6 +184,7 @@ import SwiftUI
         deferredHistoryItems.removeAll(keepingCapacity: true)
         if !chatItems.isEmpty {
             chatItems.removeAll()
+            displayedChatItems.removeAll()
             chatItemsRevision &+= 1
         }
     }
