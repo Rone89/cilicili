@@ -1,6 +1,7 @@
 import Combine
 import CoreFoundation
 import Foundation
+import Observation
 import Security
 import SwiftUI
 import UIKit
@@ -121,32 +122,60 @@ enum KeychainError: LocalizedError {
     }
 }
 
+@MainActor private final class RuntimeSettingsObservationRelay {
+    var onInvalidated: (@MainActor (UInt64) -> Void)?
+    nonisolated func dispatch(token: UInt64) {
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                self?.onInvalidated?(token)
+            }
+        }
+    }
+}
+
 @dynamicMemberLookup
 @MainActor class RuntimeSettingsObserver<Snapshot: Equatable>: ObservableObject {
     @Published fileprivate(set) var snapshot: Snapshot
     fileprivate weak var libraryStore: LibraryStore?
     var isBound: Bool { libraryStore != nil }
-    private var cancellable: AnyCancellable?
+    private(set) var snapshotBuildCount = 0
+    private var observationToken: UInt64 = 0
+    private let observationRelay = RuntimeSettingsObservationRelay()
     private let buildSnapshot: @MainActor (LibraryStore) -> Snapshot
     fileprivate init(initial: Snapshot, buildSnapshot: @escaping @MainActor (LibraryStore) -> Snapshot) {
         self.snapshot = initial
         self.buildSnapshot = buildSnapshot
+        self.observationRelay.onInvalidated = { [weak self] expectedToken in
+            self?.handleTrackedInvalidation(expectedToken: expectedToken)
+        }
     }
     subscript<T>(dynamicMember keyPath: KeyPath<Snapshot, T>) -> T { snapshot[keyPath: keyPath] }
     func bind(_ libraryStore: LibraryStore) {
-        guard self.libraryStore !== libraryStore else {
-            refresh()
-            return
+        if self.libraryStore !== libraryStore {
+            self.libraryStore = libraryStore
         }
-        self.libraryStore = libraryStore
         refresh()
-        cancellable = libraryStore.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.refresh(
-            ) } }
     }
     fileprivate func refresh() {
-        guard let libraryStore else { return }
-        let next = buildSnapshot(libraryStore)
+        guard libraryStore != nil else { return }
+        observationToken &+= 1
+        refreshAndTrack(expectedToken: observationToken)
+    }
+    private func refreshAndTrack(expectedToken: UInt64) {
+        guard observationToken == expectedToken, let libraryStore else { return }
+        let relay = observationRelay
+        let next = withObservationTracking {
+            snapshotBuildCount &+= 1
+            return buildSnapshot(libraryStore)
+        } onChange: { [weak relay] in
+            relay?.dispatch(token: expectedToken)
+        }
         if next != snapshot { snapshot = next }
+    }
+    private func handleTrackedInvalidation(expectedToken: UInt64) {
+        guard observationToken == expectedToken else { return }
+        observationToken &+= 1
+        refreshAndTrack(expectedToken: observationToken)
     }
 }
 
@@ -311,7 +340,8 @@ struct VideoDetailRuntimeSettingsSnapshot: Equatable {
 @MainActor final class VideoDetailRuntimeSettingsStore: RuntimeSettingsObserver<VideoDetailRuntimeSettingsSnapshot> {
     init() {
         super.init(initial: VideoDetailRuntimeSettingsSnapshot()) { store in
-            VideoDetailRuntimeSettingsSnapshot(playerPerformanceOverlayEnabled: store.playerPerformanceOverlayEnabled,
+            _ = store.playbackCDNProbeSnapshot
+            return VideoDetailRuntimeSettingsSnapshot(playerPerformanceOverlayEnabled: store.playerPerformanceOverlayEnabled,
                 videoRotationFrameReportOverlayEnabled: store.videoRotationFrameReportOverlayEnabled,
                 pictureInPictureEnabled: store.pictureInPictureEnabled,
                 autoPictureInPictureOnExitEnabled: store.autoPictureInPictureOnExitEnabled,

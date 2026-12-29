@@ -433,14 +433,30 @@ extension BiliAPIClient: SearchAPIProviding {}
 
 @MainActor final class SearchViewModelHolder: ObservableObject {
     @Published var viewModel: SearchViewModel?
-    private var observation: RenderSnapshotObserver<SearchRenderSnapshot>?
+    @Published private(set) var searchPrompt = "搜索"
+    private let querySubject = PassthroughSubject<String, Never>()
+    private var scopeCancellable: AnyCancellable?
+    private var queryCancellable: AnyCancellable?
+
+    var queryUpdates: AnyPublisher<String, Never> {
+        querySubject.eraseToAnyPublisher()
+    }
+
     func configure(api: BiliAPIClient) {
         guard viewModel == nil else { return }
         let viewModel = SearchViewModel(api: api)
         self.viewModel = viewModel
-        observation = RenderSnapshotObserver(viewModel, snapshot: SearchRenderSnapshot.init) { [weak self] source in
-            guard let self, self.viewModel === source else { return }
-            self.objectWillChange.send()
+        searchPrompt = viewModel.searchPrompt
+        scopeCancellable = viewModel.$selectedScope.removeDuplicates().dropFirst().sink { [weak self, weak viewModel] _ in
+            guard let self, let viewModel, self.viewModel === viewModel else { return }
+            let nextPrompt = viewModel.searchPrompt
+            if self.searchPrompt != nextPrompt {
+                self.searchPrompt = nextPrompt
+            }
+        }
+        queryCancellable = viewModel.$query.removeDuplicates().dropFirst().sink { [weak self, weak viewModel] query in
+            guard let self, let viewModel, self.viewModel === viewModel else { return }
+            self.querySubject.send(query)
         }
     }
 }
@@ -450,34 +466,6 @@ extension BiliAPIClient: SearchAPIProviding {}
     @Published var isSearchFocused = false
     var usesKeyboardControls: Bool { isSearchFocused }
     func attach(_ viewModel: SearchViewModel) { if self.viewModel !== viewModel { self.viewModel = viewModel } }
-}
-
-private struct SearchRenderSnapshot: Equatable {
-    let query: String
-    let showsDiscovery: Bool
-    let selectedScope: SearchScope
-    let selectedOrder: SearchSortOrder
-    let state, hotSearchState: LoadingState
-    let hotSearchCount, hotSearchRevision, suggestionCount, suggestionRevision, resultCount, resultRevision: Int
-    let firstResultID, lastResultID: String?
-    let searchHistory: [String]
-    init(_ vm: SearchViewModel) {
-        query = vm.query
-        showsDiscovery = vm.showsDiscovery
-        selectedScope = vm.selectedScope
-        selectedOrder = vm.selectedOrder
-        state = vm.state
-        hotSearchState = vm.hotSearchState
-        hotSearchCount = vm.hotSearches.count
-        hotSearchRevision = vm.hotSearchesRevision
-        suggestionCount = vm.suggestions.count
-        suggestionRevision = vm.suggestionsRevision
-        resultCount = vm.results.count
-        resultRevision = vm.resultsRevision
-        firstResultID = vm.results.first?.id
-        lastResultID = vm.results.last?.id
-        searchHistory = vm.searchHistory
-    }
 }
 
 enum SearchSuggestionHighlightFormatter {

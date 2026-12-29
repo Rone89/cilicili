@@ -105,12 +105,49 @@ private enum LoginSheet: Identifiable, Hashable {
     var id: Self { self }
 }
 
+@MainActor final class MineUnreadBadgeStore: ObservableObject {
+    @Published private(set) var totalUnreadMessageCount = 0
+
+    fileprivate func update(_ count: Int) {
+        guard totalUnreadMessageCount != count else { return }
+        totalUnreadMessageCount = count
+    }
+}
+
 @MainActor final class MineViewModelHolder: ObservableObject {
     @Published var viewModel: MineViewModel?
-    @Published var accountMessageViewModel: AccountMessageCenterViewModel?
+    var accountMessageViewModel: AccountMessageCenterViewModel? {
+        willSet {
+            guard newValue !== accountMessageViewModel, notifiesOnAccountMessageViewModelAssignment else { return }
+            objectWillChange.send()
+        }
+        didSet {
+            guard oldValue !== accountMessageViewModel else { return }
+            bindAccountMessageUnread(accountMessageViewModel)
+        }
+    }
     @Published private(set) var totalUnreadMessageCount = 0
+    let unreadBadgeStore = MineUnreadBadgeStore()
+    private var notifiesOnAccountMessageViewModelAssignment = true
     private var messageUnreadCancellable: AnyCancellable?
     private var observation: RenderSnapshotObserver<MineRenderSnapshot>?
+
+    @discardableResult
+    func ensureAccountMessageViewModel(
+        sessionStore: SessionStore,
+        accountMessageService: AccountMessageService,
+        notifyObservers: Bool = true
+    ) -> AccountMessageCenterViewModel {
+        if let existing = accountMessageViewModel { return existing }
+        let messageViewModel = AccountMessageCenterViewModel(
+            service: accountMessageService, sessionStore: sessionStore)
+        let previousNotify = notifiesOnAccountMessageViewModelAssignment
+        notifiesOnAccountMessageViewModelAssignment = notifyObservers
+        accountMessageViewModel = messageViewModel
+        notifiesOnAccountMessageViewModelAssignment = previousNotify
+        return messageViewModel
+    }
+
     func configure(api: BiliAPIClient, sessionStore: SessionStore, accountMessageService: AccountMessageService) {
         if viewModel == nil {
             let viewModel = MineViewModel(api: api, sessionStore: sessionStore)
@@ -120,16 +157,31 @@ private enum LoginSheet: Identifiable, Hashable {
                 self.objectWillChange.send()
             }
         }
-        if accountMessageViewModel == nil {
-            let messageViewModel = AccountMessageCenterViewModel(
-                service: accountMessageService, sessionStore: sessionStore)
-            accountMessageViewModel = messageViewModel
-            totalUnreadMessageCount = messageViewModel.unreadSummary.total + messageViewModel.privateMessageUnreadCount
-            messageUnreadCancellable = Publishers.CombineLatest(
-                messageViewModel.$unreadSummary, messageViewModel.$privateMessageUnreadCount
-            ).map { $0.total + $1 }.removeDuplicates().sink { [weak self] count in
-                self?.totalUnreadMessageCount = count
-            }
+        _ = ensureAccountMessageViewModel(
+            sessionStore: sessionStore, accountMessageService: accountMessageService)
+    }
+
+    private func bindAccountMessageUnread(_ messageViewModel: AccountMessageCenterViewModel?) {
+        messageUnreadCancellable?.cancel()
+        messageUnreadCancellable = nil
+        guard let messageViewModel else {
+            updateTotalUnreadCount(0, notifyHolder: notifiesOnAccountMessageViewModelAssignment)
+            return
+        }
+        let initialCount = messageViewModel.unreadSummary.total + messageViewModel.privateMessageUnreadCount
+        updateTotalUnreadCount(initialCount, notifyHolder: notifiesOnAccountMessageViewModelAssignment)
+        messageUnreadCancellable = Publishers.CombineLatest(
+            messageViewModel.$unreadSummary, messageViewModel.$privateMessageUnreadCount
+        ).map { $0.total + $1 }.removeDuplicates().sink { [weak self] count in
+            self?.updateTotalUnreadCount(count, notifyHolder: true)
+        }
+    }
+
+    private func updateTotalUnreadCount(_ count: Int, notifyHolder: Bool) {
+        unreadBadgeStore.update(count)
+        guard totalUnreadMessageCount != count else { return }
+        if notifyHolder {
+            totalUnreadMessageCount = count
         }
     }
 }

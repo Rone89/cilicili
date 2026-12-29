@@ -84,6 +84,21 @@ enum AppThemeTintColor {
             filledSurfaceHighContrastHex: "#A65300", softChipLightTextHex: "#8C4500"),
     ]
     nonisolated static let toneHexes = tonePresets.map(\.hex)
+    nonisolated private struct ColorCache: Sendable {
+        var uiColors: [String: UIColor] = [:]
+        var colors: [String: Color] = [:]
+        var filledSurfaceUIColors: [String: UIColor] = [:]
+        var filledSurfaceColors: [String: Color] = [:]
+        var softBadgeTextUIColors: [String: UIColor] = [:]
+        var softBadgeTextColors: [String: Color] = [:]
+        var swatchCheckmarkUIColors: [String: UIColor] = [:]
+        var swatchCheckmarkColors: [String: Color] = [:]
+    }
+
+    nonisolated private static let maxCustomCacheEntries = 128
+    nonisolated private static let presetHexSet: Set<String> = Set(tonePresets.map(\.hex))
+    nonisolated private static let colorCache = OSAllocatedUnfairLock(initialState: ColorCache())
+
     nonisolated static let liveSenderTealUI = UIColor { traits in
         let isHigh = traits.accessibilityContrast == .high
         if traits.userInterfaceStyle == .dark {
@@ -91,7 +106,12 @@ enum AppThemeTintColor {
         }
         return staticUIColor(hex: isHigh ? "#004F5A" : "#006A78")
     }
-    static var liveSenderTeal: Color { Color(uiColor: liveSenderTealUI) }
+    nonisolated static let liveSenderTeal = Color(uiColor: liveSenderTealUI)
+
+    nonisolated private static func pruneNonPresetEntriesIfNeeded<Value>(_ dictionary: inout [String: Value]) {
+        guard dictionary.count >= maxCustomCacheEntries else { return }
+        dictionary = dictionary.filter { presetHexSet.contains($0.key) }
+    }
 
     nonisolated static func preset(for hex: String) -> TonePreset? {
         guard let normalized = normalizedHex(hex) else { return nil }
@@ -110,7 +130,19 @@ enum AppThemeTintColor {
         return "#\(trimmed.uppercased())"
     }
 
-    static func color(for hex: String) -> Color { Color(uiColor: uiColor(for: hex)) }
+    nonisolated static func color(for hex: String) -> Color {
+        let normalized = normalizedHex(hex) ?? defaultHex
+        if let cached = colorCache.withLock({ $0.colors[normalized] }) {
+            return cached
+        }
+        let created = Color(uiColor: uiColor(for: normalized))
+        return colorCache.withLock { cache in
+            if let existing = cache.colors[normalized] { return existing }
+            pruneNonPresetEntriesIfNeeded(&cache.colors)
+            cache.colors[normalized] = created
+            return created
+        }
+    }
 
     nonisolated static func relativeLuminance(of color: UIColor) -> CGFloat {
         var r: CGFloat = 0
@@ -124,45 +156,92 @@ enum AppThemeTintColor {
         return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b)
     }
 
-    static func swatchCheckmarkUIColor(for hex: String) -> UIColor {
-        let base = uiColor(for: hex)
-        return UIColor { traits in
+    nonisolated static func swatchCheckmarkUIColor(for hex: String) -> UIColor {
+        let normalized = normalizedHex(hex) ?? defaultHex
+        if let cached = colorCache.withLock({ $0.swatchCheckmarkUIColors[normalized] }) {
+            return cached
+        }
+        let base = uiColor(for: normalized)
+        let created = UIColor { traits in
             let resolved = base.resolvedColor(with: traits)
             return relativeLuminance(of: resolved) > 0.45 ? .black : .white
         }
+        return colorCache.withLock { cache in
+            if let existing = cache.swatchCheckmarkUIColors[normalized] { return existing }
+            pruneNonPresetEntriesIfNeeded(&cache.swatchCheckmarkUIColors)
+            cache.swatchCheckmarkUIColors[normalized] = created
+            return created
+        }
     }
 
-    static func swatchCheckmarkColor(for hex: String) -> Color {
-        Color(uiColor: swatchCheckmarkUIColor(for: hex))
-    }
-
-    static func uiColor(for hex: String) -> UIColor {
+    nonisolated static func swatchCheckmarkColor(for hex: String) -> Color {
         let normalized = normalizedHex(hex) ?? defaultHex
+        if let cached = colorCache.withLock({ $0.swatchCheckmarkColors[normalized] }) {
+            return cached
+        }
+        let created = Color(uiColor: swatchCheckmarkUIColor(for: normalized))
+        return colorCache.withLock { cache in
+            if let existing = cache.swatchCheckmarkColors[normalized] { return existing }
+            pruneNonPresetEntriesIfNeeded(&cache.swatchCheckmarkColors)
+            cache.swatchCheckmarkColors[normalized] = created
+            return created
+        }
+    }
+
+    nonisolated static func uiColor(for hex: String) -> UIColor {
+        let normalized = normalizedHex(hex) ?? defaultHex
+        if let cached = colorCache.withLock({ $0.uiColors[normalized] }) {
+            return cached
+        }
+        let created: UIColor
         if let preset = preset(for: normalized) {
-            return UIColor { traits in
+            created = UIColor { traits in
                 let isHigh = traits.accessibilityContrast == .high
                 if traits.userInterfaceStyle == .dark {
                     return staticUIColor(hex: isHigh ? preset.darkHighContrastHex : preset.darkHex)
                 }
                 return staticUIColor(hex: isHigh ? preset.lightHighContrastHex : preset.lightHex)
             }
-        }
-        let base = staticUIColor(hex: normalized)
-        return UIColor { traits in
-            let isHigh = traits.accessibilityContrast == .high
-            if traits.userInterfaceStyle == .dark {
-                return calibratedColor(base, against: staticUIColor(hex: "#1C1C1E"), minimumRatio: isHigh ? 6.5 : 4.8, lighten: true)
+        } else {
+            let base = staticUIColor(hex: normalized)
+            created = UIColor { traits in
+                let isHigh = traits.accessibilityContrast == .high
+                if traits.userInterfaceStyle == .dark {
+                    return calibratedColor(base, against: staticUIColor(hex: "#1C1C1E"), minimumRatio: isHigh ? 6.5 : 4.8, lighten: true)
+                }
+                return calibratedColor(base, against: staticUIColor(hex: "#F2F2F7"), minimumRatio: isHigh ? 4.8 : 3.2, lighten: false)
             }
-            return calibratedColor(base, against: staticUIColor(hex: "#F2F2F7"), minimumRatio: isHigh ? 4.8 : 3.2, lighten: false)
+        }
+        return colorCache.withLock { cache in
+            if let existing = cache.uiColors[normalized] { return existing }
+            pruneNonPresetEntriesIfNeeded(&cache.uiColors)
+            cache.uiColors[normalized] = created
+            return created
         }
     }
 
-    static func filledSurfaceColor(for hex: String) -> Color { Color(uiColor: filledSurfaceUIColor(for: hex)) }
-
-    static func filledSurfaceUIColor(for hex: String) -> UIColor {
+    nonisolated static func filledSurfaceColor(for hex: String) -> Color {
         let normalized = normalizedHex(hex) ?? defaultHex
+        if let cached = colorCache.withLock({ $0.filledSurfaceColors[normalized] }) {
+            return cached
+        }
+        let created = Color(uiColor: filledSurfaceUIColor(for: normalized))
+        return colorCache.withLock { cache in
+            if let existing = cache.filledSurfaceColors[normalized] { return existing }
+            pruneNonPresetEntriesIfNeeded(&cache.filledSurfaceColors)
+            cache.filledSurfaceColors[normalized] = created
+            return created
+        }
+    }
+
+    nonisolated static func filledSurfaceUIColor(for hex: String) -> UIColor {
+        let normalized = normalizedHex(hex) ?? defaultHex
+        if let cached = colorCache.withLock({ $0.filledSurfaceUIColors[normalized] }) {
+            return cached
+        }
+        let created: UIColor
         if let preset = preset(for: normalized) {
-            return UIColor { traits in
+            created = UIColor { traits in
                 if traits.accessibilityContrast == .high {
                     return staticUIColor(hex: preset.filledSurfaceHighContrastHex)
                 }
@@ -171,28 +250,58 @@ enum AppThemeTintColor {
                 }
                 return staticUIColor(hex: preset.filledSurfaceHex)
             }
+        } else {
+            let base = staticUIColor(hex: normalized)
+            created = UIColor { traits in
+                let isHigh = traits.accessibilityContrast == .high
+                return calibratedColor(base, against: .white, minimumRatio: isHigh ? 5.2 : 3.5, lighten: false)
+            }
         }
-        let base = staticUIColor(hex: normalized)
-        return UIColor { traits in
-            let isHigh = traits.accessibilityContrast == .high
-            return calibratedColor(base, against: .white, minimumRatio: isHigh ? 5.2 : 3.5, lighten: false)
+        return colorCache.withLock { cache in
+            if let existing = cache.filledSurfaceUIColors[normalized] { return existing }
+            pruneNonPresetEntriesIfNeeded(&cache.filledSurfaceUIColors)
+            cache.filledSurfaceUIColors[normalized] = created
+            return created
         }
     }
 
-    static func softBadgeTextColor(for hex: String) -> Color { Color(uiColor: softBadgeTextUIColor(for: hex)) }
-
-    static func softBadgeTextUIColor(for hex: String) -> UIColor {
+    nonisolated static func softBadgeTextColor(for hex: String) -> Color {
         let normalized = normalizedHex(hex) ?? defaultHex
+        if let cached = colorCache.withLock({ $0.softBadgeTextColors[normalized] }) {
+            return cached
+        }
+        let created = Color(uiColor: softBadgeTextUIColor(for: normalized))
+        return colorCache.withLock { cache in
+            if let existing = cache.softBadgeTextColors[normalized] { return existing }
+            pruneNonPresetEntriesIfNeeded(&cache.softBadgeTextColors)
+            cache.softBadgeTextColors[normalized] = created
+            return created
+        }
+    }
+
+    nonisolated static func softBadgeTextUIColor(for hex: String) -> UIColor {
+        let normalized = normalizedHex(hex) ?? defaultHex
+        if let cached = colorCache.withLock({ $0.softBadgeTextUIColors[normalized] }) {
+            return cached
+        }
+        let created: UIColor
         if let preset = preset(for: normalized) {
-            return UIColor { traits in
+            created = UIColor { traits in
                 let isHigh = traits.accessibilityContrast == .high
                 if traits.userInterfaceStyle == .dark {
                     return staticUIColor(hex: isHigh ? preset.darkHighContrastHex : preset.darkHex)
                 }
                 return staticUIColor(hex: isHigh ? preset.lightHighContrastHex : preset.softChipLightTextHex)
             }
+        } else {
+            created = uiColor(for: normalized)
         }
-        return uiColor(for: normalized)
+        return colorCache.withLock { cache in
+            if let existing = cache.softBadgeTextUIColors[normalized] { return existing }
+            pruneNonPresetEntriesIfNeeded(&cache.softBadgeTextUIColors)
+            cache.softBadgeTextUIColors[normalized] = created
+            return created
+        }
     }
 
     static func hexString(from color: Color) -> String? {

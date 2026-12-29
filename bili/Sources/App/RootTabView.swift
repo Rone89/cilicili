@@ -90,6 +90,29 @@ private struct RootSystemAppearanceObserver: UIViewRepresentable {
     }
 }
 
+@MainActor private final class RootTabViewModelCache: ObservableObject {
+    private(set) var existingHomeViewModel: HomeViewModel?
+    let mine = MineViewModelHolder()
+    let search = SearchViewModelHolder()
+    let searchBottomAccessory = SearchBottomAccessoryStore()
+
+    func homeViewModel(
+        api: BiliAPIClient,
+        libraryStore: LibraryStore,
+        sessionStore: SessionStore,
+        initialMode: HomeFeedMode
+    ) -> HomeViewModel {
+        if let existingHomeViewModel { return existingHomeViewModel }
+        let created = HomeViewModel(
+            api: api,
+            libraryStore: libraryStore,
+            sessionStore: sessionStore,
+            initialMode: initialMode)
+        existingHomeViewModel = created
+        return created
+    }
+}
+
 struct RootTabView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var environmentColorScheme
@@ -104,10 +127,10 @@ struct RootTabView: View {
     @State private var restrictsHomeFeedLayoutToAdaptiveGrid = UIDevice.current.userInterfaceIdiom == .pad
     @EnvironmentObject var dependencies: AppDependencies
     @StateObject var runtimeSettings = RootRuntimeSettingsStore()
-    @StateObject var homeViewModelHolder = RootHomeViewModelHolder()
-    @StateObject var mineViewModelHolder = MineViewModelHolder()
-    @StateObject var searchViewModelHolder = SearchViewModelHolder()
-    @StateObject var searchBottomAccessoryStore = SearchBottomAccessoryStore()
+    @StateObject private var viewModelCache = RootTabViewModelCache()
+    var mineViewModelHolder: MineViewModelHolder { viewModelCache.mine }
+    var searchViewModelHolder: SearchViewModelHolder { viewModelCache.search }
+    var searchBottomAccessoryStore: SearchBottomAccessoryStore { viewModelCache.searchBottomAccessory }
     @State var hostedRootTabs: [AppTab]?
     @State var openedHiddenRootPage = false
     @State var selectedTab = Self.initialSelectedTab()
@@ -125,11 +148,7 @@ struct RootTabView: View {
     @State var historyNavigationPath = NavigationPath()
     @State var liveNavigationPath = NavigationPath()
     @State var mineNavigationPath = NavigationPath()
-    @State var rootSearchQueryBuffer = ""
     @State var rootSearchActivationRequestID = 0
-    @FocusState private var isRootSearchFocused: Bool
-    @State var mineSearchQuery = ""
-    @FocusState var isMineSearchFocused: Bool
     @State var homeActionStore = HomeFeedScreenActionStore()
     @State var didConsumeStartupVideo = false
     @State var didConsumeStartupLiveRoom = false
@@ -365,10 +384,6 @@ struct RootTabView: View {
                     await restoreLiveRoomPlaybackUIForPictureInPicture($0)
                 }
                 hostedRootTabs = visibleRootTabs
-                mineViewModelHolder.configure(
-                    api: dependencies.api, sessionStore: dependencies.sessionStore,
-                    accountMessageService: dependencies.accountMessageService)
-                configureSearchViewModelIfNeeded()
                 repairSelectedTabIfNeeded(visibleTabs: visibleRootTabs)
                 openStartupVideoIfNeeded()
                 openStartupLiveRoomIfNeeded()
@@ -388,16 +403,9 @@ struct RootTabView: View {
                 }
             }.onChange(of: selectedTab) { oldTab, tab in
                 homePortraitFeedOpenGate.cancel()
-                if tab != .search { isRootSearchFocused = false }
-                if tab != .mine { isMineSearchFocused = false }
                 dependencies.libraryStore.syncDynamicFeedLayoutModeOnTabSelectionChange(
                     from: oldTab, to: tab, isDynamicDetailPresented: !dynamicNavigationPath.isEmpty)
-            }.onChange(of: rootSearchActivationRequestID) { _, _ in
-                if selectedTab == .search, searchNavigationPath.isEmpty { isRootSearchFocused = true }
-            }.onChange(of: searchNavigationPath.count) { _, count in if count > 0 { isRootSearchFocused = false } }
-            .onChange(of: mineNavigationPath.count) { _, count in if count > 0 { isMineSearchFocused = false } }
-            .onChange(of: isRootSearchFocused) { _, isFocused in searchBottomAccessoryStore.isSearchFocused = isFocused
-            }.onChange(of: searchViewModelHolder.viewModel?.query) { _, query in rootSearchQueryBuffer = query ?? "" }
+            }
             .onChange(of: runtimeSettings.appIconStyle) { _, style in AppIconController.apply(style) }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { homePortraitFeedOpenGate.cancel() }
@@ -445,23 +453,17 @@ struct RootTabView: View {
                     ForEach(displayedRootTabs.filter { $0 != .search }) { tab in
                         let tabIcon = tab.tabBarIconImage(isSelected: selectedTab == tab, showsLabel: showsTabBarLabels)
                         if tab == .messages {
-                            Tab(value: tab) {
-                                rootTabSlot(tab).tint(appTintColor)
-                                    .environment(\.horizontalSizeClass, rootHorizontalSizeClass)
-                                    .environment(\.usesBottomFloatingTabBar, usesBottomFloatingTabBar)
-                            } label: {
-                                if showsTabBarLabels {
-                                    Label {
-                                        Text(tab.title)
-                                    } icon: {
-                                        Image(uiImage: tabIcon)
-                                    }
-                                } else {
-                                    Image(uiImage: tabIcon)
-                                        .accessibilityLabel(tab.title)
-                                }
-                            }.badge(
-                                dependencies.sessionStore.isLoggedIn ? mineViewModelHolder.totalUnreadMessageCount : 0)
+                            RootMessagesTab(
+                                unreadStore: mineViewModelHolder.unreadBadgeStore,
+                                sessionStore: dependencies.sessionStore,
+                                tabIcon: tabIcon,
+                                showsTabBarLabels: showsTabBarLabels,
+                                appTintColor: appTintColor,
+                                rootHorizontalSizeClass: rootHorizontalSizeClass,
+                                usesBottomFloatingTabBar: usesBottomFloatingTabBar
+                            ) {
+                                rootTabSlot(tab)
+                            }
                         } else {
                             Tab(value: tab) {
                                 rootTabSlot(tab).tint(appTintColor)
@@ -517,20 +519,29 @@ struct RootTabView: View {
             RootMineNavigationDestination(
                 route: route, holder: mineViewModelHolder, libraryStore: dependencies.libraryStore,
                 sessionStore: dependencies.sessionStore, api: dependencies.api
-            ).adaptiveDuoFullscreenChrome(
+            ).task {
+                switch route {
+                case .accountMessages:
+                    _ = mineViewModelHolder.ensureAccountMessageViewModel(
+                        sessionStore: dependencies.sessionStore,
+                        accountMessageService: dependencies.accountMessageService)
+                case .history, .favorites, .watchLater:
+                    mineViewModelHolder.configure(
+                        api: dependencies.api, sessionStore: dependencies.sessionStore,
+                        accountMessageService: dependencies.accountMessageService)
+                default:
+                    break
+                }
+            }.adaptiveDuoFullscreenChrome(
                 isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
                 persistentOverlaysHidden: hidesPlaybackStatusBar
             ).toolbarColorScheme(
                 navigationBarColorScheme, for: .navigationBar
             ).navigationHistoryTitle(route.navigationDisplayTitle)
         }.navigationDestination(for: FavoriteFolderRoute.self) { route in
-            Group {
-                if let viewModel = mineViewModelHolder.viewModel {
-                    FavoriteFolderContentPage(folder: route.folder, viewModel: viewModel)
-                } else {
-                    ProgressView().bottomBarBackButton()
-                }
-            }.environment(\.isRootTabContent, false).adaptiveDuoFullscreenChrome(
+            RootFavoriteFolderDestination(
+                holder: mineViewModelHolder, folder: route.folder, dependencies: dependencies
+            ).environment(\.isRootTabContent, false).adaptiveDuoFullscreenChrome(
                 isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
                 persistentOverlaysHidden: hidesPlaybackStatusBar
             ).toolbarColorScheme(navigationBarColorScheme, for: .navigationBar).navigationHistoryTitle(
@@ -550,13 +561,9 @@ struct RootTabView: View {
                 ).toolbarColorScheme(navigationBarColorScheme, for: .navigationBar).navigationHistoryTitle(
                     route.kind.title)
         }.navigationDestination(for: AccountMessageCenterRoute.self) { route in
-            Group {
-                if let viewModel = mineViewModelHolder.accountMessageViewModel {
-                    route.destinationView(viewModel: viewModel)
-                } else {
-                    ProgressView().bottomBarBackButton()
-                }
-            }.environment(\.isRootTabContent, false).adaptiveDuoFullscreenChrome(
+            RootAccountMessageCenterDestination(
+                holder: mineViewModelHolder, route: route, dependencies: dependencies
+            ).environment(\.isRootTabContent, false).adaptiveDuoFullscreenChrome(
                 isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
                 persistentOverlaysHidden: hidesPlaybackStatusBar
             ).toolbarColorScheme(navigationBarColorScheme, for: .navigationBar).navigationHistoryTitle(
@@ -632,27 +639,21 @@ struct RootTabView: View {
             appearanceMode: rootSettings.appearanceMode, systemColorScheme: systemColorScheme)
         return NavigationStack(path: detailPath) {
             attachRootDestinations(
-                to: SearchView(
-                    holder: searchViewModelHolder, accessoryStore: searchBottomAccessoryStore,
-                    searchText: rootSearchQueryBinding, isSearchFocused: $isRootSearchFocused,
-                    activationRequestID: rootSearchActivationRequestID, usesTabBarSearchIntegration: true,
-                    onSubmit: submitRootSearch
-                ).environment(\.isRootTabContent, true).adaptiveDuoFullscreenChrome(
-                    isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
-                    persistentOverlaysHidden: hidesPlaybackStatusBar
-                ).environment(\.padGridColumnDensity, rootSettings.padGridColumnDensity)
-                    .environment(\.bottomScrollEdgeBlurEnabled, rootSettings.bottomScrollEdgeBlurEnabled)
-                    .environment(\.rootTabScrollRequest, rootTabScrollRequests[.search]).environment(
-                    \.showsHiddenRootPageSwitcher, false
-                ).environment(\.rootHiddenPageSwitcher, nil).toolbarBackground(.hidden, for: .navigationBar)
-                    .toolbarColorScheme(navigationBarColorScheme, for: .navigationBar).navigationTitle("")
-                    .navigationHistoryTitle(AppTab.search.title).toolbarTitleDisplayMode(.inline).searchable(
-                        text: rootSearchQueryBinding, prompt: searchViewModelHolder.viewModel?.searchPrompt ?? "搜索"
-                    ).searchPresentationToolbarBehavior(.avoidHidingContent).searchFocused($isRootSearchFocused)
-                    .onSubmit(of: .search) {
-                        isRootSearchFocused = false
-                        submitRootSearch()
-                    }, detailPath: detailPath, usesTransparentPlaybackNavigationBar: true,
+                to: RootSearchTabSearchableContent(
+                    holder: searchViewModelHolder,
+                    accessoryStore: searchBottomAccessoryStore,
+                    api: dependencies.api,
+                    isSelectedTab: selectedTab == .search,
+                    isDetailPresented: !detailPath.wrappedValue.isEmpty,
+                    activationRequestID: rootSearchActivationRequestID,
+                    disablesDuoVerticalBar: disablesDuoVerticalBar,
+                    hidesGlobalStatusBar: hidesGlobalStatusBar,
+                    hidesPlaybackStatusBar: hidesPlaybackStatusBar,
+                    padGridColumnDensity: rootSettings.padGridColumnDensity,
+                    bottomScrollEdgeBlurEnabled: rootSettings.bottomScrollEdgeBlurEnabled,
+                    rootTabScrollRequest: rootTabScrollRequests[.search],
+                    navigationBarColorScheme: navigationBarColorScheme
+                ), detailPath: detailPath, usesTransparentPlaybackNavigationBar: true,
                 navigationBarColorScheme: navigationBarColorScheme, disablesDuoVerticalBar: disablesDuoVerticalBar,
                 hidesGlobalStatusBar: hidesGlobalStatusBar
             ).coordinatesRootTabBarTransitions(
@@ -664,8 +665,12 @@ struct RootTabView: View {
         }.navigationHistoryStack(path: detailPath, rootTitle: AppTab.search.title).nativeBottomScrollEdgeBlur()
     }
     private var resolvedHomeTopBarActions: HomeTopBarActions {
-        HomeTopBarActions(
-            accountMessageViewModel: mineViewModelHolder.accountMessageViewModel,
+        let accountMessageViewModel = mineViewModelHolder.ensureAccountMessageViewModel(
+            sessionStore: dependencies.sessionStore,
+            accountMessageService: dependencies.accountMessageService,
+            notifyObservers: false)
+        return HomeTopBarActions(
+            accountMessageViewModel: accountMessageViewModel,
             onOpenProfile: {
                 if dependencies.sessionStore.isLoggedIn, let user = dependencies.sessionStore.user,
                     let mid = user.mid, mid > 0
@@ -693,24 +698,18 @@ struct RootTabView: View {
     @ViewBuilder private func rootTabContent(for tab: AppTab, detailPath: Binding<NavigationPath>) -> some View {
         switch tab {
         case .home:
-            if let viewModel = homeViewModelHolder.viewModel {
-                HomeView(
-                    viewModel: viewModel, detailPath: detailPath, pageSelection: $homePageSelection,
-                    actionStore: homeActionStore,
-                    launchConfiguration: HomeFeedLaunchConfiguration(
-                        autoOpenDetail: shouldAutoOpenDetail, startVideo: startBVID.map(Self.seedVideo),
-                        onVideoSelect: openVideo, onFeedVideoSelect: openHomeFeedVideo,
-                        onOpenPortraitStream: { openPortraitSwipeFeed() }))
-            } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground))
-                    .task {
-                        let initialMode: HomeFeedMode =
-                            Self.initialBaseHomeSelection() == .feed(.popular) ? .popular : .recommend
-                        homeViewModelHolder.configure(
-                            api: dependencies.api, libraryStore: dependencies.libraryStore,
-                            sessionStore: dependencies.sessionStore, initialMode: initialMode)
-                    }
-            }
+            let initialMode: HomeFeedMode =
+                Self.initialBaseHomeSelection() == .feed(.popular) ? .popular : .recommend
+            let viewModel = viewModelCache.homeViewModel(
+                api: dependencies.api, libraryStore: dependencies.libraryStore,
+                sessionStore: dependencies.sessionStore, initialMode: initialMode)
+            HomeView(
+                viewModel: viewModel, detailPath: detailPath, pageSelection: $homePageSelection,
+                actionStore: homeActionStore,
+                launchConfiguration: HomeFeedLaunchConfiguration(
+                    autoOpenDetail: shouldAutoOpenDetail, startVideo: startBVID.map(Self.seedVideo),
+                    onVideoSelect: openVideo, onFeedVideoSelect: openHomeFeedVideo,
+                    onOpenPortraitStream: { openPortraitSwipeFeed() }))
         case .dynamic: DynamicView()
         case .favorites: rootAccountLibraryTabContent(kind: .favorites)
         case .messages: rootAccountMessagesTabContent()
@@ -718,70 +717,32 @@ struct RootTabView: View {
         case .history: rootAccountLibraryTabContent(kind: .history)
         case .live: LiveView()
         case .mine:
-            MineView(
-                holder: mineViewModelHolder, searchText: $mineSearchQuery, isSearchFocused: $isMineSearchFocused,
-                hasBackButton: !detailPath.wrappedValue.isEmpty, onOpenRoute: openMineOverlayRoute)
+            RootMineTabHost(
+                holder: mineViewModelHolder,
+                isSelectedTab: selectedTab == .mine,
+                hasBackButton: !detailPath.wrappedValue.isEmpty,
+                isDetailPresented: !detailPath.wrappedValue.isEmpty,
+                onOpenRoute: openMineOverlayRoute)
         case .search:
-            SearchView(
-                holder: searchViewModelHolder, accessoryStore: searchBottomAccessoryStore,
-                searchText: rootSearchQueryBinding, isSearchFocused: $isRootSearchFocused,
-                activationRequestID: rootSearchActivationRequestID,
-                usesTabBarSearchIntegration: false, onSubmit: submitRootSearch)
+            RootStandaloneSearchTabHost(
+                holder: searchViewModelHolder,
+                accessoryStore: searchBottomAccessoryStore,
+                api: dependencies.api,
+                isSelectedTab: selectedTab == .search,
+                isDetailPresented: !detailPath.wrappedValue.isEmpty,
+                activationRequestID: rootSearchActivationRequestID)
         }
     }
     @ViewBuilder private func rootAccountLibraryTabContent(kind: AccountLibraryKind) -> some View {
-        if let viewModel = mineViewModelHolder.viewModel {
-            AccountLibraryListPage(kind: kind, viewModel: viewModel)
-        } else {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground)).task {
-                mineViewModelHolder.configure(
-                    api: dependencies.api, sessionStore: dependencies.sessionStore,
-                    accountMessageService: dependencies.accountMessageService)
-            }
-        }
+        RootAccountLibraryTabHost(kind: kind, holder: mineViewModelHolder, dependencies: dependencies)
     }
     @ViewBuilder private func rootAccountMessagesTabContent() -> some View {
-        if let viewModel = mineViewModelHolder.accountMessageViewModel {
-            AccountMessageCenterView(viewModel: viewModel)
-        } else {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground)).task {
-                mineViewModelHolder.configure(
-                    api: dependencies.api, sessionStore: dependencies.sessionStore,
-                    accountMessageService: dependencies.accountMessageService)
-            }
-        }
+        RootAccountMessagesTabHost(holder: mineViewModelHolder, dependencies: dependencies)
     }
     private func cancelMediaWarmupsIfEnvironmentConstrained() {
         let environment = PlaybackEnvironment.current
         guard environment.shouldPreferConservativePlayback || environment.isThermallyElevated else { return }
         Task { await VideoPreloadCenter.shared.cancelMediaWarmups(clearCache: false) }
-    }
-    private var rootSearchQueryBinding: Binding<String> {
-        Binding(
-            get: { rootSearchQueryBuffer },
-            set: { query in
-                rootSearchQueryBuffer = query
-                guard let viewModel = searchViewModelHolder.viewModel, viewModel.query != query else { return }
-                viewModel.query = query
-                viewModel.queryChanged()
-            })
-    }
-    private func configureSearchViewModelIfNeeded() {
-        searchViewModelHolder.configure(api: dependencies.api)
-        guard let viewModel = searchViewModelHolder.viewModel else { return }
-        if !rootSearchQueryBuffer.isEmpty, viewModel.query != rootSearchQueryBuffer {
-            viewModel.query = rootSearchQueryBuffer
-            viewModel.queryChanged()
-        } else {
-            rootSearchQueryBuffer = viewModel.query
-        }
-    }
-    private func submitRootSearch() {
-        guard let viewModel = searchViewModelHolder.viewModel else { return }
-        let keyword = viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !keyword.isEmpty else { return }
-        isRootSearchFocused = false
-        Task { await viewModel.search(keyword) }
     }
     var activeRootNavigationPathIsEmpty: Bool { activeRootNavigationPath.wrappedValue.isEmpty }
     var activeRootNavigationPathCount: Int { activeRootNavigationPath.wrappedValue.count }
@@ -801,12 +762,10 @@ struct RootTabView: View {
         }
     }
     private func refreshHomeMessageUnreadIfNeeded() async {
-        mineViewModelHolder.configure(
-            api: dependencies.api, sessionStore: dependencies.sessionStore,
+        guard dependencies.sessionStore.isLoggedIn else { return }
+        let accountMessageViewModel = mineViewModelHolder.ensureAccountMessageViewModel(
+            sessionStore: dependencies.sessionStore,
             accountMessageService: dependencies.accountMessageService)
-        guard dependencies.sessionStore.isLoggedIn,
-            let accountMessageViewModel = mineViewModelHolder.accountMessageViewModel
-        else { return }
         await accountMessageViewModel.refreshUnread()
     }
     var shouldAutoOpenDetail: Bool { !didConsumeStartupVideo && shouldStartDetail && startBVID == nil }
@@ -884,12 +843,12 @@ struct RootTabView: View {
     func selectHomePageFromPortraitFeed(_ selection: HomePageSelection) {
         homePageSelection = selection
         if case .feed(let mode) = selection {
-            if let viewModel = homeViewModelHolder.viewModel {
+            if let viewModel = viewModelCache.existingHomeViewModel {
                 homeActionStore.mode.switchMode(
                     mode, viewModel: viewModel, scrollActions: homeActionStore.scroll,
                     nativeRefreshActionStore: homeActionStore.nativeRefresh)
             } else {
-                homeViewModelHolder.configure(
+                _ = viewModelCache.homeViewModel(
                     api: dependencies.api, libraryStore: dependencies.libraryStore,
                     sessionStore: dependencies.sessionStore, initialMode: mode)
             }
@@ -986,6 +945,18 @@ struct RootTabView: View {
         withAnimation(.smooth(duration: 0.30)) { appendActiveRootRoute(room) }
     }
     func openMineOverlayRoute(_ route: MineOverlayRoute) {
+        switch route {
+        case .accountMessages:
+            _ = mineViewModelHolder.ensureAccountMessageViewModel(
+                sessionStore: dependencies.sessionStore,
+                accountMessageService: dependencies.accountMessageService)
+        case .history, .favorites, .watchLater:
+            mineViewModelHolder.configure(
+                api: dependencies.api, sessionStore: dependencies.sessionStore,
+                accountMessageService: dependencies.accountMessageService)
+        default:
+            break
+        }
         withAnimation(.smooth(duration: 0.30)) { appendActiveRootRoute(route) }
     }
     func openVideo(_ video: VideoItem) {
@@ -993,7 +964,7 @@ struct RootTabView: View {
     }
     /// Taps in the home feed share the global video playback mode setting with all other video entry points.
     func openHomeFeedVideo(_ video: VideoItem, mode: HomeFeedMode) {
-        let source = mode == .recommend ? homeViewModelHolder.viewModel : nil
+        let source = mode == .recommend ? viewModelCache.existingHomeViewModel : nil
         openVideoRespectingPlaybackMode(video, source: source, traceSource: "openHomeFeedVideo")
     }
     private func openVideoRespectingPlaybackMode(
@@ -1053,7 +1024,7 @@ struct RootTabView: View {
             onComplete?()
             return
         }
-        let homeViewModel = homeViewModelHolder.viewModel
+        let homeViewModel = viewModelCache.existingHomeViewModel
         let libraryStore = dependencies.libraryStore
         let verticalOnly = libraryStore.portraitFeedVerticalOnlyEnabled
         let gate = homePortraitFeedOpenGate
@@ -1128,7 +1099,7 @@ struct RootTabView: View {
                     if !verticalPool.isEmpty { pool = verticalPool }
                 }
                 streamKind = .recommend
-                candidateSource = homeViewModelHolder.viewModel ?? homeViewModel
+                candidateSource = viewModelCache.existingHomeViewModel ?? homeViewModel
             }
 
             guard gate.consume(token), selectedTab == .home, homeNavigationPath.isEmpty,
@@ -1322,6 +1293,294 @@ struct RootTabView: View {
             recentTimes = recentTimes.filter { keptKeys.contains($0.key) }
         }
         return true
+    }
+}
+
+private struct RootMessagesTab<Content: View>: TabContent {
+    @ObservedObject var unreadStore: MineUnreadBadgeStore
+    @ObservedObject var sessionStore: SessionStore
+    let tabIcon: UIImage
+    let showsTabBarLabels: Bool
+    let appTintColor: Color
+    let rootHorizontalSizeClass: UserInterfaceSizeClass?
+    let usesBottomFloatingTabBar: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some TabContent<AppTab> {
+        Tab(value: AppTab.messages) {
+            content()
+                .tint(appTintColor)
+                .environment(\.horizontalSizeClass, rootHorizontalSizeClass)
+                .environment(\.usesBottomFloatingTabBar, usesBottomFloatingTabBar)
+        } label: {
+            if showsTabBarLabels {
+                Label {
+                    Text(AppTab.messages.title)
+                } icon: {
+                    Image(uiImage: tabIcon)
+                }
+            } else {
+                Image(uiImage: tabIcon)
+                    .accessibilityLabel(AppTab.messages.title)
+            }
+        }
+        .badge(sessionStore.isLoggedIn ? unreadStore.totalUnreadMessageCount : 0)
+    }
+}
+
+private struct RootSearchTabSearchableContent: View {
+    @ObservedObject var holder: SearchViewModelHolder
+    let accessoryStore: SearchBottomAccessoryStore
+    let api: BiliAPIClient
+    let isSelectedTab: Bool
+    let isDetailPresented: Bool
+    let activationRequestID: Int
+    let disablesDuoVerticalBar: Bool
+    let hidesGlobalStatusBar: Bool
+    let hidesPlaybackStatusBar: Bool
+    let padGridColumnDensity: PadGridColumnDensity
+    let bottomScrollEdgeBlurEnabled: Bool
+    let rootTabScrollRequest: RootTabScrollRequest?
+    let navigationBarColorScheme: ColorScheme
+    @State private var queryBuffer = ""
+    @FocusState private var isSearchFocused: Bool
+
+    var body: some View {
+        SearchView(
+            holder: holder, accessoryStore: accessoryStore,
+            searchText: queryBinding, isSearchFocused: $isSearchFocused,
+            activationRequestID: activationRequestID, usesTabBarSearchIntegration: true,
+            onSubmit: submitSearch
+        )
+        .environment(\.isRootTabContent, true)
+        .adaptiveDuoFullscreenChrome(
+            isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
+            persistentOverlaysHidden: hidesPlaybackStatusBar
+        )
+        .environment(\.padGridColumnDensity, padGridColumnDensity)
+        .environment(\.bottomScrollEdgeBlurEnabled, bottomScrollEdgeBlurEnabled)
+        .environment(\.rootTabScrollRequest, rootTabScrollRequest)
+        .environment(\.showsHiddenRootPageSwitcher, false)
+        .environment(\.rootHiddenPageSwitcher, nil)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarColorScheme(navigationBarColorScheme, for: .navigationBar)
+        .navigationTitle("")
+        .navigationHistoryTitle(AppTab.search.title)
+        .toolbarTitleDisplayMode(.inline)
+        .searchable(text: queryBinding, prompt: holder.searchPrompt)
+        .searchPresentationToolbarBehavior(.avoidHidingContent)
+        .searchFocused($isSearchFocused)
+        .onSubmit(of: .search) {
+            isSearchFocused = false
+            submitSearch()
+        }
+        .onAppear {
+            if let existing = holder.viewModel?.query, queryBuffer != existing {
+                queryBuffer = existing
+            }
+        }
+        .onReceive(holder.queryUpdates) { query in
+            if queryBuffer != query { queryBuffer = query }
+        }
+        .onChange(of: isSelectedTab) { _, isSelected in
+            if !isSelected { isSearchFocused = false }
+        }
+        .onChange(of: activationRequestID) { _, _ in
+            if isSelectedTab, !isDetailPresented { isSearchFocused = true }
+        }
+        .onChange(of: isDetailPresented) { _, presented in
+            if presented { isSearchFocused = false }
+        }
+        .onChange(of: isSearchFocused) { _, isFocused in
+            accessoryStore.isSearchFocused = isFocused
+        }
+    }
+
+    private var queryBinding: Binding<String> {
+        Binding(
+            get: { queryBuffer },
+            set: { query in
+                queryBuffer = query
+                if holder.viewModel == nil, !query.isEmpty {
+                    holder.configure(api: api)
+                }
+                guard let viewModel = holder.viewModel, viewModel.query != query else { return }
+                viewModel.query = query
+                viewModel.queryChanged()
+            })
+    }
+
+    private func submitSearch() {
+        if holder.viewModel == nil {
+            holder.configure(api: api)
+        }
+        guard let viewModel = holder.viewModel else { return }
+        if viewModel.query != queryBuffer {
+            viewModel.query = queryBuffer
+        }
+        let keyword = viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return }
+        isSearchFocused = false
+        Task { await viewModel.search(keyword) }
+    }
+}
+
+private struct RootStandaloneSearchTabHost: View {
+    @ObservedObject var holder: SearchViewModelHolder
+    let accessoryStore: SearchBottomAccessoryStore
+    let api: BiliAPIClient
+    let isSelectedTab: Bool
+    let isDetailPresented: Bool
+    let activationRequestID: Int
+    @State private var queryBuffer = ""
+    @FocusState private var isSearchFocused: Bool
+
+    var body: some View {
+        SearchView(
+            holder: holder, accessoryStore: accessoryStore,
+            searchText: queryBinding, isSearchFocused: $isSearchFocused,
+            activationRequestID: activationRequestID,
+            usesTabBarSearchIntegration: false, onSubmit: submitSearch
+        )
+        .onAppear {
+            if let existing = holder.viewModel?.query, queryBuffer != existing {
+                queryBuffer = existing
+            }
+        }
+        .onReceive(holder.queryUpdates) { query in
+            if queryBuffer != query { queryBuffer = query }
+        }
+        .onChange(of: isSelectedTab) { _, isSelected in
+            if !isSelected { isSearchFocused = false }
+        }
+        .onChange(of: isDetailPresented) { _, presented in
+            if presented { isSearchFocused = false }
+        }
+        .onChange(of: isSearchFocused) { _, isFocused in
+            accessoryStore.isSearchFocused = isFocused
+        }
+    }
+
+    private var queryBinding: Binding<String> {
+        Binding(
+            get: { queryBuffer },
+            set: { query in
+                queryBuffer = query
+                if holder.viewModel == nil, !query.isEmpty {
+                    holder.configure(api: api)
+                }
+                guard let viewModel = holder.viewModel, viewModel.query != query else { return }
+                viewModel.query = query
+                viewModel.queryChanged()
+            })
+    }
+
+    private func submitSearch() {
+        if holder.viewModel == nil {
+            holder.configure(api: api)
+        }
+        guard let viewModel = holder.viewModel else { return }
+        if viewModel.query != queryBuffer {
+            viewModel.query = queryBuffer
+        }
+        let keyword = viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return }
+        isSearchFocused = false
+        Task { await viewModel.search(keyword) }
+    }
+}
+
+private struct RootMineTabHost: View {
+    let holder: MineViewModelHolder
+    let isSelectedTab: Bool
+    let hasBackButton: Bool
+    let isDetailPresented: Bool
+    let onOpenRoute: (MineOverlayRoute) -> Void
+    @State private var searchQuery = ""
+    @FocusState private var isSearchFocused: Bool
+
+    var body: some View {
+        MineView(
+            holder: holder, searchText: $searchQuery, isSearchFocused: $isSearchFocused,
+            hasBackButton: hasBackButton, onOpenRoute: onOpenRoute
+        )
+        .onChange(of: isSelectedTab) { _, isSelected in
+            if !isSelected { isSearchFocused = false }
+        }
+        .onChange(of: isDetailPresented) { _, presented in
+            if presented { isSearchFocused = false }
+        }
+    }
+}
+
+private struct RootFavoriteFolderDestination: View {
+    @ObservedObject var holder: MineViewModelHolder
+    let folder: FavoriteFolder
+    let dependencies: AppDependencies
+
+    var body: some View {
+        if let viewModel = holder.viewModel {
+            FavoriteFolderContentPage(folder: folder, viewModel: viewModel)
+        } else {
+            ProgressView().bottomBarBackButton().task {
+                holder.configure(
+                    api: dependencies.api, sessionStore: dependencies.sessionStore,
+                    accountMessageService: dependencies.accountMessageService)
+            }
+        }
+    }
+}
+
+private struct RootAccountMessageCenterDestination: View {
+    @ObservedObject var holder: MineViewModelHolder
+    let route: AccountMessageCenterRoute
+    let dependencies: AppDependencies
+
+    var body: some View {
+        if let viewModel = holder.accountMessageViewModel {
+            route.destinationView(viewModel: viewModel)
+        } else {
+            ProgressView().bottomBarBackButton().task {
+                _ = holder.ensureAccountMessageViewModel(
+                    sessionStore: dependencies.sessionStore,
+                    accountMessageService: dependencies.accountMessageService)
+            }
+        }
+    }
+}
+
+private struct RootAccountLibraryTabHost: View {
+    let kind: AccountLibraryKind
+    @ObservedObject var holder: MineViewModelHolder
+    let dependencies: AppDependencies
+
+    var body: some View {
+        if let viewModel = holder.viewModel {
+            AccountLibraryListPage(kind: kind, viewModel: viewModel)
+        } else {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground)).task {
+                holder.configure(
+                    api: dependencies.api, sessionStore: dependencies.sessionStore,
+                    accountMessageService: dependencies.accountMessageService)
+            }
+        }
+    }
+}
+
+private struct RootAccountMessagesTabHost: View {
+    @ObservedObject var holder: MineViewModelHolder
+    let dependencies: AppDependencies
+
+    var body: some View {
+        if let viewModel = holder.accountMessageViewModel {
+            AccountMessageCenterView(viewModel: viewModel)
+        } else {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground)).task {
+                _ = holder.ensureAccountMessageViewModel(
+                    sessionStore: dependencies.sessionStore,
+                    accountMessageService: dependencies.accountMessageService)
+            }
+        }
     }
 }
 

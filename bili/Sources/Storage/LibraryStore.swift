@@ -331,6 +331,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     var sessionWatchedBVIDs = Set<String>()
     var hasLoadedPlaybackProgress = false
     var hasLoadedPGCIdentities = false
+    var hasLoadedProbeSnapshots = false
+    var probeSnapshotLoadTask: Task<Void, Never>?
     var didSkipColdLaunchMigrationOnInit = false
 
     init(userDefaults: UserDefaults = .standard) {

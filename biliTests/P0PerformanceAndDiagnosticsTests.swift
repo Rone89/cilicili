@@ -1,9 +1,57 @@
 import Combine
 import Foundation
+import SwiftUI
+import UIKit
 import XCTest
 import os
 
 @testable import bili
+
+private nonisolated final class RetiredKeyTrackingUserDefaults: UserDefaults, @unchecked Sendable {
+    private struct State: Sendable {
+        var trackedKeys = Set<String>()
+        var retiredReadCount = 0
+        var retiredRemoveCount = 0
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    func setTrackedKeys(_ keys: Set<String>) {
+        state.withLock {
+            $0.trackedKeys = keys
+            $0.retiredReadCount = 0
+            $0.retiredRemoveCount = 0
+        }
+    }
+
+    func resetCounters() {
+        state.withLock {
+            $0.retiredReadCount = 0
+            $0.retiredRemoveCount = 0
+        }
+    }
+
+    var retiredReadCount: Int { state.withLock { $0.retiredReadCount } }
+    var retiredRemoveCount: Int { state.withLock { $0.retiredRemoveCount } }
+
+    override func object(forKey defaultName: String) -> Any? {
+        state.withLock {
+            if $0.trackedKeys.contains(defaultName) {
+                $0.retiredReadCount += 1
+            }
+        }
+        return super.object(forKey: defaultName)
+    }
+
+    override func removeObject(forKey defaultName: String) {
+        state.withLock {
+            if $0.trackedKeys.contains(defaultName) {
+                $0.retiredRemoveCount += 1
+            }
+        }
+        super.removeObject(forKey: defaultName)
+    }
+}
 
 private final class MockP0SearchAPI: SearchAPIProviding, @unchecked Sendable {
     struct State {
@@ -477,5 +525,150 @@ final class P0PerformanceAndDiagnosticsTests: XCTestCase {
         store.record(.playURLLoaded, metricsID: "BV1PERF00001", title: "Observed")
         XCTAssertEqual(willChangeCount, 1, "存在活跃诊断页时应正常通知 SwiftUI 刷新")
         XCTAssertEqual(updatesCount, 2)
+    }
+
+    // MARK: - P0-1: Theme Tint Color Cache, Cold Launch Migration & RuntimeSettingsObserver
+
+    func testAppThemeTintColorCachesIdenticalUIColorReferencesAndNormalizedEquivalents() {
+        let pinkA = AppThemeTintColor.uiColor(for: "#FB7299")
+        let pinkB = AppThemeTintColor.uiColor(for: "fb7299")
+        let pinkFallback = AppThemeTintColor.uiColor(for: "not-a-hex")
+        XCTAssertTrue(pinkA === pinkB, "相同主题色（含大小写与 # 归一化）必须返回同一 UIColor 实例")
+        XCTAssertTrue(pinkA === pinkFallback, "非法十六进制回退到默认主题色时应命中同一缓存实例")
+
+        let customA = AppThemeTintColor.uiColor(for: "#123456")
+        let customB = AppThemeTintColor.uiColor(for: "  123456 ")
+        XCTAssertTrue(customA === customB, "自定义主题色也应按 normalizedHex 稳定缓存")
+        XCTAssertFalse(pinkA === customA)
+
+        XCTAssertTrue(
+            AppThemeTintColor.filledSurfaceUIColor(for: "#007AFF")
+                === AppThemeTintColor.filledSurfaceUIColor(for: "007aff")
+        )
+        XCTAssertTrue(
+            AppThemeTintColor.softBadgeTextUIColor(for: "#AF52DE")
+                === AppThemeTintColor.softBadgeTextUIColor(for: "af52de")
+        )
+        XCTAssertTrue(
+            AppThemeTintColor.swatchCheckmarkUIColor(for: "#34C759")
+                === AppThemeTintColor.swatchCheckmarkUIColor(for: "34c759")
+        )
+
+        XCTAssertEqual(
+            AppThemeTintColor.color(for: "#FB7299"),
+            AppThemeTintColor.color(for: "fb7299")
+        )
+        XCTAssertEqual(
+            AppThemeTintColor.filledSurfaceColor(for: "#007AFF"),
+            AppThemeTintColor.filledSurfaceColor(for: "007aff")
+        )
+        XCTAssertEqual(
+            AppThemeTintColor.softBadgeTextColor(for: "#AF52DE"),
+            AppThemeTintColor.softBadgeTextColor(for: "af52de")
+        )
+    }
+
+    @MainActor func testColdLaunchMigrationCleansRetiredKeysOnceAndSkipsScanningOnSubsequentLaunch() throws {
+        let suiteName = "P0ColdLaunchMigration.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(RetiredKeyTrackingUserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let retiredKeys = Set(LibraryStore.retiredExperimentKeys)
+        let sampleRetiredKey = try XCTUnwrap(LibraryStore.retiredExperimentKeys.first)
+        defaults.set(true, forKey: sampleRetiredKey)
+        defaults.set(1, forKey: LibraryStore.coldLaunchMigrationVersionKey)
+        defaults.setTrackedKeys(retiredKeys)
+
+        // Upgrading from v1 -> v2 cleans retired keys once and records target version 2.
+        let firstStore = LibraryStore(userDefaults: defaults)
+        XCTAssertFalse(firstStore.didSkipColdLaunchMigrationOnInit)
+        XCTAssertEqual(defaults.integer(forKey: LibraryStore.coldLaunchMigrationVersionKey), 2)
+        XCTAssertGreaterThan(defaults.retiredReadCount, 0)
+        XCTAssertEqual(defaults.retiredRemoveCount, 1)
+        XCTAssertNil(defaults.object(forKey: sampleRetiredKey))
+
+        // Subsequent cold launch hits version >= 2 fast path and performs zero scans over retiredExperimentKeys.
+        defaults.resetCounters()
+        let secondStore = LibraryStore(userDefaults: defaults)
+        XCTAssertTrue(secondStore.didSkipColdLaunchMigrationOnInit)
+        XCTAssertEqual(defaults.retiredReadCount, 0, "二次冷启动不得再遍历 ~145 个 retiredExperimentKeys")
+        XCTAssertEqual(defaults.retiredRemoveCount, 0)
+    }
+
+    @MainActor func testLoadProbeSnapshotsOnInitDefersDecodingAsyncAndDoesNotClobberNewerWrite() async throws {
+        let suiteName = "P0ProbeDeferred.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let sample = PlaybackCDNProbeResult(
+            preference: .ali, elapsedMilliseconds: 32, didSucceed: true, errorDescription: nil,
+            probeMode: .realPlaybackURL)
+        let persisted = PlaybackCDNProbeSnapshot(
+            probedAt: Date(timeIntervalSince1970: 1_760_000_000), recommendedPreference: .ali, results: [sample])
+        let encoded = try JSONEncoder.bili.encode(persisted)
+        defaults.set(encoded, forKey: LibraryStore.playbackCDNProbeSnapshotKey)
+
+        let store = LibraryStore(userDefaults: defaults)
+        XCTAssertFalse(store.hasLoadedProbeSnapshots, "探测快照应异步延迟解码，不阻塞冷启动 init")
+
+        for _ in 0..<100 where !store.hasLoadedProbeSnapshots {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(store.hasLoadedProbeSnapshots)
+        XCTAssertEqual(store.playbackCDNProbeSnapshot, persisted)
+
+        // Newer write before background decode finishes must not be overwritten.
+        let newerSample = PlaybackCDNProbeResult(
+            preference: .cos, elapsedMilliseconds: 18, didSucceed: true, errorDescription: nil,
+            probeMode: .realPlaybackURL)
+        let newer = PlaybackCDNProbeSnapshot(
+            probedAt: Date(timeIntervalSince1970: 1_760_001_000), recommendedPreference: .cos, results: [newerSample])
+        let storeWithEarlyWrite = LibraryStore(userDefaults: defaults)
+        storeWithEarlyWrite.setPlaybackCDNProbeSnapshot(newer)
+        for _ in 0..<100 where !storeWithEarlyWrite.hasLoadedProbeSnapshots {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(storeWithEarlyWrite.playbackCDNProbeSnapshot?.recommendedPreference, .cos)
+    }
+
+    @MainActor func testRuntimeSettingsObserverAvoidsSnapshotRebuildOnUnrelatedMutations() async throws {
+        let suiteName = "P0RuntimeSettingsObserver.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let rootStore = RootRuntimeSettingsStore()
+        rootStore.bind(libraryStore)
+        let homeStore = HomeRuntimeSettingsStore()
+        homeStore.bind(libraryStore)
+
+        XCTAssertEqual(rootStore.snapshotBuildCount, 1)
+        XCTAssertEqual(homeStore.snapshotBuildCount, 1)
+
+        // Unrelated mutations across playback, overlay, account, and sibling navigation fields
+        // must not trigger snapshot reconstruction.
+        libraryStore.setPreferredVideoQuality(80)
+        libraryStore.setDanmakuEnabled(!libraryStore.danmakuEnabled)
+        libraryStore.setShowsHotSearches(!libraryStore.showsHotSearches)
+        libraryStore.recordAccountLibraryChange(purpose: .historyRead)
+        for _ in 0..<2 {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        XCTAssertEqual(rootStore.snapshotBuildCount, 1, "无关变更不应触发 RootRuntimeSettingsSnapshot 重建")
+        XCTAssertEqual(homeStore.snapshotBuildCount, 1, "无关变更不应触发 HomeRuntimeSettingsSnapshot 重建")
+
+        // Relevant mutation rebuilds only the matching observer.
+        _ = libraryStore.setAppTintColorHex("#007AFF")
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        XCTAssertEqual(rootStore.snapshotBuildCount, 2)
+        XCTAssertEqual(rootStore.appTintColorHex, "#007AFF")
+        XCTAssertEqual(homeStore.snapshotBuildCount, 1)
     }
 }
