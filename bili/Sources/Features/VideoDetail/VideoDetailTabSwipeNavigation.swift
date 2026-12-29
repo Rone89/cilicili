@@ -1571,8 +1571,10 @@ private struct VideoDetailScrollingTabPage<Content: View>: View {
                 \.videoDetailCommentsTrailingInset, commentsTrailingInset ?? standardHorizontalInset
             ).scrollPosition($position)
                 .contentMargins(.bottom, bottomInset, for: .scrollContent).scrollIndicators(.hidden)
-                .nativeTopScrollEdgeEffect().onScrollGeometryChange(for: CGFloat.self) {
-                    max(0, $0.contentOffset.y + $0.contentInsets.top)
+                .nativeTopScrollEdgeEffect().onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    guard onScrollOffsetChange != nil else { return 0 }
+                    let raw = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
+                    return (raw * 2).rounded() / 2
                 } action: { _, offset in
                     onScrollOffsetChange?(tab, offset)
                 }.onScrollPhaseChange { _, phase in onScrollPhaseChange?(tab, phase) }.onChange(of: scrollAdjustment) {

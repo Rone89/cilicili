@@ -55,7 +55,8 @@ struct MineView: View {
             viewModel: viewModel, accountMessageViewModel: accountMessageViewModel, sessionStore: sessionStore,
             libraryStore: dependencies.libraryStore, onQRCodeLogin: { loginSheet = .qrCode },
             onSMSLogin: { loginSheet = .sms }, onWebLogin: { loginSheet = .web }, onOpenRoute: onOpenRoute,
-            searchText: $searchText, isSearchFocused: isSearchFocused, titleState: titleState
+            searchText: $searchText, isSearchFocused: isSearchFocused,
+            titleState: isRootTabContent ? titleState : nil
         ).task(
             id: MineAccountRefreshTaskID(
                 mainCredentialVersion: sessionStore.playbackCredentialVersion,
@@ -236,6 +237,7 @@ private struct MineLoginCardButtonStyle: ButtonStyle {
 
 struct MineContentView: View {
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.isRootTabContent) private var isRootTabContent
     let viewModel: MineViewModel
     let accountMessageViewModel: AccountMessageCenterViewModel
     @ObservedObject var sessionStore: SessionStore
@@ -260,9 +262,12 @@ struct MineContentView: View {
             .standardPageHorizontalContentMargins().formScrollsToTopOnRootTabReselection().onScrollGeometryChange(
                 for: MineTitleScrollSample.self
             ) { geometry in
-                MineTitleScrollSample(
-                    sum: geometry.contentOffset.y + geometry.contentInsets.top, insetsTop: geometry.contentInsets.top)
+                guard isRootTabContent, titleState != nil else { return .zero }
+                return MineTitleScrollSample.quantized(
+                    sum: geometry.contentOffset.y + geometry.contentInsets.top,
+                    insetsTop: geometry.contentInsets.top)
             } action: { _, sample in
+                guard isRootTabContent else { return }
                 titleState?.update(
                     scrollSum: sample.sum, insetsTop: sample.insetsTop, tracksRefreshInsetInflation: false)
             }.nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).scrollDismissesKeyboard(.interactively)
@@ -371,7 +376,16 @@ struct MineTabBottomSearchAccessory: View {
     }
 }
 
-private struct MineTitleScrollSample: Equatable { let sum, insetsTop: CGFloat }
+struct MineTitleScrollSample: Equatable {
+    let sum, insetsTop: CGFloat
+    static let zero = Self(sum: 0, insetsTop: 0)
+    static func quantized(sum: CGFloat, insetsTop: CGFloat) -> Self {
+        let clampedInsets = (insetsTop * 2).rounded() / 2
+        let saturation = FeedChromeTitleState.fadeDistance + 4
+        let clampedSum: CGFloat = sum > saturation ? saturation : (sum * 2).rounded() / 2
+        return Self(sum: clampedSum, insetsTop: clampedInsets)
+    }
+}
 
 enum MineOverlayRoute: Hashable {
     case accountMessages, accountManagement, history, favorites, watchLater

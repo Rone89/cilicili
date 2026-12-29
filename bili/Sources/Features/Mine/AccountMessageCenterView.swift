@@ -48,7 +48,16 @@ enum AccountMessageCenterRoute: Hashable {
     }
 }
 
-private struct AccountMessageTitleScrollSample: Equatable { let sum, insetsTop: CGFloat }
+struct AccountMessageTitleScrollSample: Equatable {
+    let sum, insetsTop: CGFloat
+    static let zero = Self(sum: 0, insetsTop: 0)
+    static func quantized(sum: CGFloat, insetsTop: CGFloat) -> Self {
+        let clampedInsets = (insetsTop * 2).rounded() / 2
+        let saturation = FeedChromeTitleState.fadeDistance + 4
+        let clampedSum: CGFloat = sum > saturation ? saturation : (sum * 2).rounded() / 2
+        return Self(sum: clampedSum, insetsTop: clampedInsets)
+    }
+}
 
 struct AccountMessageCenterView: View {
     @ObservedObject var viewModel: AccountMessageCenterViewModel
@@ -92,13 +101,14 @@ struct AccountMessageCenterView: View {
             .standardPageHorizontalContentMargins(maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
             .formScrollsToTopOnRootTabReselection()
             .onScrollGeometryChange(for: AccountMessageTitleScrollSample.self) { geometry in
-                AccountMessageTitleScrollSample(
-                    sum: geometry.contentOffset.y + geometry.contentInsets.top, insetsTop: geometry.contentInsets.top)
+                guard isRootTabContent else { return .zero }
+                return AccountMessageTitleScrollSample.quantized(
+                    sum: geometry.contentOffset.y + geometry.contentInsets.top,
+                    insetsTop: geometry.contentInsets.top)
             } action: { _, sample in
-                if isRootTabContent {
-                    titleState.update(
-                        scrollSum: sample.sum, insetsTop: sample.insetsTop, tracksRefreshInsetInflation: false)
-                }
+                guard isRootTabContent else { return }
+                titleState.update(
+                    scrollSum: sample.sum, insetsTop: sample.insetsTop, tracksRefreshInsetInflation: false)
             }
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbarVisibility(.visible, for: .navigationBar)

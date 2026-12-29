@@ -56,7 +56,42 @@ private struct HistoryLoadMoreFooterRow: View {
     }
 }
 
-private struct AccountLibraryTitleScrollSample: Equatable { let sum, insetsTop: CGFloat }
+struct AccountLibraryTitleScrollSample: Equatable {
+    let sum, insetsTop: CGFloat
+    static let zero = Self(sum: 0, insetsTop: 0)
+    static func quantized(sum: CGFloat, insetsTop: CGFloat) -> Self {
+        let clampedInsets = (insetsTop * 2).rounded() / 2
+        let saturation = FeedChromeTitleState.fadeDistance + 4
+        let clampedSum: CGFloat = sum > saturation ? saturation : (sum * 2).rounded() / 2
+        return Self(sum: clampedSum, insetsTop: clampedInsets)
+    }
+}
+
+@MainActor final class AccountLibraryVisibleItemsCache {
+    struct Key: Equatable {
+        let kind: AccountLibraryKind
+        let accountLibraryRevision: Int
+        let itemsCount: Int
+        let firstItemID: String?
+        let lastItemID: String?
+        let sortOrder: LibraryVideoOrder
+        let viewingFilter: WatchLaterViewingFilter
+        let historyFilter: AccountHistoryFilter
+        let debouncedSearch: String
+    }
+    private var cachedKey: Key?
+    private var cachedItems: [AccountVideoEntry] = []
+
+    func resolve(key: Key, compute: () -> [AccountVideoEntry]) -> [AccountVideoEntry] {
+        if cachedKey == key {
+            return cachedItems
+        }
+        let next = compute()
+        cachedKey = key
+        cachedItems = next
+        return next
+    }
+}
 
 private struct AccountLibraryNavigationChromeModifier: ViewModifier {
     let title: String
@@ -84,25 +119,28 @@ struct AccountLibraryListPage: View {
     @State private var editMode: EditMode = .inactive
     @State private var confirmsClear = false
     @State private var searchText = ""
+    @State private var debouncedSearchText = ""
     @State private var sortOrder: LibraryVideoOrder = .original
     @State private var viewingFilter: WatchLaterViewingFilter = .all
     @State private var historyFilter: AccountHistoryFilter = .all
     @State private var rowActionNotice: SearchActionFeedbackNotice?
+    @State private var visibleItemsCache = AccountLibraryVisibleItemsCache()
     var body: some View {
         let supportsNativeSearch = (kind == .history || kind == .watchLater) && sessionStore.isLoggedIn
+        let currentVisibleItems = kind == .watchLater ? resolveVisibleItems() : []
         List(selection: managementEnabled ? $selectedIDs : nil) {
             if kind == .history && sessionStore.isLoggedIn && !items.isEmpty {
                 historySections
             } else {
                 Section {
-                    content
+                    content(visibleItems: currentVisibleItems)
                 } header: {
                     if isSearching {
                         Text("仅搜索已加载的 \(items.count) 个内容").accessibilityIdentifier(
                             kind == .history ? "library.history.search.scope" : "library.watchLater.search.scope")
                     }
                     if kind == .watchLater, viewingFilter != .all {
-                        Text("\(viewingFilter.title) · 已加载 \(items.count) 项，显示 \(visibleItems.count) 项")
+                        Text("\(viewingFilter.title) · 已加载 \(items.count) 项，显示 \(currentVisibleItems.count) 项")
                             .accessibilityIdentifier("library.watchLater.filter.scope")
                     } else if kind == .watchLater, !isSearching, sortOrder != .original {
                         Text("仅排序已加载的 \(items.count) 个内容").accessibilityIdentifier("library.watchLater.sort.scope")
@@ -115,25 +153,40 @@ struct AccountLibraryListPage: View {
                 prompt: kind == .history ? "搜索观看记录" : "搜索已加载的稍后再看")
         ).modifier(
             AccountLibraryVideoManagementModifier(
-                controller: viewModel.libraryManagement, enabled: managementEnabled, entries: visibleItems, source: nil,
+                controller: viewModel.libraryManagement, enabled: managementEnabled,
+                entries: managementEnabled ? currentVisibleItems : [], source: nil,
                 folders: viewModel.favoriteFolders, selection: $selectedIDs, editMode: $editMode, reload: reload,
                 isRootTab: isRootTabContent)
         ).modifier(
             FavoriteFolderManagementModifier(
                 viewModel: viewModel, controller: viewModel.libraryManagement,
                 enabled: kind == .favorites && sessionStore.isLoggedIn)
-        ).onChange(of: searchText) { _, _ in selectedIDs = [] }.onChange(of: sortOrder) { _, _ in selectedIDs = [] }
+        ).task(id: searchText) {
+            let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                if !debouncedSearchText.isEmpty { debouncedSearchText = "" }
+                return
+            }
+            do {
+                try await Task.sleep(for: .milliseconds(150))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            if debouncedSearchText != trimmed { debouncedSearchText = trimmed }
+        }.onChange(of: searchText) { _, _ in selectedIDs = [] }.onChange(of: sortOrder) { _, _ in selectedIDs = [] }
             .onChange(of: viewingFilter) { _, _ in selectedIDs = [] }
             .contentMargins(.top, isRootTabContent ? 0 : nil, for: .scrollContent)
             .formScrollsToTopOnRootTabReselection()
             .onScrollGeometryChange(for: AccountLibraryTitleScrollSample.self) { geometry in
-                AccountLibraryTitleScrollSample(
-                    sum: geometry.contentOffset.y + geometry.contentInsets.top, insetsTop: geometry.contentInsets.top)
+                guard isRootTabContent else { return .zero }
+                return AccountLibraryTitleScrollSample.quantized(
+                    sum: geometry.contentOffset.y + geometry.contentInsets.top,
+                    insetsTop: geometry.contentInsets.top)
             } action: { _, sample in
-                if isRootTabContent {
-                    titleState.update(
-                        scrollSum: sample.sum, insetsTop: sample.insetsTop, tracksRefreshInsetInflation: false)
-                }
+                guard isRootTabContent else { return }
+                titleState.update(
+                    scrollSum: sample.sum, insetsTop: sample.insetsTop, tracksRefreshInsetInflation: false)
             }
             .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: !isRootTabContent)
             .defersRemoteImageLoadsDuringFastScroll()
@@ -173,7 +226,9 @@ struct AccountLibraryListPage: View {
                             Picker("观看状态", selection: $viewingFilter) {
                                 ForEach(WatchLaterViewingFilter.allCases) { option in Text(option.title).tag(option) }
                             }.pickerStyle(.inline)
-                            if let resume = visibleItems.first(where: { $0.resumeTime != nil }) ?? visibleItems.first {
+                            if let resume = currentVisibleItems.first(where: { $0.resumeTime != nil })
+                                ?? currentVisibleItems.first
+                            {
                                 VideoRouteLink(resume.videoItem) { Label("继续播放", systemImage: "play.fill") }
                             }
                             Button("清空稍后再看", systemImage: "trash", role: .destructive) { confirmsClear = true }
@@ -200,6 +255,7 @@ struct AccountLibraryListPage: View {
                 if !selectedIDs.isEmpty { selectedIDs = [] }
                 if editMode != .inactive { editMode = .inactive }
                 if !searchText.isEmpty { searchText = "" }
+                if !debouncedSearchText.isEmpty { debouncedSearchText = "" }
                 if sortOrder != .original { sortOrder = .original }
                 if viewingFilter != .all { viewingFilter = .all }
                 if historyFilter != .all { historyFilter = .all }
@@ -359,7 +415,7 @@ struct AccountLibraryListPage: View {
                 timestampTitle: kind.timestampTitle)
         }
     }
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private func content(visibleItems: [AccountVideoEntry]) -> some View {
         if !sessionStore.isLoggedIn {
             EmptyStateView(title: kind.loggedOutTitle, systemImage: kind.systemImage, message: "登录账号后即可自动同步与管理。")
                 .frame(maxWidth: .infinity)
@@ -430,15 +486,28 @@ struct AccountLibraryListPage: View {
         case .watchLater: viewModel.accountWatchLater
         }
     }
-    private var normalizedSearch: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var normalizedSearch: String { debouncedSearchText }
     private var isSearching: Bool { (kind == .watchLater || kind == .history) && !normalizedSearch.isEmpty }
-    private var visibleItems: [AccountVideoEntry] {
-        switch kind {
-        case .watchLater: sortOrder.arrange(items.filter { viewingFilter.includes($0) }, query: normalizedSearch)
-        case .history:
-            AccountHistoryPresentationPolicy.filterAndSearch(
-                entries: items, filter: historyFilter, query: normalizedSearch)
-        case .favorites: items
+    private func resolveVisibleItems() -> [AccountVideoEntry] {
+        let source = items
+        let key = AccountLibraryVisibleItemsCache.Key(
+            kind: kind,
+            accountLibraryRevision: viewModel.accountLibraryRevision,
+            itemsCount: source.count,
+            firstItemID: source.first?.id,
+            lastItemID: source.last?.id,
+            sortOrder: sortOrder,
+            viewingFilter: viewingFilter,
+            historyFilter: historyFilter,
+            debouncedSearch: normalizedSearch)
+        return visibleItemsCache.resolve(key: key) {
+            switch kind {
+            case .watchLater: sortOrder.arrange(source.filter { viewingFilter.includes($0) }, query: normalizedSearch)
+            case .history:
+                AccountHistoryPresentationPolicy.filterAndSearch(
+                    entries: source, filter: historyFilter, query: normalizedSearch)
+            case .favorites: source
+            }
         }
     }
     private var state: LoadingState {

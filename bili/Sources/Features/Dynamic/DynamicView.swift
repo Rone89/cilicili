@@ -578,7 +578,7 @@ private struct FollowedLiveAvatar: View {
                     Circle().stroke(
                         item.isLive ? appTintFillColor : Color(.separator).opacity(0.32),
                         lineWidth: item.isLive ? 2 : 0.75)
-                }.mediaShadow(.regular)
+                }
                 if item.isLive {
                     HStack(spacing: 3) {
                         Circle().fill(Color(uiColor: AccountMessagePresentationPolicy.unreadBadgeBackgroundUIColor()))

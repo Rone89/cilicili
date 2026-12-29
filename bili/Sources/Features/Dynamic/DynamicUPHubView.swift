@@ -942,6 +942,17 @@ struct DynamicUPSelectedHeaderCard: View {
 
 // MARK: - Scheme B: Sectioned Workbench (Portrait / Phone / Narrow Split View)
 
+struct DynamicUPHubTitleScrollSample: Equatable {
+    let sum, insetsTop: CGFloat
+    static let zero = Self(sum: 0, insetsTop: 0)
+    static func quantized(sum: CGFloat, insetsTop: CGFloat) -> Self {
+        let clampedInsets = (insetsTop * 2).rounded() / 2
+        let saturation = FeedChromeTitleState.fadeDistance + 4
+        let clampedSum: CGFloat = sum > saturation ? saturation : (sum * 2).rounded() / 2
+        return Self(sum: clampedSum, insetsTop: clampedInsets)
+    }
+}
+
 private struct DynamicUPHubWorkbenchView: View {
     @AppStorage("cc.bili.dynamic.upHubDisplayStyle.v2") private var rawStyle = DynamicUPHubDisplayStyle.honeycomb.rawValue
     @AppStorage("cc.bili.dynamic.upHubHoneycombShowsLabels") private var honeycombShowsLabels = true
@@ -1019,43 +1030,31 @@ private struct DynamicUPHubWorkbenchView: View {
                 : "\(sections.others.count)"
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    toolbarRow
-                        .padding(.bottom, 18)
-                    if hubModel.isLoadingPortal && sections.isEmpty {
-                        DynamicUPHubListSkeleton(rowCount: 6)
-                    } else if sections.isEmpty {
-                        DynamicUPHubEmptyView(
-                            isSearching: hubModel.isSearching,
-                            searchQuery: hubModel.selectionModel.searchQuery,
-                            onClearSearch: hubModel.clearSearch)
-                        .padding(.top, 36)
-                    } else {
-                        if !sections.live.isEmpty {
-                            liveSection(sections.live)
-                                .padding(.bottom, 20)
-                        }
-                        if !sections.updated.isEmpty {
-                            updatedSectionContent(
-                                items: visibleUpdated,
-                                totalCount: sections.updated.count,
-                                canToggleExpand: !hubModel.isSearching && sections.updated.count > defaultUpdatedCap,
+                Group {
+                    if displayStyle == .honeycomb {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            workbenchSections(
+                                sections: sections,
+                                visibleUpdated: visibleUpdated,
+                                defaultUpdatedCap: defaultUpdatedCap,
+                                othersTitle: othersTitle,
+                                othersCountText: othersCountText,
                                 columnCount: columnCount,
                                 contentWidth: contentWidth,
                                 honeycombPattern: honeycombPattern)
                         }
-                        if !sections.others.isEmpty {
-                            othersSectionContent(
-                                items: sections.others,
-                                title: othersTitle,
-                                countText: othersCountText,
+                    } else {
+                        VStack(alignment: .leading, spacing: 0) {
+                            workbenchSections(
+                                sections: sections,
+                                visibleUpdated: visibleUpdated,
+                                defaultUpdatedCap: defaultUpdatedCap,
+                                othersTitle: othersTitle,
+                                othersCountText: othersCountText,
                                 columnCount: columnCount,
                                 contentWidth: contentWidth,
-                                honeycombPattern: honeycombPattern,
-                                topSpacing: sections.updated.isEmpty ? 0 : 20)
+                                honeycombPattern: honeycombPattern)
                         }
-                        DynamicUPHubPaginationFooter(hubModel: hubModel)
-                            .padding(.top, 18)
                     }
                 }
                 .adaptiveCenteredFeedContainer(
@@ -1065,9 +1064,10 @@ private struct DynamicUPHubWorkbenchView: View {
                 .padding(.bottom, 18)
             }
             .modifier(DynamicAdaptiveBottomPadding(isRegularWidth: horizontalSizeClass == .regular))
-            .onScrollGeometryChange(for: DynamicTitleScrollSample.self) { geometry in
+            .onScrollGeometryChange(for: DynamicUPHubTitleScrollSample.self) { geometry in
+                guard titleState != nil else { return .zero }
                 let rawSum = geometry.contentOffset.y + geometry.contentInsets.top
-                return DynamicTitleScrollSample.quantized(sum: rawSum, insetsTop: geometry.contentInsets.top)
+                return DynamicUPHubTitleScrollSample.quantized(sum: rawSum, insetsTop: geometry.contentInsets.top)
             } action: { _, sample in
                 titleState?.update(scrollSum: sample.sum, insetsTop: sample.insetsTop, isRefreshing: hubModel.isLoadingPortal)
             }
@@ -1077,6 +1077,55 @@ private struct DynamicUPHubWorkbenchView: View {
             .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
             .refreshable { await hubModel.refresh(isLoggedIn: isLoggedIn) }
             .nativePullRefreshSensitivity()
+        }
+    }
+
+    @ViewBuilder private func workbenchSections(
+        sections: DynamicUPHubSections,
+        visibleUpdated: [DynamicTopUploaderStripItem],
+        defaultUpdatedCap: Int,
+        othersTitle: String,
+        othersCountText: String,
+        columnCount: Int,
+        contentWidth: CGFloat,
+        honeycombPattern: (wide: Int, narrow: Int)
+    ) -> some View {
+        toolbarRow
+            .padding(.bottom, 18)
+        if hubModel.isLoadingPortal && sections.isEmpty {
+            DynamicUPHubListSkeleton(rowCount: 6)
+        } else if sections.isEmpty {
+            DynamicUPHubEmptyView(
+                isSearching: hubModel.isSearching,
+                searchQuery: hubModel.selectionModel.searchQuery,
+                onClearSearch: hubModel.clearSearch)
+            .padding(.top, 36)
+        } else {
+            if !sections.live.isEmpty {
+                liveSection(sections.live)
+                    .padding(.bottom, 20)
+            }
+            if !sections.updated.isEmpty {
+                updatedSectionContent(
+                    items: visibleUpdated,
+                    totalCount: sections.updated.count,
+                    canToggleExpand: !hubModel.isSearching && sections.updated.count > defaultUpdatedCap,
+                    columnCount: columnCount,
+                    contentWidth: contentWidth,
+                    honeycombPattern: honeycombPattern)
+            }
+            if !sections.others.isEmpty {
+                othersSectionContent(
+                    items: sections.others,
+                    title: othersTitle,
+                    countText: othersCountText,
+                    columnCount: columnCount,
+                    contentWidth: contentWidth,
+                    honeycombPattern: honeycombPattern,
+                    topSpacing: sections.updated.isEmpty ? 0 : 20)
+            }
+            DynamicUPHubPaginationFooter(hubModel: hubModel)
+                .padding(.top, 18)
         }
     }
 

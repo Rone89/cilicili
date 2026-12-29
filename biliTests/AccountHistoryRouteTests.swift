@@ -596,6 +596,92 @@ final class AccountHistoryRouteTests: XCTestCase {
         XCTAssertNil(afterClear)
     }
 
+    @MainActor func testMineLibraryAndMessageTitleScrollSamplesClampBeyondThreshold() {
+        let saturation = FeedChromeTitleState.fadeDistance + 4
+
+        let mineTopA = MineTitleScrollSample.quantized(sum: 8.0, insetsTop: 59)
+        let mineTopB = MineTitleScrollSample.quantized(sum: 8.6, insetsTop: 59)
+        let mineDeepA = MineTitleScrollSample.quantized(sum: 120, insetsTop: 59)
+        let mineDeepB = MineTitleScrollSample.quantized(sum: 8_000, insetsTop: 59)
+        XCTAssertNotEqual(mineTopA, mineTopB)
+        XCTAssertEqual(mineDeepA, mineDeepB)
+        XCTAssertEqual(mineDeepA.sum, saturation)
+
+        let libTopA = AccountLibraryTitleScrollSample.quantized(sum: 8.0, insetsTop: 59)
+        let libTopB = AccountLibraryTitleScrollSample.quantized(sum: 8.6, insetsTop: 59)
+        let libDeepA = AccountLibraryTitleScrollSample.quantized(sum: 120, insetsTop: 59)
+        let libDeepB = AccountLibraryTitleScrollSample.quantized(sum: 8_000, insetsTop: 59)
+        XCTAssertNotEqual(libTopA, libTopB)
+        XCTAssertEqual(libDeepA, libDeepB)
+        XCTAssertEqual(libDeepA.sum, saturation)
+
+        let msgTopA = AccountMessageTitleScrollSample.quantized(sum: 8.0, insetsTop: 59)
+        let msgTopB = AccountMessageTitleScrollSample.quantized(sum: 8.6, insetsTop: 59)
+        let msgDeepA = AccountMessageTitleScrollSample.quantized(sum: 120, insetsTop: 59)
+        let msgDeepB = AccountMessageTitleScrollSample.quantized(sum: 8_000, insetsTop: 59)
+        XCTAssertNotEqual(msgTopA, msgTopB)
+        XCTAssertEqual(msgDeepA, msgDeepB)
+        XCTAssertEqual(msgDeepA.sum, saturation)
+    }
+
+    @MainActor func testAccountLibraryVisibleItemsCacheReusesDerivedArrayUntilKeyChanges() {
+        let cache = AccountLibraryVisibleItemsCache()
+        let entry = AccountVideoEntry(
+            bvid: "BV1Cache001", aid: 1, title: "缓存测试视频", pic: nil, duration: 120,
+            owner: VideoOwner(mid: 1, name: "测试UP", face: nil),
+            stat: nil, cid: 1, savedAt: nil, playbackTime: nil, playbackDuration: nil)
+        let keyA = AccountLibraryVisibleItemsCache.Key(
+            kind: .watchLater, accountLibraryRevision: 1, itemsCount: 1,
+            firstItemID: entry.id, lastItemID: entry.id,
+            sortOrder: .original, viewingFilter: .all, historyFilter: .all, debouncedSearch: "")
+        let keyB = AccountLibraryVisibleItemsCache.Key(
+            kind: .watchLater, accountLibraryRevision: 1, itemsCount: 1,
+            firstItemID: entry.id, lastItemID: entry.id,
+            sortOrder: .original, viewingFilter: .all, historyFilter: .all, debouncedSearch: "缓存")
+
+        var computeCount = 0
+        let first = cache.resolve(key: keyA) {
+            computeCount += 1
+            return [entry]
+        }
+        let second = cache.resolve(key: keyA) {
+            computeCount += 1
+            return [entry]
+        }
+        XCTAssertEqual(computeCount, 1)
+        XCTAssertEqual(first.map(\.id), second.map(\.id))
+
+        _ = cache.resolve(key: keyB) {
+            computeCount += 1
+            return [entry]
+        }
+        XCTAssertEqual(computeCount, 2)
+    }
+
+    @MainActor func testUploaderVideoDisplayModelCacheReusesByVideoIDAndUpdatesOnChange() {
+        let cache = UploaderVideoDisplayModelCache()
+        let video1 = VideoItem(
+            bvid: "BV1UpCache01", aid: 10, title: "原始标题", pic: "https://example.com/a.jpg",
+            desc: nil, duration: 180, pubdate: 1_720_000_000,
+            owner: VideoOwner(mid: 42, name: "UP主", face: nil),
+            stat: VideoStat(view: 100, danmaku: 1, reply: 1, like: 1, coin: 1, favorite: 1),
+            cid: 11, pages: nil, dimension: nil)
+        let model1 = cache.displayModel(for: video1)
+        let model2 = cache.displayModel(for: video1)
+        XCTAssertEqual(model1, model2)
+        XCTAssertEqual(model1.title, "原始标题")
+
+        let video1Updated = VideoItem(
+            bvid: "BV1UpCache01", aid: 10, title: "更新后标题", pic: "https://example.com/a.jpg",
+            desc: nil, duration: 180, pubdate: 1_720_000_000,
+            owner: VideoOwner(mid: 42, name: "UP主", face: nil),
+            stat: VideoStat(view: 200, danmaku: 1, reply: 1, like: 1, coin: 1, favorite: 1),
+            cid: 11, pages: nil, dimension: nil)
+        let model3 = cache.displayModel(for: video1Updated)
+        XCTAssertEqual(model3.title, "更新后标题")
+        XCTAssertNotEqual(model1, model3)
+    }
+
     @MainActor private func makeHistoryViewModel() -> (MineViewModel, SessionStore) {
         let suiteName = "AccountHistoryRouteTests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

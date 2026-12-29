@@ -51,7 +51,7 @@ struct SearchView: View {
     }
     var body: some View {
         let showsFloatingTitle = isRootTabContent && (usesTabBarSearchIntegration || !isSearching)
-        let base = searchContent.rootFloatingFeedTitle(
+        let base = searchContent(tracksFloatingTitle: showsFloatingTitle).rootFloatingFeedTitle(
             AppTab.search.title, state: titleState, accessibilityID: "search.feed.title", isEnabled: showsFloatingTitle,
             hasAttachedTopSearchBar: !usesTabBarSearchIntegration
         ).toolbar {
@@ -85,12 +85,12 @@ struct SearchView: View {
             }
         }
     }
-    @ViewBuilder private var searchContent: some View {
+    @ViewBuilder private func searchContent(tracksFloatingTitle: Bool) -> some View {
         if let viewModel = holder.viewModel {
             SearchContentView(
                 viewModel: viewModel, showsHotSearches: hotSearchesObserver.currentValue(in: dependencies.libraryStore),
                 accessoryStore: accessoryStore,
-                titleState: titleState, onDismissKeyboard: { isSearchFocused.wrappedValue = false },
+                titleState: tracksFloatingTitle ? titleState : nil, onDismissKeyboard: { isSearchFocused.wrappedValue = false },
                 onFocusSearch: { isSearchFocused.wrappedValue = true })
         } else {
             SearchLoadingList().task { holder.configure(api: dependencies.api) }

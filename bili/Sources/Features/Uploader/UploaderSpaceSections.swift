@@ -230,7 +230,7 @@ struct UploaderVideosSection: View {
                 ForEach(videos) { video in
                     VideoRouteLink(video) {
                         HomeFeedVideoCardLabel(
-                            metrics: metrics, display: VideoCardDisplayModel(video: video),
+                            metrics: metrics, display: viewModel.cachedVideoCardDisplayModel(for: video),
                             showsAuthorIdentity: false, usesGenericAuthorIcon: false)
                         .overlay(alignment: .topLeading) {
                             if video.isChargingExclusive {

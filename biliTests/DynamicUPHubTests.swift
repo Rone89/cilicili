@@ -232,4 +232,44 @@ import XCTest
         XCTAssertTrue(DynamicUPHubLayoutPolicy.shouldPrefetchMore(rowIndex: 9, totalRows: 10))
         XCTAssertTrue(DynamicUPHubLayoutPolicy.shouldPrefetchMore(rowIndex: 0, totalRows: 1))
     }
+
+    func testDynamicAndSearchTitleScrollSamplesClampBeyondFadeThreshold() {
+        let saturation = FeedChromeTitleState.fadeDistance + 4
+
+        let hubTopA = DynamicUPHubTitleScrollSample.quantized(sum: 10.0, insetsTop: 59)
+        let hubTopB = DynamicUPHubTitleScrollSample.quantized(sum: 10.6, insetsTop: 59)
+        let hubDeepA = DynamicUPHubTitleScrollSample.quantized(sum: 120, insetsTop: 59)
+        let hubDeepB = DynamicUPHubTitleScrollSample.quantized(sum: 6_400, insetsTop: 59)
+        XCTAssertNotEqual(hubTopA, hubTopB)
+        XCTAssertEqual(hubDeepA, hubDeepB)
+        XCTAssertEqual(hubDeepA.sum, saturation)
+
+        let feedTopA = DynamicFeedTitleScrollSample.quantized(sum: 0.2, insetsTop: 59)
+        let feedTopB = DynamicFeedTitleScrollSample.quantized(sum: 12.0, insetsTop: 59)
+        let feedDeepA = DynamicFeedTitleScrollSample.quantized(sum: 120, insetsTop: 59)
+        let feedDeepB = DynamicFeedTitleScrollSample.quantized(sum: 6_400, insetsTop: 59)
+        XCTAssertTrue(feedTopA.isAtTop)
+        XCTAssertFalse(feedTopB.isAtTop)
+        XCTAssertNotEqual(feedTopA, feedTopB)
+        XCTAssertEqual(feedDeepA, feedDeepB)
+        XCTAssertEqual(feedDeepA.sum, saturation)
+
+        let feedNoTitleA = DynamicFeedTitleScrollSample.quantized(sum: 20, insetsTop: 59, tracksTitle: false)
+        let feedNoTitleB = DynamicFeedTitleScrollSample.quantized(sum: 6_400, insetsTop: 59, tracksTitle: false)
+        XCTAssertEqual(feedNoTitleA, feedNoTitleB)
+
+        let searchTopA = SearchTitleScrollSample.quantized(sum: 0.2, insetsTop: 59)
+        let searchTopB = SearchTitleScrollSample.quantized(sum: 12.0, insetsTop: 59)
+        let searchDeepA = SearchTitleScrollSample.quantized(sum: 120, insetsTop: 59)
+        let searchDeepB = SearchTitleScrollSample.quantized(sum: 6_400, insetsTop: 59)
+        XCTAssertTrue(searchTopA.isAtTop)
+        XCTAssertFalse(searchTopB.isAtTop)
+        XCTAssertNotEqual(searchTopA, searchTopB)
+        XCTAssertEqual(searchDeepA, searchDeepB)
+        XCTAssertEqual(searchDeepA.sum, saturation)
+
+        let searchNoTitleA = SearchTitleScrollSample.quantized(sum: 20, insetsTop: 59, tracksTitle: false)
+        let searchNoTitleB = SearchTitleScrollSample.quantized(sum: 6_400, insetsTop: 59, tracksTitle: false)
+        XCTAssertEqual(searchNoTitleA, searchNoTitleB)
+    }
 }

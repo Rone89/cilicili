@@ -1,7 +1,20 @@
 import SwiftUI
 import UIKit
 
-private struct SearchTitleScrollSample: Equatable { let sum, insetsTop: CGFloat }
+struct SearchTitleScrollSample: Equatable {
+    let sum, insetsTop: CGFloat
+    let isAtTop: Bool
+    static func quantized(sum: CGFloat, insetsTop: CGFloat, tracksTitle: Bool = true) -> Self {
+        let isAtTop = sum <= 0.5
+        guard tracksTitle else {
+            return Self(sum: isAtTop ? 0 : 1, insetsTop: 0, isAtTop: isAtTop)
+        }
+        let clampedInsets = (insetsTop * 2).rounded() / 2
+        let saturation = FeedChromeTitleState.fadeDistance + 4
+        let clampedSum: CGFloat = sum > saturation ? saturation : (sum * 2).rounded() / 2
+        return Self(sum: clampedSum, insetsTop: clampedInsets, isAtTop: isAtTop)
+    }
+}
 
 nonisolated enum SearchPresentationPolicy {
     static let minimumChipHeight: CGFloat = 44
@@ -92,24 +105,17 @@ struct SearchListView: View {
         Array(repeating: GridItem(.flexible(), spacing: 12), count: max(resultColumnCount, 1))
     }
     var body: some View {
+        let usesOuterLazyStack = !viewModel.showsDiscovery && resultColumnCount == 1
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                if !viewModel.showsDiscovery {
-                    let bleedsScopeBar = containerSize.width <= AdaptiveLayoutPolicy.searchResultsMaxWidth
-                    scopeBar(bleedsToEdges: bleedsScopeBar)
-                        .padding(.horizontal, bleedsScopeBar ? -horizontalInset : 0)
-                }
-                if viewModel.showsDiscovery {
-                    discoveryContent
-                } else if viewModel.results.isEmpty && viewModel.state.isLoading {
-                    SearchLoadingContent(scope: viewModel.selectedScope, columnCount: resultColumnCount)
-                } else if viewModel.showsEmptyResults {
-                    EmptyStateView(
-                        title: viewModel.emptyResultsTitle, systemImage: viewModel.selectedScope.systemImage,
-                        message: "换个关键词或切换搜索类型试试。"
-                    ).padding(.top, 10)
+            Group {
+                if usesOuterLazyStack {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        scrollBodyContent
+                    }
                 } else {
-                    resultsContent
+                    VStack(alignment: .leading, spacing: 12) {
+                        scrollBodyContent
+                    }
                 }
             }.adaptiveCenteredFeedContainer(
                 maxWidth: AdaptiveLayoutPolicy.searchResultsMaxWidth, horizontalInset: horizontalInset,
@@ -124,24 +130,37 @@ struct SearchListView: View {
                 trailingChromeClearance = geometry.trailingChromeClearance
             }
         }.accessibilityIdentifier("search.results").scrollPosition($scrollPosition).onScrollGeometryChange(
-            for: CGFloat.self
+            for: SearchTitleScrollSample.self
         ) { geometry in
-            geometry.contentOffset.y + geometry.contentInsets.top
-        } action: { _, offset in
-            scrollOffsets.current = offset
-        }.onScrollGeometryChange(for: SearchTitleScrollSample.self) { geometry in
-            SearchTitleScrollSample(
-                sum: geometry.contentOffset.y + geometry.contentInsets.top, insetsTop: geometry.contentInsets.top)
+            SearchTitleScrollSample.quantized(
+                sum: geometry.contentOffset.y + geometry.contentInsets.top,
+                insetsTop: geometry.contentInsets.top,
+                tracksTitle: titleState != nil)
         } action: { _, sample in
+            if sample.isAtTop {
+                scrollOffsets.current = 0
+            } else if scrollOffsets.current <= 0.5 {
+                scrollOffsets.current = max(1, sample.sum)
+            }
             titleState?.update(
                 scrollSum: sample.sum, insetsTop: sample.insetsTop, tracksRefreshInsetInflation: false)
+        }.onScrollPhaseChange { _, phase, context in
+            if phase == .idle || phase == .decelerating {
+                scrollOffsets.current = max(0, context.geometry.contentOffset.y + context.geometry.contentInsets.top)
+            }
         }.onDisappear { scrollOffsets.saved = scrollOffsets.current }.onAppear {
             if let saved = scrollOffsets.saved { scrollPosition.scrollTo(y: saved) }
         }.onChange(of: rootTabScrollRequest) { _, request in
             guard request != nil, scrollOffsets.current > 0.5 else { return }
             scrollOffsets.saved = nil
             withAnimation(reduceMotion ? nil : .smooth(duration: 0.34)) { scrollPosition.scrollTo(edge: .top) }
-        }.onChange(of: viewModel.query) { _, _ in resetScrollPosition() }.onChange(of: viewModel.selectedScope) {
+        }.onChange(of: viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) { _, isEmpty in
+            if isEmpty { resetScrollPosition() }
+        }.onChange(of: viewModel.showsDiscovery) { _, _ in
+            resetScrollPosition()
+        }.onChange(of: viewModel.state == .loading && viewModel.results.isEmpty) { _, isStartingSearch in
+            if isStartingSearch { resetScrollPosition() }
+        }.onChange(of: viewModel.selectedScope) {
             _, _ in resetScrollPosition()
         }.onChange(of: viewModel.selectedOrder) { _, _ in resetScrollPosition() }.contentMargins(
             .top, 0, for: .scrollContent
@@ -152,6 +171,25 @@ struct SearchListView: View {
                 notice: $actionNotice,
                 minimumHeight: SearchPresentationPolicy.minimumChipHeight
             )
+    }
+    @ViewBuilder private var scrollBodyContent: some View {
+        if !viewModel.showsDiscovery {
+            let bleedsScopeBar = containerSize.width <= AdaptiveLayoutPolicy.searchResultsMaxWidth
+            scopeBar(bleedsToEdges: bleedsScopeBar)
+                .padding(.horizontal, bleedsScopeBar ? -horizontalInset : 0)
+        }
+        if viewModel.showsDiscovery {
+            discoveryContent
+        } else if viewModel.results.isEmpty && viewModel.state.isLoading {
+            SearchLoadingContent(scope: viewModel.selectedScope, columnCount: resultColumnCount)
+        } else if viewModel.showsEmptyResults {
+            EmptyStateView(
+                title: viewModel.emptyResultsTitle, systemImage: viewModel.selectedScope.systemImage,
+                message: "换个关键词或切换搜索类型试试。"
+            ).padding(.top, 10)
+        } else {
+            resultsContent
+        }
     }
     private func presentActionFeedback(isSuccess: Bool, message: String) {
         withAnimation(reduceMotion ? nil : .spring(duration: 0.26)) {
@@ -517,7 +555,7 @@ struct SearchLoadingList: View {
             let columnCount = SearchPresentationPolicy.effectiveColumnCount(
                 baseColumnCount: baseColumnCount, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 12) {
                     SearchLoadingContent(scope: .video, columnCount: columnCount)
                 }.adaptiveCenteredFeedContainer(
                     maxWidth: AdaptiveLayoutPolicy.searchResultsMaxWidth, horizontalInset: horizontalInset,

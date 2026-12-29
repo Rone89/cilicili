@@ -340,12 +340,22 @@ struct DynamicFeedScrollRestoration: ViewModifier {
     @State private var position = ScrollPosition()
     @State private var samples = DynamicFeedScrollState()
     func body(content: Content) -> some View {
-        content.scrollPosition($position).onScrollGeometryChange(for: DynamicTitleScrollSample.self) { geometry in
+        content.scrollPosition($position).onScrollGeometryChange(for: DynamicFeedTitleScrollSample.self) { geometry in
             let rawSum = geometry.contentOffset.y + geometry.contentInsets.top
-            return DynamicTitleScrollSample.quantized(sum: rawSum, insetsTop: geometry.contentInsets.top)
+            return DynamicFeedTitleScrollSample.quantized(
+                sum: rawSum, insetsTop: geometry.contentInsets.top, tracksTitle: titleState != nil)
         } action: { _, sample in
-            samples.update(max(0, sample.sum), for: viewModel)
+            if sample.isAtTop {
+                samples.update(0, for: viewModel)
+            } else if samples.isAtTop(of: viewModel) {
+                samples.update(max(1, sample.sum), for: viewModel)
+            }
             titleState?.update(scrollSum: sample.sum, insetsTop: sample.insetsTop, isRefreshing: isRefreshing)
+        }.onScrollPhaseChange { _, phase, context in
+            if phase == .idle || phase == .decelerating {
+                let offset = max(0, context.geometry.contentOffset.y + context.geometry.contentInsets.top)
+                samples.update(offset, for: viewModel)
+            }
         }.onChange(of: ObjectIdentifier(viewModel)) { _, _ in restorePosition() }.onAppear {
             restorePosition()
             viewModel.resumeVisibleDetailPrewarmIfNeeded()
@@ -397,6 +407,21 @@ struct DynamicTitleScrollSample: Equatable {
             quantizedSum = (sum / 8).rounded() * 8
         }
         return Self(sum: quantizedSum, insetsTop: clampedInsets)
+    }
+}
+
+struct DynamicFeedTitleScrollSample: Equatable {
+    let sum, insetsTop: CGFloat
+    let isAtTop: Bool
+    static func quantized(sum: CGFloat, insetsTop: CGFloat, tracksTitle: Bool = true) -> Self {
+        let isAtTop = sum <= 0.5
+        guard tracksTitle else {
+            return Self(sum: isAtTop ? 0 : 1, insetsTop: 0, isAtTop: isAtTop)
+        }
+        let clampedInsets = (insetsTop * 2).rounded() / 2
+        let saturation = FeedChromeTitleState.fadeDistance + 4
+        let clampedSum: CGFloat = sum > saturation ? saturation : (sum * 2).rounded() / 2
+        return Self(sum: clampedSum, insetsTop: clampedInsets, isAtTop: isAtTop)
     }
 }
 

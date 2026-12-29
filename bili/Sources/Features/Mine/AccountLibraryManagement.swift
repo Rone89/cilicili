@@ -272,7 +272,7 @@ struct AccountLibraryVideoManagementModifier: ViewModifier {
     @State private var confirmsRemoval = false
     @State private var transferAction: LibraryVideoManagementAction?
     func body(content: Content) -> some View {
-        let candidateFolders = folders.filter { $0.id != source?.id }
+        let candidateFolders = enabled ? folders.filter { $0.id != source?.id } : []
         let retryCount = controller.retryItemCount(source: source)
         let showsBlockingAlert =
             enabled && controller.message != nil
@@ -333,7 +333,7 @@ struct AccountLibraryVideoManagementModifier: ViewModifier {
             Button("好") { controller.message = nil }
         } message: {
             Text(controller.message ?? "")
-        }.onChange(of: editMode.isEditing ? entries.map(\.id) : []) { _, _ in
+        }.onChange(of: enabled && editMode.isEditing ? entries.map(\.id) : []) { _, _ in
             if !selection.isEmpty { selection.formIntersection(selectableIDs) }
         }.onChange(of: editMode) {
             _, mode in if !mode.isEditing { clearSelectionState() }

@@ -13,6 +13,63 @@ nonisolated struct UploaderScrollSample: Equatable, Sendable {
     }
 }
 
+@MainActor final class UploaderVideoDisplayModelCache {
+    private struct Entry {
+        let title: String
+        let pic: String?
+        let duration: Int?
+        let pubdate: Int?
+        let viewCount: Int?
+        let ownerName: String?
+        let model: VideoCardDisplayModel
+    }
+    private var entries: [String: Entry] = [:]
+
+    func displayModel(for video: VideoItem) -> VideoCardDisplayModel {
+        let viewCount = video.stat?.view
+        let ownerName = video.owner?.name
+        if let existing = entries[video.id],
+            existing.title == video.title,
+            existing.pic == video.pic,
+            existing.duration == video.duration,
+            existing.pubdate == video.pubdate,
+            existing.viewCount == viewCount,
+            existing.ownerName == ownerName
+        {
+            return existing.model
+        }
+        let model = VideoCardDisplayModel(video: video)
+        if entries.count >= 512 {
+            entries.removeAll(keepingCapacity: true)
+        }
+        entries[video.id] = Entry(
+            title: video.title,
+            pic: video.pic,
+            duration: video.duration,
+            pubdate: video.pubdate,
+            viewCount: viewCount,
+            ownerName: ownerName,
+            model: model)
+        return model
+    }
+}
+
+extension UploaderViewModel {
+    @MainActor private static let videoDisplayModelCaches =
+        NSMapTable<UploaderViewModel, UploaderVideoDisplayModelCache>.weakToStrongObjects()
+
+    func cachedVideoCardDisplayModel(for video: VideoItem) -> VideoCardDisplayModel {
+        let cache: UploaderVideoDisplayModelCache
+        if let existing = Self.videoDisplayModelCaches.object(forKey: self) {
+            cache = existing
+        } else {
+            cache = UploaderVideoDisplayModelCache()
+            Self.videoDisplayModelCaches.setObject(cache, forKey: self)
+        }
+        return cache.displayModel(for: video)
+    }
+}
+
 struct UploaderView: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @EnvironmentObject private var sessionStore: SessionStore
@@ -634,7 +691,7 @@ private struct UploaderSpaceOverviewContent: View {
                     ForEach(Array(videos.prefix(limit).enumerated()), id: \.offset) { _, video in
                         VideoRouteLink(video) {
                             HomeFeedVideoCardLabel(
-                                metrics: metrics, display: VideoCardDisplayModel(video: video),
+                                metrics: metrics, display: viewModel.cachedVideoCardDisplayModel(for: video),
                                 showsAuthorIdentity: false, usesGenericAuthorIcon: false)
                         }.searchVideoContextMenu(
                             video: video,
