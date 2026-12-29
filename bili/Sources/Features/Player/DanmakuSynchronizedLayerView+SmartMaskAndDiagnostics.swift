@@ -128,28 +128,46 @@ extension DanmakuSynchronizedLayerView {
             return
         }
         let now = explicitTime ?? resolvedPlaybackTime()
-        let snapshot = maskLoader.activeLoadedSegments(around: now)
+        let prepared = maskLoader.prepareSegments(around: now)
+        guard !prepared.isEmpty else { return }
+        let currentAspect = configuration?.videoAspectRatio
+        let currentPictureRect = configuration?.pictureFrameOverride
+        let layoutGeometryChanged = lastAppliedMaskBounds != bounds
+            || lastAppliedMaskAspectRatio != currentAspect
+            || lastAppliedMaskPictureRect != currentPictureRect
+        let attachmentMatches = lastAppliedMaskWasAllOpaque
+            ? (containerLayer.mask == nil)
+            : (maskHostLayer != nil && containerLayer.mask === maskHostLayer)
+        if lastAppliedMaskSegmentsVersion == prepared.version && !layoutGeometryChanged && attachmentMatches {
+            return
+        }
+        let snapshot = maskLoader.loadedSegmentsSnapshot(around: now, segIdx: prepared.segIdx)
         guard !snapshot.segments.isEmpty else { return }
         if snapshot.segments.values.allSatisfy(\.isAllFullOpaque) {
             detachSmartMaskLayer()
+            lastAppliedMaskSegmentsVersion = snapshot.version
+            lastAppliedMaskWasAllOpaque = true
+            lastAppliedMaskBounds = bounds
+            lastAppliedMaskAspectRatio = currentAspect
+            lastAppliedMaskPictureRect = currentPictureRect
             return
         }
         let (host, shape, bitmap) = ensureSmartMaskLayers()
-        let pictureRect = configuration?.pictureFrameOverride
-            ?? DanmakuVideoViewport.aspectFit(in: bounds, aspectRatio: configuration?.videoAspectRatio)
+        let pictureRect = currentPictureRect
+            ?? DanmakuVideoViewport.aspectFit(in: bounds, aspectRatio: currentAspect)
         let usesBitmap = snapshot.segments.values.first?.isBitmapSegment ?? false
         let vectorViewBox = snapshot.segments.values.compactMap(\.vectorViewBox).first
         let nextIndices = Set(snapshot.segments.keys)
-        let currentAspect = configuration?.videoAspectRatio
-        let currentPictureRect = configuration?.pictureFrameOverride
         let segmentsChanged = nextIndices != installedSmartMaskSegmentIndices
-        let geometryChanged = lastAppliedMaskBounds != bounds
-            || lastAppliedMaskAspectRatio != currentAspect
-            || lastAppliedMaskPictureRect != currentPictureRect
+        let geometryChanged = layoutGeometryChanged
             || activeSmartMaskVectorViewBox != vectorViewBox
             || activeSmartMaskUsesBitmap != usesBitmap
         let attachmentChanged = containerLayer.mask !== host
-        guard segmentsChanged || geometryChanged || attachmentChanged else { return }
+        guard segmentsChanged || geometryChanged || attachmentChanged else {
+            lastAppliedMaskSegmentsVersion = snapshot.version
+            lastAppliedMaskWasAllOpaque = false
+            return
+        }
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -221,6 +239,8 @@ extension DanmakuSynchronizedLayerView {
             pictureRect: pictureRect, vectorViewBox: vectorViewBox, usesBitmap: usesBitmap)
         if containerLayer.mask !== host { containerLayer.mask = host }
         CATransaction.commit()
+        lastAppliedMaskSegmentsVersion = snapshot.version
+        lastAppliedMaskWasAllOpaque = false
         lastAppliedMaskBounds = bounds
         lastAppliedMaskAspectRatio = currentAspect
         lastAppliedMaskPictureRect = currentPictureRect
@@ -249,6 +269,8 @@ extension DanmakuSynchronizedLayerView {
             bitmap.removeAnimation(forKey: key)
         }
         installedSmartMaskSegmentIndices.removeAll()
+        lastAppliedMaskSegmentsVersion = nil
+        lastAppliedMaskWasAllOpaque = false
         switch frame.content {
         case .vector(let path, let viewBox, _):
             activeSmartMaskVectorViewBox = viewBox
@@ -284,6 +306,8 @@ extension DanmakuSynchronizedLayerView {
         }
         CATransaction.commit()
         installedSmartMaskSegmentIndices.removeAll()
+        lastAppliedMaskSegmentsVersion = nil
+        lastAppliedMaskWasAllOpaque = false
         activeSmartMaskVectorViewBox = nil
         activeSmartMaskUsesBitmap = false
         lastAppliedMaskFramePTS = nil
@@ -477,17 +501,40 @@ extension DanmakuSynchronizedLayerView {
     private func finishPrewarmTask(id: UUID, keys: [String]) {
         activePrewarmTasks.removeValue(forKey: id)
         for key in keys { inFlightPrewarmKeys.remove(key) }
+        drainPendingPrewarmBatchesIfPossible()
+    }
+    private func drainPendingPrewarmBatchesIfPossible() {
+        while activePrewarmTasks.count < Self.maximumConcurrentPrewarmTasks, !pendingPrewarmBatches.isEmpty {
+            let next = pendingPrewarmBatches.removeFirst()
+            launchPrewarmBatch(next.jobs, priority: next.priority)
+        }
     }
     private func dispatchPrewarmBatch(_ jobs: [DanmakuPrewarmRawJob], priority: TaskPriority) {
         let queuedKeys = jobs.map(\.key)
         for key in queuedKeys { inFlightPrewarmKeys.insert(key) }
+        debugDispatchedPrewarmBatchCount &+= 1
+        if activePrewarmTasks.count >= Self.maximumConcurrentPrewarmTasks {
+            if priority == .userInitiated {
+                pendingPrewarmBatches.insert((jobs: jobs, priority: priority), at: 0)
+            } else {
+                pendingPrewarmBatches.append((jobs: jobs, priority: priority))
+            }
+            while pendingPrewarmBatches.count > Self.maximumPendingPrewarmBatches {
+                let dropped = pendingPrewarmBatches.removeLast()
+                for job in dropped.jobs { inFlightPrewarmKeys.remove(job.key) }
+            }
+            return
+        }
+        launchPrewarmBatch(jobs, priority: priority)
+    }
+    private func launchPrewarmBatch(_ jobs: [DanmakuPrewarmRawJob], priority: TaskPriority) {
+        let queuedKeys = jobs.map(\.key)
         let taskID = UUID()
         let cache = textCache
         let countLock = backgroundPrewarmCountLock
         let abortLock = prewarmAbortedExpiredCountLock
         let gate = prewarmClockGate
         let capturedGen = gate.currentGeneration()
-        debugDispatchedPrewarmBatchCount &+= 1
         activePrewarmTasks[taskID] = Task.detached(priority: priority) { [weak self] in
             for job in jobs {
                 if Task.isCancelled || !gate.isCurrent(capturedGen) { break }

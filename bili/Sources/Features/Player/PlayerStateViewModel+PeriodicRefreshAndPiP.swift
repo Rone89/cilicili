@@ -99,6 +99,7 @@ extension PlayerStateViewModel {
                 lastBackgroundPlaybackNowPlayingSyncAt = now
                 syncRemotePlaybackControls(forceNowPlayingTimeUpdate: true)
             }
+            pauseTimeObserverForBackgroundAudioIfNeeded()
             return false
         }
         if continuesPlaybackInBackground {
@@ -115,6 +116,7 @@ extension PlayerStateViewModel {
                 lastBackgroundPlaybackNowPlayingSyncAt = now
                 syncRemotePlaybackControls(forceNowPlayingTimeUpdate: true)
             }
+            pauseTimeObserverForBackgroundAudioIfNeeded()
             return false
         }
         #if DEBUG
@@ -205,6 +207,7 @@ extension PlayerStateViewModel {
         guard continuesPlaybackInBackground else { return }
         engine.restoreVideoSurfaceAfterBackgroundPlayback()
         if surfaceView != nil { refreshSurfaceLayout() }
+        resumeTimeObserverAfterBackgroundIfNeeded()
     }
     @discardableResult func prepareStoppedPlaybackAfterAppBackgroundIfNeeded() -> Bool {
         guard isPlaybackStoppedForAppBackground else { return false }
@@ -662,11 +665,35 @@ extension PlayerStateViewModel {
         deferredBufferingIndicatorTask?.cancel()
         deferredBufferingIndicatorTask = nil
     }
+    var shouldPauseTimeObserverForBackgroundAudio: Bool {
+        isAppInBackgroundForNowPlaying && !isPictureInPictureActive
+    }
+    func pauseTimeObserverForBackgroundAudioIfNeeded() {
+        guard shouldPauseTimeObserverForBackgroundAudio else { return }
+        timeObserver?.invalidate()
+        timeObserver = nil
+    }
+    private func resumeTimeObserverAfterBackgroundIfNeeded() {
+        guard !isTerminated, !shouldPauseTimeObserverForBackgroundAudio else { return }
+        if timeObserver == nil {
+            rescheduleTimeObserverIfNeeded(force: true)
+        }
+        refreshPlaybackState()
+    }
     private func startTimeObserver() {
         timeObserver?.invalidate()
+        guard !shouldPauseTimeObserverForBackgroundAudio else {
+            timeObserver = nil
+            return
+        }
         let timer = Timer(timeInterval: playbackStateRefreshInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isTerminated else { return }
+                if self.shouldPauseTimeObserverForBackgroundAudio {
+                    self.timeObserver?.invalidate()
+                    self.timeObserver = nil
+                    return
+                }
                 let baselineSurfaceGeneration = self.surfaceAttachmentGeneration
                 guard self.hasCurrentSurface(generation: baselineSurfaceGeneration) else { return }
                 self.refreshPlaybackState()
@@ -677,6 +704,10 @@ extension PlayerStateViewModel {
         timeObserver = timer
     }
     func rescheduleTimeObserverIfNeeded(force: Bool = false) {
+        if shouldPauseTimeObserverForBackgroundAudio {
+            pauseTimeObserverForBackgroundAudioIfNeeded()
+            return
+        }
         let desiredInterval = desiredPlaybackStateRefreshInterval()
         guard force || timeObserver == nil || abs(desiredInterval - playbackStateRefreshInterval) > 0.05 else { return }
         playbackStateRefreshInterval = desiredInterval
@@ -1604,7 +1635,12 @@ extension PlayerStateViewModel {
     func syncPictureInPictureState() {
         let nextActive = isNativePictureInPictureActive || pictureInPictureController?.isPictureInPictureActive == true
             || engine.isPictureInPictureActive
-        if isPictureInPictureActive != nextActive { isPictureInPictureActive = nextActive }
+        if isPictureInPictureActive != nextActive {
+            isPictureInPictureActive = nextActive
+            if nextActive && timeObserver == nil && !isTerminated {
+                rescheduleTimeObserverIfNeeded(force: true)
+            }
+        }
     }
     #if DEBUG
         var hasConfiguredPictureInPictureControllerForTesting: Bool { pictureInPictureController != nil }

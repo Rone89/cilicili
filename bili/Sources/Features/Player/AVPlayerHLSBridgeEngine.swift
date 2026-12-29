@@ -24,7 +24,7 @@ import UIKit
     let audioSession: PlaybackAudioSession
     weak var viewModel: PlayerStateViewModel?
     nonisolated(unsafe) var itemNotificationObservers: [NSObjectProtocol] = []
-    var itemReadinessTimeoutTask, firstFrameWatchdogTask: Task<Void, Never>?
+    var itemReadinessTimeoutTask, firstFrameWatchdogTask, firstFrameProbeTask: Task<Void, Never>?
     var firstFrameWatchdogGeneration = 0
     var playerObservers: [NSKeyValueObservation] = []
     var itemObservers: [NSKeyValueObservation] = []
@@ -219,6 +219,7 @@ import UIKit
         terminalStallTask?.cancel()
         itemReadinessTimeoutTask?.cancel()
         firstFrameWatchdogTask?.cancel()
+        firstFrameProbeTask?.cancel()
         recoveryFrameCacheTask?.cancel()
         liveHLSProxy?.stop()
     }

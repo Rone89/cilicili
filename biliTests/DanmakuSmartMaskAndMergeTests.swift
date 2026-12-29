@@ -644,6 +644,83 @@ import zlib
         view.stop()
     }
 
+    func testDanmakuMaskLoadedSegmentPrecomputesIsAllFullOpaqueAndMetadata() {
+        let viewBox = CGSize(width: 320, height: 180)
+        let opaqueFrame1 = DanmakuMaskDecodedFrame(
+            ptsMilliseconds: 0,
+            content: .vector(path: CGPath(rect: CGRect(origin: .zero, size: viewBox), transform: nil),
+                viewBox: viewBox, isFullOpaque: true))
+        let opaqueFrame2 = DanmakuMaskDecodedFrame(
+            ptsMilliseconds: 500,
+            content: .vector(path: CGPath(rect: CGRect(origin: .zero, size: viewBox), transform: nil),
+                viewBox: viewBox, isFullOpaque: true))
+        let cutoutFrame = DanmakuMaskDecodedFrame(
+            ptsMilliseconds: 1000,
+            content: .vector(path: CGPath(rect: CGRect(x: 0, y: 0, width: 100, height: 180), transform: nil),
+                viewBox: viewBox, isFullOpaque: false))
+
+        let allOpaqueSegment = DanmakuMaskLoadedSegment(
+            index: 0, startSeconds: 0, endSeconds: 2, frames: [opaqueFrame1, opaqueFrame2])
+        XCTAssertTrue(allOpaqueSegment.isAllFullOpaque)
+        XCTAssertEqual(allOpaqueSegment.vectorViewBox, viewBox)
+        XCTAssertFalse(allOpaqueSegment.isBitmapSegment)
+
+        let mixedSegment = DanmakuMaskLoadedSegment(
+            index: 1, startSeconds: 2, endSeconds: 4, frames: [opaqueFrame1, cutoutFrame])
+        XCTAssertFalse(mixedSegment.isAllFullOpaque)
+        XCTAssertEqual(mixedSegment.vectorViewBox, viewBox)
+        XCTAssertFalse(mixedSegment.isBitmapSegment)
+    }
+
+    func testStaticDanmakuFrameRateRangeDoesNotLock120HzAndUsesDiscreteVisibilityAnimation() throws {
+        let auto120 = DanmakuFrameRatePolicy.staticFrameRateRange(
+            displayMaximum: 120, requestedFrameRate: .auto,
+            isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: false)
+        let fps60 = DanmakuFrameRatePolicy.staticFrameRateRange(
+            displayMaximum: 120, requestedFrameRate: .fps60,
+            isLoadShedding: false, isLowPowerMode: false, isThermallyConstrained: false)
+        let loadShed = DanmakuFrameRatePolicy.staticFrameRateRange(
+            displayMaximum: 120, requestedFrameRate: .auto,
+            isLoadShedding: true, isLowPowerMode: true, isThermallyConstrained: true)
+
+        XCTAssertEqual(auto120, DanmakuFrameRatePolicy.staticAnchoredFrameRateRange)
+        XCTAssertEqual(fps60, DanmakuFrameRatePolicy.staticAnchoredFrameRateRange)
+        XCTAssertEqual(loadShed, DanmakuFrameRatePolicy.staticAnchoredFrameRateRange)
+        XCTAssertLessThanOrEqual(auto120.maximum, 30)
+        XCTAssertLessThan(auto120.preferred, 60)
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let view = DanmakuSynchronizedLayerView(frame: CGRect(x: 0, y: 0, width: 844, height: 390))
+        view.debugDisplayMaximumFPSOverride = 120
+        view.setClockMode(.standalone)
+        let window = UIWindow(windowScene: scene)
+        window.isHidden = false
+        window.rootViewController = UIViewController()
+        window.rootViewController?.view.addSubview(view)
+        defer {
+            view.stop()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let topItem = DanmakuItem(id: "static-top-1", time: 0.2, mode: 5, fontSize: 25, color: 0xFFFFFF, text: "顶部静止弹幕")
+        let settings = DanmakuSettings(
+            hidesInPortrait: false,
+            danmakuKit: DanmakuKitRenderSettings(displayArea: .full, preferredFrameRate: .auto))
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: [topItem], itemsRevision: 1, currentTime: 0.0, isPlaying: true, playbackRate: 1.0,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false, settings: settings,
+            topInset: 0, bottomInset: 0))
+        view.debugScheduleForTesting(at: 0.0)
+
+        XCTAssertEqual(view.debugFirstStaticAnimationFrameRateRange, DanmakuFrameRatePolicy.staticAnchoredFrameRateRange)
+        let visibility = try XCTUnwrap(
+            view.activeEntries.first?.layer.animation(forKey: "danmaku.sync.visibility") as? CAKeyframeAnimation)
+        XCTAssertEqual(visibility.calculationMode, .discrete)
+        XCTAssertEqual(visibility.values?.count, 3)
+        XCTAssertEqual(visibility.keyTimes?.count, 4)
+    }
+
     // MARK: - Helpers
 
     private static func makeSyntheticWebMask(segments: [(startMs: UInt64, frames: [(ptsMs: UInt64, svg: String)])])

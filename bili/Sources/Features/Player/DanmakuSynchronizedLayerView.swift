@@ -41,6 +41,8 @@ import os
     static let prewarmCoalesceLeadThreshold: Double = 4.5
     static let minimumCoalescedPrewarmBatchCount = 6
     static let maximumPrewarmItemsPerPass = 48
+    static let maximumConcurrentPrewarmTasks = 2
+    static let maximumPendingPrewarmBatches = 4
     private static let maximumUrgentSyncRasterizationsPerTick = 2
     private static let maximumUrgentPassDuration: CFTimeInterval = 0.0035
     static let maximumUrgentBackfillPrewarmCount = 56
@@ -80,6 +82,7 @@ import os
     private var backgroundObserver: NSObjectProtocol?
     private var foregroundObserver: NSObjectProtocol?
     var activePrewarmTasks: [UUID: Task<Void, Never>] = [:]
+    var pendingPrewarmBatches: [(jobs: [DanmakuPrewarmRawJob], priority: TaskPriority)] = []
     var inFlightPrewarmKeys: Set<String> = []
     let backgroundPrewarmCountLock = OSAllocatedUnfairLock(initialState: 0)
     let prewarmAbortedExpiredCountLock = OSAllocatedUnfairLock(initialState: 0)
@@ -115,6 +118,8 @@ import os
     var maskBitmapLayer: CALayer?
     var maskOuterBars: [CALayer] = []
     var lastAppliedMaskFramePTS: UInt64?
+    var lastAppliedMaskSegmentsVersion: UInt64?
+    var lastAppliedMaskWasAllOpaque = false
     var lastAppliedMaskBounds: CGRect = .zero
     var lastAppliedMaskAspectRatio: CGFloat?
     var lastAppliedMaskPictureRect: CGRect?
@@ -790,6 +795,7 @@ import os
         lastPrewarmSignature = nil
         for task in activePrewarmTasks.values { task.cancel() }
         activePrewarmTasks.removeAll()
+        pendingPrewarmBatches.removeAll()
         inFlightPrewarmKeys.removeAll()
         teardownPlayerClockLayer()
         teardownStandaloneClockLayer()
@@ -1457,9 +1463,9 @@ import os
             layer.position = CGPoint(x: staticX, y: track.y)
             layer.opacity = 0
             let visibility = CAKeyframeAnimation(keyPath: "opacity")
-            visibility.values = [0, 1, 1, 0]
+            visibility.values = [0, 1, 0]
             visibility.keyTimes = [0, 0.001, 0.999, 1]
-            visibility.calculationMode = .linear
+            visibility.calculationMode = .discrete
             configureAnimation(
                 visibility, beginTime: startTime, duration: duration, timingFunction: nil,
                 frameRateRange: frameRateRanges.staticAnchored)
@@ -1491,11 +1497,13 @@ import os
             let staticX = alignedStaticCenterX(bulletWidth: bulletSize.width, contentFrame: parameters.contentFrame)
             layer.position = CGPoint(x: staticX, y: track.y)
             let existing = layer.animation(forKey: "danmaku.sync.visibility") as? CAKeyframeAnimation
-            if existing?.preferredFrameRateRange != frameRateRanges.staticAnchored {
+            if existing?.preferredFrameRateRange != frameRateRanges.staticAnchored
+                || existing?.calculationMode != .discrete
+            {
                 let visibility = CAKeyframeAnimation(keyPath: "opacity")
-                visibility.values = [0, 1, 1, 0]
+                visibility.values = [0, 1, 0]
                 visibility.keyTimes = [0, 0.001, 0.999, 1]
-                visibility.calculationMode = .linear
+                visibility.calculationMode = .discrete
                 configureAnimation(
                     visibility, beginTime: startTime, duration: duration, timingFunction: nil,
                     frameRateRange: frameRateRanges.staticAnchored)

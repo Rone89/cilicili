@@ -256,6 +256,20 @@ extension AVPlayerHLSBridgeEngine {
         if !looksLikeBlackFrame { lastVideoFrameImage = image }
         return image
     }
+    @discardableResult
+    func seedRecoveryFrameImageAsynchronouslyFromCurrentVideoOutput() -> Bool {
+        guard let videoOutput, player.currentItem === playerItem else { return false }
+        let hostItemTime = videoOutput.itemTime(forHostTime: CACurrentMediaTime())
+        var pixelBuffer = videoOutput.copyPixelBuffer(forItemTime: hostItemTime, itemTimeForDisplay: nil)
+        if pixelBuffer == nil {
+            pixelBuffer = videoOutput.copyPixelBuffer(forItemTime: player.currentTime(), itemTimeForDisplay: nil)
+        }
+        guard let pixelBuffer else { return false }
+        let fastBlackCheck = Self.pixelBufferLooksLikeBlackFrame(pixelBuffer)
+        if fastBlackCheck == true { return false }
+        seedRecoveryFrameImageAsynchronously(from: pixelBuffer, requiresBlackFrameCheck: fastBlackCheck == nil)
+        return true
+    }
     func seedRecoveryFrameImageAsynchronously(from pixelBuffer: CVPixelBuffer, requiresBlackFrameCheck: Bool) {
         asyncFirstFrameSeedTask?.cancel()
         let generation = playbackGeneration

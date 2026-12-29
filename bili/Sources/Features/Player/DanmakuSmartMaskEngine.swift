@@ -47,23 +47,43 @@ nonisolated struct DanmakuMaskLoadedSegment: @unchecked Sendable {
     let startSeconds: TimeInterval
     let endSeconds: TimeInterval
     let frames: [DanmakuMaskDecodedFrame]
+    let isAllFullOpaque: Bool
+    let vectorViewBox: CGSize?
+    let isBitmapSegment: Bool
 
-    var isAllFullOpaque: Bool { frames.allSatisfy(\.isFullOpaque) }
-
-    var vectorViewBox: CGSize? {
-        for frame in frames {
-            if case .vector(_, let viewBox, _) = frame.content {
-                return viewBox
+    init(
+        index: Int,
+        startSeconds: TimeInterval,
+        endSeconds: TimeInterval,
+        frames: [DanmakuMaskDecodedFrame],
+        isAllFullOpaque: Bool? = nil,
+        vectorViewBox: CGSize? = nil,
+        isBitmapSegment: Bool? = nil
+    ) {
+        self.index = index
+        self.startSeconds = startSeconds
+        self.endSeconds = endSeconds
+        self.frames = frames
+        self.isAllFullOpaque = isAllFullOpaque ?? frames.allSatisfy(\.isFullOpaque)
+        if let vectorViewBox {
+            self.vectorViewBox = vectorViewBox
+        } else {
+            var resolvedViewBox: CGSize?
+            for frame in frames {
+                if case .vector(_, let viewBox, _) = frame.content {
+                    resolvedViewBox = viewBox
+                    break
+                }
             }
+            self.vectorViewBox = resolvedViewBox
         }
-        return nil
-    }
-
-    var isBitmapSegment: Bool {
-        if case .bitmap = frames.first?.content {
-            return true
+        if let isBitmapSegment {
+            self.isBitmapSegment = isBitmapSegment
+        } else if case .bitmap = frames.first?.content {
+            self.isBitmapSegment = true
+        } else {
+            self.isBitmapSegment = false
         }
-        return false
     }
 }
 
@@ -834,7 +854,8 @@ nonisolated enum DanmakuWebMaskBinaryParser {
     private(set) var maskURL: URL?
     private(set) var header: DanmakuMaskFileHeader?
     private(set) var segments: [DanmakuMaskSegmentEntry] = []
-    private var decodedSegments: [Int: [DanmakuMaskDecodedFrame]] = [:]
+    private var loadedSegments: [Int: DanmakuMaskLoadedSegment] = [:]
+    private(set) var segmentsVersion: UInt64 = 0
     private var segmentLRUOrder: [Int] = []
     private var inFlightSegmentIndices: Set<Int> = []
     private var headerTask: Task<Void, Never>?
@@ -856,6 +877,7 @@ nonisolated enum DanmakuWebMaskBinaryParser {
     }
 
     struct ActiveSegmentsSnapshot {
+        let version: UInt64
         let currentFrame: DanmakuMaskDecodedFrame?
         let segments: [Int: DanmakuMaskLoadedSegment]
     }
@@ -873,14 +895,14 @@ nonisolated enum DanmakuWebMaskBinaryParser {
             }
         }
 
-        guard let frames = decodedSegments[segIdx], !frames.isEmpty else { return nil }
+        guard let segment = loadedSegments[segIdx], !segment.frames.isEmpty else { return nil }
         touchSegmentLRU(segIdx)
-        return Self.binarySearchFrame(in: frames, targetMs: targetMs)
+        return Self.binarySearchFrame(in: segment.frames, targetMs: targetMs)
     }
 
-    func activeLoadedSegments(around playbackTime: TimeInterval) -> ActiveSegmentsSnapshot {
+    func prepareSegments(around playbackTime: TimeInterval) -> (version: UInt64, isEmpty: Bool, segIdx: Int?) {
         guard !hasFailedPermanently, maskURL != nil, !segments.isEmpty else {
-            return ActiveSegmentsSnapshot(currentFrame: nil, segments: [:])
+            return (segmentsVersion, true, nil)
         }
         let targetMs = UInt64(max(0, playbackTime) * 1000)
         let segIdx = segmentIndex(for: targetMs)
@@ -893,28 +915,34 @@ nonisolated enum DanmakuWebMaskBinaryParser {
             }
         }
 
-        if decodedSegments[segIdx] != nil {
+        if loadedSegments[segIdx] != nil {
             touchSegmentLRU(segIdx)
         }
-        if segIdx + 1 < segments.count, decodedSegments[segIdx + 1] != nil {
+        if segIdx + 1 < segments.count, loadedSegments[segIdx + 1] != nil {
             touchSegmentLRU(segIdx + 1)
         }
+        return (segmentsVersion, loadedSegments.isEmpty, segIdx)
+    }
 
-        let currentFrame = decodedSegments[segIdx].flatMap { Self.binarySearchFrame(in: $0, targetMs: targetMs) }
-        var loaded: [Int: DanmakuMaskLoadedSegment] = [:]
-        loaded.reserveCapacity(decodedSegments.count)
-        for (index, frames) in decodedSegments where !frames.isEmpty && segments.indices.contains(index) {
-            let startSeconds = Double(segments[index].startTimeMilliseconds) / 1000.0
-            let endSeconds: TimeInterval
-            if index + 1 < segments.count {
-                endSeconds = Double(segments[index + 1].startTimeMilliseconds) / 1000.0
-            } else {
-                endSeconds = max((frames.last?.ptsSeconds ?? startSeconds) + 1.0, startSeconds + 1.0)
-            }
-            loaded[index] = DanmakuMaskLoadedSegment(
-                index: index, startSeconds: startSeconds, endSeconds: endSeconds, frames: frames)
+    func loadedSegmentsSnapshot(around playbackTime: TimeInterval, segIdx: Int? = nil) -> ActiveSegmentsSnapshot {
+        guard !hasFailedPermanently, maskURL != nil, !segments.isEmpty, !loadedSegments.isEmpty else {
+            return ActiveSegmentsSnapshot(version: segmentsVersion, currentFrame: nil, segments: [:])
         }
-        return ActiveSegmentsSnapshot(currentFrame: currentFrame, segments: loaded)
+        let targetMs = UInt64(max(0, playbackTime) * 1000)
+        let resolvedSegIdx = segIdx ?? segmentIndex(for: targetMs)
+        let currentFrame = loadedSegments[resolvedSegIdx].flatMap {
+            Self.binarySearchFrame(in: $0.frames, targetMs: targetMs)
+        }
+        return ActiveSegmentsSnapshot(
+            version: segmentsVersion, currentFrame: currentFrame, segments: loadedSegments)
+    }
+
+    func activeLoadedSegments(around playbackTime: TimeInterval) -> ActiveSegmentsSnapshot {
+        let prepared = prepareSegments(around: playbackTime)
+        guard !prepared.isEmpty else {
+            return ActiveSegmentsSnapshot(version: prepared.version, currentFrame: nil, segments: [:])
+        }
+        return loadedSegmentsSnapshot(around: playbackTime, segIdx: prepared.segIdx)
     }
 
     private static func binarySearchFrame(
@@ -932,18 +960,22 @@ nonisolated enum DanmakuWebMaskBinaryParser {
     }
 
     func clearCache() {
-        decodedSegments.removeAll()
+        if !loadedSegments.isEmpty {
+            segmentsVersion &+= 1
+        }
+        loadedSegments.removeAll()
         segmentLRUOrder.removeAll()
     }
 
     func reset() {
         loadGeneration &+= 1
+        segmentsVersion &+= 1
         headerTask?.cancel()
         headerTask = nil
         for task in segmentTasks.values { task.cancel() }
         segmentTasks.removeAll()
         inFlightSegmentIndices.removeAll()
-        decodedSegments.removeAll()
+        loadedSegments.removeAll()
         segmentLRUOrder.removeAll()
         header = nil
         segments = []
@@ -968,7 +1000,9 @@ nonisolated enum DanmakuWebMaskBinaryParser {
         segmentLRUOrder.append(index)
         while segmentLRUOrder.count > Self.maximumCachedSegments {
             let evicted = segmentLRUOrder.removeFirst()
-            decodedSegments.removeValue(forKey: evicted)
+            if loadedSegments.removeValue(forKey: evicted) != nil {
+                segmentsVersion &+= 1
+            }
         }
     }
 
@@ -1003,11 +1037,14 @@ nonisolated enum DanmakuWebMaskBinaryParser {
     }
 
     private func ensureSegmentLoaded(index: Int) {
-        guard segments.indices.contains(index), decodedSegments[index] == nil,
+        guard segments.indices.contains(index), loadedSegments[index] == nil,
             !inFlightSegmentIndices.contains(index), let url = maskURL, let header
         else { return }
         inFlightSegmentIndices.insert(index)
         let entry = segments[index]
+        let startSeconds = Double(entry.startTimeMilliseconds) / 1000.0
+        let nextStartSeconds: TimeInterval? =
+            (index + 1 < segments.count) ? Double(segments[index + 1].startTimeMilliseconds) / 1000.0 : nil
         let generation = loadGeneration
         let fetcher = resolvedFetcher()
         let range: ClosedRange<UInt64> = entry.byteEndOffset.flatMap { endOffset in
@@ -1017,14 +1054,22 @@ nonisolated enum DanmakuWebMaskBinaryParser {
         segmentTasks[index] = Task { [weak self] in
             do {
                 let rawSegment = try await fetcher(url, range)
-                let frames = try await Task.detached(priority: .utility) {
-                    try DanmakuWebMaskBinaryParser.parseSegmentFrames(rawSegment, encoding: header.encoding)
+                let decodedSegment = try await Task.detached(priority: .utility) { () -> DanmakuMaskLoadedSegment in
+                    let frames = try DanmakuWebMaskBinaryParser.parseSegmentFrames(
+                        rawSegment, encoding: header.encoding)
+                    let endSeconds =
+                        nextStartSeconds ?? max((frames.last?.ptsSeconds ?? startSeconds) + 1.0, startSeconds + 1.0)
+                    return DanmakuMaskLoadedSegment(
+                        index: index, startSeconds: startSeconds, endSeconds: endSeconds, frames: frames)
                 }.value
                 guard let self, self.loadGeneration == generation, !Task.isCancelled else { return }
                 self.inFlightSegmentIndices.remove(index)
                 self.segmentTasks.removeValue(forKey: index)
-                self.decodedSegments[index] = frames
-                self.touchSegmentLRU(index)
+                if !decodedSegment.frames.isEmpty {
+                    self.loadedSegments[index] = decodedSegment
+                    self.segmentsVersion &+= 1
+                    self.touchSegmentLRU(index)
+                }
                 self.onDataReady?()
             } catch is CancellationError {
                 return

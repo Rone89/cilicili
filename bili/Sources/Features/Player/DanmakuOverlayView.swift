@@ -511,15 +511,13 @@ enum DanmakuFrameRatePolicy {
             isThermallyConstrained: isThermallyConstrained))
         return CAFrameRateRange(minimum: fps, maximum: fps, preferred: fps)
     }
+    static let staticAnchoredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 15)
     static func staticFrameRateRange(
         displayMaximum: Int, requestedFrameRate: DanmakuFrameRateOption = .auto,
         isLoadShedding: Bool, isLowPowerMode: Bool, isThermallyConstrained: Bool
     ) -> CAFrameRateRange {
-        let fps = Float(preferredFramesPerSecond(
-            displayMaximum: displayMaximum, requestedFrameRate: requestedFrameRate,
-            isLoadShedding: isLoadShedding, isLowPowerMode: isLowPowerMode,
-            isThermallyConstrained: isThermallyConstrained))
-        return CAFrameRateRange(minimum: fps, maximum: fps, preferred: fps)
+        _ = (displayMaximum, requestedFrameRate, isLoadShedding, isLowPowerMode, isThermallyConstrained)
+        return staticAnchoredFrameRateRange
     }
 }
 

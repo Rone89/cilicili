@@ -11,12 +11,15 @@ import UIKit
 nonisolated final class LocalHLSSharedListenerHub: @unchecked Sendable {
     static let shared = LocalHLSSharedListenerHub()
     let queue = DispatchQueue(label: "cc.bili.local-hls-hub", qos: .userInitiated)
+    private struct RegistryState {
+        var listeningPort: UInt16?
+        var needsLivenessProbeBeforeReuse = false
+        var sessions: [String: LocalHLSProxyServer] = [:]
+    }
+    private let registryLock = OSAllocatedUnfairLock(initialState: RegistryState())
     private var listener: NWListener?
-    private var listeningPort: UInt16?
     private var isStartingListener = false
-    private var needsLivenessProbeBeforeReuse = false
     private var pendingReadyContinuations: [CheckedContinuation<UInt16, Error>] = []
-    private var sessions: [String: LocalHLSProxyServer] = [:]
     private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
     private var connectionSessionIDs: [ObjectIdentifier: String] = [:]
 
@@ -57,8 +60,11 @@ nonisolated final class LocalHLSSharedListenerHub: @unchecked Sendable {
 
     func handleAppDidEnterBackground() {
         queue.async {
-            self.needsLivenessProbeBeforeReuse = true
-            if self.sessions.isEmpty {
+            let hasNoSessions = self.registryLock.withLock { state -> Bool in
+                state.needsLivenessProbeBeforeReuse = true
+                return state.sessions.isEmpty
+            }
+            if hasNoSessions {
                 self.teardownListenerLocked(error: CancellationError(), cancelsConnections: true)
             }
         }
@@ -66,8 +72,11 @@ nonisolated final class LocalHLSSharedListenerHub: @unchecked Sendable {
 
     func handleAppWillEnterForeground() {
         queue.async {
-            self.needsLivenessProbeBeforeReuse = true
-            if self.sessions.isEmpty {
+            let hasNoSessions = self.registryLock.withLock { state -> Bool in
+                state.needsLivenessProbeBeforeReuse = true
+                return state.sessions.isEmpty
+            }
+            if hasNoSessions {
                 self.teardownListenerLocked(error: CancellationError(), cancelsConnections: true)
                 self.prewarm()
             }
@@ -75,9 +84,7 @@ nonisolated final class LocalHLSSharedListenerHub: @unchecked Sendable {
     }
 
     func markNeedsLivenessProbe() {
-        queue.async {
-            self.needsLivenessProbeBeforeReuse = true
-        }
+        registryLock.withLock { $0.needsLivenessProbeBeforeReuse = true }
     }
 
     func resetListener(reason: String) {
@@ -98,17 +105,17 @@ nonisolated final class LocalHLSSharedListenerHub: @unchecked Sendable {
     }
 
     func debugSnapshot() -> (port: UInt16?, sessionCount: Int, needsProbe: Bool) {
-        queue.sync {
-            (listeningPort, sessions.count, needsLivenessProbeBeforeReuse)
-        }
+        registryLock.withLock { ($0.listeningPort, $0.sessions.count, $0.needsLivenessProbeBeforeReuse) }
     }
 
     private func teardownListenerLocked(error: Error?, cancelsConnections: Bool) {
         let oldListener = self.listener
         self.listener = nil
-        self.listeningPort = nil
         self.isStartingListener = false
-        self.needsLivenessProbeBeforeReuse = false
+        self.registryLock.withLock { state in
+            state.listeningPort = nil
+            state.needsLivenessProbeBeforeReuse = false
+        }
         oldListener?.stateUpdateHandler = nil
         oldListener?.newConnectionHandler = nil
         oldListener?.cancel()
@@ -124,14 +131,11 @@ nonisolated final class LocalHLSSharedListenerHub: @unchecked Sendable {
     }
 
     func ensureListeningPort() async throws -> UInt16 {
-        let probeCandidate: UInt16? = await withCheckedContinuation { continuation in
-            queue.async {
-                if let port = self.listeningPort, self.needsLivenessProbeBeforeReuse {
-                    continuation.resume(returning: port)
-                } else {
-                    continuation.resume(returning: nil)
-                }
+        let probeCandidate: UInt16? = registryLock.withLock { state in
+            if let port = state.listeningPort, state.needsLivenessProbeBeforeReuse {
+                return port
             }
+            return nil
         }
         let probeIsAlive: Bool?
         if let port = probeCandidate {
@@ -143,16 +147,19 @@ nonisolated final class LocalHLSSharedListenerHub: @unchecked Sendable {
         }
         return try await withCheckedThrowingContinuation { continuation in
             queue.async { [self] in
-                if let probedPort = probeCandidate, let isAlive = probeIsAlive, self.listeningPort == probedPort {
-                    if isAlive {
-                        self.needsLivenessProbeBeforeReuse = false
-                    } else {
-                        PlayerMetricsLog.logger.error(
-                            "hlsProxySharedListenerDefunct port=\(probedPort, privacy: .public)")
-                        self.teardownListenerLocked(error: nil, cancelsConnections: true)
+                if let probedPort = probeCandidate, let isAlive = probeIsAlive {
+                    let currentPort = self.registryLock.withLock { $0.listeningPort }
+                    if currentPort == probedPort {
+                        if isAlive {
+                            self.registryLock.withLock { $0.needsLivenessProbeBeforeReuse = false }
+                        } else {
+                            PlayerMetricsLog.logger.error(
+                                "hlsProxySharedListenerDefunct port=\(probedPort, privacy: .public)")
+                            self.teardownListenerLocked(error: nil, cancelsConnections: true)
+                        }
                     }
                 }
-                if let listeningPort = self.listeningPort {
+                if let listeningPort = self.registryLock.withLock({ $0.listeningPort }) {
                     continuation.resume(returning: listeningPort)
                     return
                 }
@@ -171,9 +178,11 @@ nonisolated final class LocalHLSSharedListenerHub: @unchecked Sendable {
                                     error: PlayerEngineError.unsupportedMedia, cancelsConnections: true)
                                 return
                             }
-                            self.listeningPort = port
                             self.isStartingListener = false
-                            self.needsLivenessProbeBeforeReuse = false
+                            self.registryLock.withLock { registry in
+                                registry.listeningPort = port
+                                registry.needsLivenessProbeBeforeReuse = false
+                            }
                             let waiters = self.pendingReadyContinuations
                             self.pendingReadyContinuations.removeAll()
                             waiters.forEach { $0.resume(returning: port) }
@@ -207,25 +216,23 @@ nonisolated final class LocalHLSSharedListenerHub: @unchecked Sendable {
         guard let baseURL = LocalHLSSessionPathRouter.baseURL(port: port, sessionID: sessionID) else {
             throw PlayerEngineError.unsupportedMedia
         }
-        queue.sync {
-            sessions[sessionID] = server
-        }
+        registryLock.withLock { $0.sessions[sessionID] = server }
         return baseURL
     }
 
     func registerSessionSynchronouslyIfReady(_ server: LocalHLSProxyServer, sessionID: String) -> URL? {
-        queue.sync {
-            guard let port = listeningPort, !needsLivenessProbeBeforeReuse,
+        registryLock.withLock { state in
+            guard let port = state.listeningPort, !state.needsLivenessProbeBeforeReuse,
                 let baseURL = LocalHLSSessionPathRouter.baseURL(port: port, sessionID: sessionID)
             else { return nil }
-            sessions[sessionID] = server
+            state.sessions[sessionID] = server
             return baseURL
         }
     }
 
     func unregisterSession(sessionID: String) {
+        registryLock.withLock { $0.sessions[sessionID] = nil }
         queue.async {
-            self.sessions[sessionID] = nil
             let matchingIDs = self.connectionSessionIDs.compactMap { id, owner in
                 owner == sessionID ? id : nil
             }
@@ -274,11 +281,12 @@ nonisolated final class LocalHLSSharedListenerHub: @unchecked Sendable {
                     guard let self else { return }
                     self.activeConnections[identifier] = nil
                     let sessionID = self.connectionSessionIDs.removeValue(forKey: identifier)
-                    if let sessionID, let session = self.sessions[sessionID] {
+                    if let sessionID, let session = self.registryLock.withLock({ $0.sessions[sessionID] }) {
                         session.cancelActiveRequest(for: identifier)
                     }
                     #if DEBUG
-                        for session in self.sessions.values {
+                        let activeSessions = self.registryLock.withLock { Array($0.sessions.values) }
+                        for session in activeSessions {
                             session.recoveryScope.connectionClosed(identifier)
                         }
                     #endif
@@ -339,7 +347,7 @@ nonisolated final class LocalHLSSharedListenerHub: @unchecked Sendable {
             return
         }
         guard let routed = LocalHLSSessionPathRouter.split(path: request.path),
-            let session = sessions[routed.sessionID], !session.isSessionClosed
+            let session = registryLock.withLock({ $0.sessions[routed.sessionID] }), !session.isSessionClosed
         else {
             sendHubError(404, reason: "Not Found", to: connection)
             return
@@ -439,12 +447,15 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
     private let queue: DispatchQueue
     private let failureStore = HLSProxyFailureStore()
     nonisolated(unsafe) private var remoteFailureHandler: HLSRemoteFailureHandler?
-    nonisolated(unsafe) private var routes: [String: HLSProxyRoute] = [:]
-    nonisolated(unsafe) private var isStarted = false
-    nonisolated(unsafe) private var isClosed = false
-    nonisolated var isSessionClosed: Bool { isClosed }
-    nonisolated(unsafe) private var totalRequestCount = 0
-    nonisolated(unsafe) private var manifestRequestCount = 0
+    private struct RouteTableState {
+        var routes: [String: HLSProxyRoute] = [:]
+        var dynamicSegmentTracks: [String: HLSDynamicSegmentTrack] = [:]
+        var isStarted = false
+        var isClosed = false
+    }
+    private let routeTableLock = OSAllocatedUnfairLock(initialState: RouteTableState())
+    private let requestCountsLock = OSAllocatedUnfairLock(initialState: (total: 0, manifests: 0))
+    nonisolated var isSessionClosed: Bool { routeTableLock.withLock { $0.isClosed } }
     // 启动期（首帧前）让任意媒体段（含恢复位置 segment-N）都享受 CDN 对冲；
     // 首帧后切换为实时 Deadline 感知模式，仅在 Seek 或低缓冲/高倍速即将追上缓冲边界时精准救场。
     nonisolated private let activeRequests = OSAllocatedUnfairLock(initialState: HLSActiveRequestRegistry())
@@ -454,7 +465,7 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
         initialState: HLSPlaybackTransferSnapshot.startupDefault)
     nonisolated var isStartupMediaHedgeActive: Bool { startupMediaHedgeState.withLock { $0 } }
     nonisolated func installStartupStreamingPrefetch(_ prefetch: HLSStartupPrefetchedStream) {
-        guard !isClosed else {
+        guard !isSessionClosed else {
             prefetch.cancelIfUnclaimed()
             return
         }
@@ -520,18 +531,20 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
     nonisolated func stop() {
         cancelAllActiveRequests()
         startupStreamingPrefetchSlot.cancelIfUnclaimed()
-        queue.async { [weak self] in
-            guard let self else { return }
-            if !self.isClosed, self.isStarted {
-                PlayerMetricsLog.logger.info(
-                    "[DASH-HLS] localhost requests total=\(self.totalRequestCount, privacy: .public) manifests=\(self.manifestRequestCount, privacy: .public)"
-                )
-            }
-            self.isClosed = true
-            self.isStarted = false
-            self.startupStreamingPrefetchSlot.cancelIfUnclaimed()
-            self.routes.removeAll(keepingCapacity: false)
-            self.hub.unregisterSession(sessionID: self.sessionID)
+        let shouldLogCounts = routeTableLock.withLock { state -> Bool in
+            let wasActive = !state.isClosed && state.isStarted
+            state.isClosed = true
+            state.isStarted = false
+            state.routes.removeAll(keepingCapacity: false)
+            state.dynamicSegmentTracks.removeAll(keepingCapacity: false)
+            return wasActive
+        }
+        hub.unregisterSession(sessionID: sessionID)
+        if shouldLogCounts {
+            let counts = requestCountsLock.withLock { $0 }
+            PlayerMetricsLog.logger.info(
+                "[DASH-HLS] localhost requests total=\(counts.total, privacy: .public) manifests=\(counts.manifests, privacy: .public)"
+            )
         }
     }
     nonisolated static func make(
@@ -543,7 +556,7 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
         queue.async { [weak self] in self?.metricsID = metricsID }
     }
     nonisolated func requestCountSnapshot() -> (total: Int, manifests: Int) {
-        queue.sync { (totalRequestCount, manifestRequestCount) }
+        requestCountsLock.withLock { $0 }
     }
     nonisolated func updateHeaders(_ headers: [String: String]) {
         queue.async { [weak self] in self?.headers = headers }
@@ -560,23 +573,46 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
         -> HLSBridgeRenderedPlaylists {
         let baseURL = try await hub.registerSession(self, sessionID: sessionID)
         let renderedPlaylists = renderPlaylists(baseURL)
-        return try queue.sync {
-            guard !isClosed, !isStarted else { throw PlayerEngineError.unsupportedMedia }
-            isStarted = true
-            routes = renderedPlaylists.routes
-            return renderedPlaylists
+        let didInstall = routeTableLock.withLock { state -> Bool in
+            guard !state.isClosed, !state.isStarted else { return false }
+            state.isStarted = true
+            state.routes = renderedPlaylists.routes
+            state.dynamicSegmentTracks = renderedPlaylists.dynamicSegmentTracks
+            return true
         }
+        guard didInstall else {
+            hub.unregisterSession(sessionID: sessionID)
+            throw PlayerEngineError.unsupportedMedia
+        }
+        return renderedPlaylists
     }
     nonisolated func startSynchronouslyIfReady(
         renderPlaylists: (URL) -> HLSBridgeRenderedPlaylists
     ) -> HLSBridgeRenderedPlaylists? {
         guard let baseURL = hub.registerSessionSynchronouslyIfReady(self, sessionID: sessionID) else { return nil }
         let renderedPlaylists = renderPlaylists(baseURL)
-        return queue.sync {
-            guard !isClosed, !isStarted else { return nil }
-            isStarted = true
-            routes = renderedPlaylists.routes
-            return renderedPlaylists
+        let didInstall = routeTableLock.withLock { state -> Bool in
+            guard !state.isClosed, !state.isStarted else { return false }
+            state.isStarted = true
+            state.routes = renderedPlaylists.routes
+            state.dynamicSegmentTracks = renderedPlaylists.dynamicSegmentTracks
+            return true
+        }
+        guard didInstall else {
+            hub.unregisterSession(sessionID: sessionID)
+            return nil
+        }
+        return renderedPlaylists
+    }
+    nonisolated func resolveRoute(for relativePath: String) -> HLSProxyRoute? {
+        routeTableLock.withLock { state in
+            if let staticRoute = state.routes[relativePath] {
+                return staticRoute
+            }
+            guard let parsed = HLSDynamicSegmentRouteParser.parse(relativePath),
+                let track = state.dynamicSegmentTracks[parsed.trackPrefix]
+            else { return nil }
+            return track.route(forSegmentIndex: parsed.segmentIndex)
         }
     }
     nonisolated private func continueReceiving(from connection: NWConnection, bufferedData: Data) {
@@ -595,13 +631,16 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
             )
             sendError(405, reason: "Method Not Allowed", to: connection)
             return }
-        guard let route = routes[relativePath] else {
+        guard let route = resolveRoute(for: relativePath) else {
             PlayerMetricsLog.logger.error(
                 "hlsProxyRouteMiss method=\(request.method, privacy: .public) path=\(request.path, privacy: .public)")
             sendError(404, reason: "Not Found", to: connection)
             return }
-        totalRequestCount += 1
-        if request.path.hasSuffix(".m3u8") { manifestRequestCount += 1 }
+        let isManifest = request.path.hasSuffix(".m3u8")
+        requestCountsLock.withLock { counts in
+            counts.total += 1
+            if isManifest { counts.manifests += 1 }
+        }
         switch route {
         case .data(let data, let contentType): PlayerMetricsLog.logger.debug(
                 "hlsProxyServeData method=\(request.method, privacy: .public) path=\(request.path, privacy: .public) type=\(contentType, privacy: .public) bytes=\(data.count, privacy: .public)"

@@ -233,4 +233,103 @@ final class AVPlayerStartupPathOptimizationExperimentTests: XCTestCase {
         XCTAssertFalse(VideoDetailPlaybackOptions.performanceTest.resumesPlaybackHistory)
         XCTAssertFalse(VideoDetailPlaybackOptions.performanceTest.usesStartupCaches)
     }
+
+    func testDynamicSegmentRouteParserHandlesValidAndInvalidPathsInO1() {
+        let videoZero = HLSDynamicSegmentRouteParser.parse("/media/video/segment-0.m4s")
+        XCTAssertEqual(videoZero?.trackPrefix, "video")
+        XCTAssertEqual(videoZero?.segmentIndex, 0)
+
+        let videoAlt = HLSDynamicSegmentRouteParser.parse("/media/video-2/segment-1842.m4s")
+        XCTAssertEqual(videoAlt?.trackPrefix, "video-2")
+        XCTAssertEqual(videoAlt?.segmentIndex, 1842)
+
+        let audio = HLSDynamicSegmentRouteParser.parse("/media/audio/segment-99.m4s")
+        XCTAssertEqual(audio?.trackPrefix, "audio")
+        XCTAssertEqual(audio?.segmentIndex, 99)
+
+        XCTAssertNil(HLSDynamicSegmentRouteParser.parse("/media/video/init.mp4"))
+        XCTAssertNil(HLSDynamicSegmentRouteParser.parse("/master.m3u8"))
+        XCTAssertNil(HLSDynamicSegmentRouteParser.parse("/media/video/segment-.m4s"))
+        XCTAssertNil(HLSDynamicSegmentRouteParser.parse("/media/video/segment-abc.m4s"))
+        XCTAssertNil(HLSDynamicSegmentRouteParser.parse("/media//segment-0.m4s"))
+        XCTAssertNil(HLSDynamicSegmentRouteParser.parse("/media/a/b/segment-0.m4s"))
+    }
+
+    func testLocalHLSProxyServerLockRegistrationAndDynamicSegmentRouteResolution() async throws {
+        try await LocalHLSBridge.prewarmSharedProxyListenerForTesting()
+        let videoURL = URL(string: "https://example.test/long-video.m4s")!
+        let audioURL = URL(string: "https://example.test/long-audio.m4s")!
+        let segmentCount = 1200
+        let videoRefs = (0..<segmentCount).map { idx in
+            SIDXParser.Reference(
+                range: HTTPByteRange(start: Int64(1024 + idx * 4096), endInclusive: Int64(1024 + (idx + 1) * 4096 - 1)),
+                duration: 4.0,
+                startTime: Double(idx * 4),
+                startTimeTicks: UInt64(idx * 4000),
+                timescale: 1000)
+        }
+        let audioRefs = (0..<segmentCount).map { idx in
+            SIDXParser.Reference(
+                range: HTTPByteRange(start: Int64(512 + idx * 1024), endInclusive: Int64(512 + (idx + 1) * 1024 - 1)),
+                duration: 4.0,
+                startTime: Double(idx * 4),
+                startTimeTicks: UInt64(idx * 4000),
+                timescale: 1000)
+        }
+        let videoRendition = HLSRendition(
+            sourceURL: videoURL, fallbackSourceURLs: [], mediaType: .video, quality: 80,
+            initialization: HTTPByteRange(start: 0, endInclusive: 1023), initializationData: Data([0x00, 0x01]),
+            references: videoRefs, targetDuration: 4, bandwidth: 4_000_000, codec: "avc1.640028",
+            mediaTimeOffset: 0, baseMediaDecodeTimeOffsetTicks: 0, dynamicRange: .sdr,
+            dolbyVisionConfiguration: nil, videoColorInformation: nil, hlsBaseLayerCodec: nil,
+            dimensions: CGSize(width: 1920, height: 1080), frameRate: 30)
+        let audioRendition = HLSRendition(
+            sourceURL: audioURL, fallbackSourceURLs: [], mediaType: .audio, quality: 30280,
+            initialization: HTTPByteRange(start: 0, endInclusive: 511), initializationData: Data([0x02, 0x03]),
+            references: audioRefs, targetDuration: 4, bandwidth: 192_000, codec: "mp4a.40.2",
+            mediaTimeOffset: 0, baseMediaDecodeTimeOffsetTicks: 0, dynamicRange: .sdr,
+            dolbyVisionConfiguration: nil, videoColorInformation: nil, hlsBaseLayerCodec: nil,
+            dimensions: nil, frameRate: nil)
+        let plan = HLSBridgeRoutePlan(
+            videoRenditions: [videoRendition], audioRendition: audioRendition, masterPlaylistVersion: 7)
+
+        let server = try LocalHLSProxyServer.make(headers: [:])
+        defer { server.stop() }
+        let rendered = try XCTUnwrap(server.startSynchronouslyIfReady { baseURL in
+            LocalHLSBridge.renderPlaylists(from: plan, baseURL: baseURL)
+        })
+
+        // Static dictionary only holds playlists + init segments (5 entries), not 2400 segment entries.
+        XCTAssertEqual(rendered.routes.count, 5)
+        XCTAssertEqual(rendered.dynamicSegmentTracks.count, 2)
+        XCTAssertEqual(rendered.totalRouteCount, 5 + segmentCount * 2)
+
+        XCTAssertNotNil(server.resolveRoute(for: "/master.m3u8"))
+        XCTAssertNotNil(server.resolveRoute(for: "/media/video/init.mp4"))
+        XCTAssertNotNil(server.resolveRoute(for: "/media/audio/init.mp4"))
+
+        if case .remoteByteRange(let resolvedURL, _, let resolvedRange, let contentType, _, let bandwidth)? =
+            server.resolveRoute(for: "/media/video/segment-1199.m4s")
+        {
+            XCTAssertEqual(resolvedURL, videoURL)
+            XCTAssertEqual(resolvedRange, videoRefs[1199].range)
+            XCTAssertEqual(contentType, "video/mp4")
+            XCTAssertEqual(bandwidth, 4_000_000)
+        } else {
+            XCTFail("期望 O(1) 动态解析命中最后一个视频分片路由")
+        }
+
+        if case .remoteByteRange(let resolvedURL, _, let resolvedRange, let contentType, _, _)? =
+            server.resolveRoute(for: "/media/audio/segment-500.m4s")
+        {
+            XCTAssertEqual(resolvedURL, audioURL)
+            XCTAssertEqual(resolvedRange, audioRefs[500].range)
+            XCTAssertEqual(contentType, "audio/mp4")
+        } else {
+            XCTFail("期望 O(1) 动态解析命中音频分片路由")
+        }
+
+        XCTAssertNil(server.resolveRoute(for: "/media/video/segment-1200.m4s"))
+        XCTAssertNil(server.resolveRoute(for: "/media/unknown/segment-0.m4s"))
+    }
 }

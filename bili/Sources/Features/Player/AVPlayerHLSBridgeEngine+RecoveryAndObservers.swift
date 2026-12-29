@@ -570,9 +570,15 @@ extension AVPlayerHLSBridgeEngine {
         // a black AVPlayerLayer prematurely.
         let hasFreshBaseVideoFrame =
             sampledRenderedVideoTime(cachesFrameImage: true, prefersAsyncFrameCache: true) != nil
-        guard isBaseLayerReady && hasFreshBaseVideoFrame else { return }
+        guard isBaseLayerReady && hasFreshBaseVideoFrame else {
+            if isBaseLayerReady && !hasFreshBaseVideoFrame {
+                startShortFirstFrameProbeIfNeeded()
+            }
+            return
+        }
         didReportFirstFrame = true
         hlsBridge?.endStartupMediaHedge()
+        cancelFirstFrameProbe()
         cancelTerminalStallWatchdog()
         cancelFirstFrameWatchdog()
         removePeriodicTimeObserver()
@@ -592,6 +598,39 @@ extension AVPlayerHLSBridgeEngine {
         onFirstFrame?(resolvedTime.isFinite ? max(resolvedTime, 0) : 0)
         restoreSteadyStateBufferingAfterFirstFrame()
     }
+    private static let firstFrameProbeIntervalNanoseconds: UInt64 = 25_000_000
+    private static let firstFrameProbeMaxWindowSeconds: TimeInterval = 0.30
+
+    private func startShortFirstFrameProbeIfNeeded() {
+        guard firstFrameProbeTask == nil, !didReportFirstFrame, !isStopped,
+            let item = playerItem, player.currentItem === item else { return }
+        let generation = playbackGeneration
+        let startedAt = CACurrentMediaTime()
+        firstFrameProbeTask = Task { @MainActor [weak self, weak item] in
+            defer {
+                if let self, self.isCurrentPlaybackGeneration(generation) {
+                    self.firstFrameProbeTask = nil
+                }
+            }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: Self.firstFrameProbeIntervalNanoseconds)
+                guard let self, !Task.isCancelled, !self.isStopped, !self.didReportFirstFrame,
+                    self.isCurrentPlaybackGeneration(generation),
+                    let item, self.playerItem === item, self.player.currentItem === item
+                else { return }
+                self.reportFirstFrameIfPossible()
+                if self.didReportFirstFrame || CACurrentMediaTime() - startedAt >= Self.firstFrameProbeMaxWindowSeconds {
+                    return
+                }
+            }
+        }
+    }
+
+    func cancelFirstFrameProbe() {
+        firstFrameProbeTask?.cancel()
+        firstFrameProbeTask = nil
+    }
+
     private func scheduleRecoveryFrameCacheSeed() {
         guard lastVideoFrameImage == nil else {
             recoveryFrameCacheTask?.cancel()
@@ -605,7 +644,7 @@ extension AVPlayerHLSBridgeEngine {
         recoveryFrameCacheTask = Task { @MainActor [weak self, weak item] in
             // The output may not be readable in the same run loop as the layer's
             // first drawable. A few short retries provide a frame for lock-screen
-            // recovery without continuously converting video frames to UIImage.
+            // recovery without synchronously running CIContext.createCGImage on @MainActor.
             for delay: UInt64 in [40_000_000, 140_000_000, 420_000_000, 900_000_000] {
                 try? await Task.sleep(nanoseconds: delay)
                 guard let self, !Task.isCancelled, self.isCurrentPlaybackGeneration(generation),
@@ -615,12 +654,8 @@ extension AVPlayerHLSBridgeEngine {
                     self.didAttemptInitialRecoveryFrameSeed = true
                     self.detachVideoOutputIfIdle(reason: "recoverySeedCached")
                     return }
-                _ = self.currentVideoFrameImage()
-                if self.lastVideoFrameImage != nil {
-                    self.recoveryFrameCacheTask = nil
-                    self.didAttemptInitialRecoveryFrameSeed = true
-                    self.detachVideoOutputIfIdle(reason: "recoverySeedCaptured")
-                    return }
+                if self.asyncFirstFrameSeedTask != nil { continue }
+                _ = self.seedRecoveryFrameImageAsynchronouslyFromCurrentVideoOutput()
             }
             guard let self, self.isCurrentPlaybackGeneration(generation) else { return }
             self.recoveryFrameCacheTask = nil
@@ -646,6 +681,7 @@ extension AVPlayerHLSBridgeEngine {
         }
     }
     func cancelFirstFrameWatchdog() {
+        cancelFirstFrameProbe()
         firstFrameWatchdogGeneration &+= 1
         firstFrameWatchdogTask?.cancel()
         firstFrameWatchdogTask = nil
