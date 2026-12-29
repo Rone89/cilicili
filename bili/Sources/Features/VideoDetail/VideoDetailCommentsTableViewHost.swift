@@ -242,6 +242,7 @@ import UIKit
         private var lastReportedVirtualOffset: CGFloat?
         private var lastPhase: ScrollPhase = .idle
         private var requestedLoadMoreToken: Int?
+        private var requestedLoadMoreAt: CFTimeInterval = 0
         private var requestedFoldCardOffset: String?
         private var previousLoadMoreState: LoadingState = .idle
         private var consecutiveLoadMoreFailures = 0
@@ -459,7 +460,7 @@ import UIKit
             if activeChanged {
                 if props.isActive {
                     relayoutForVisibilityIfNeeded(forceEvenIfInactive: false)
-                    requestFoldedCommentsPageIfNeededIfVisibleOrShort()
+                    triggerPaginationIfFooterVisibleOrShort()
                 } else {
                     deferredSeedTask?.cancel()
                     deferredSeedTask = nil
@@ -527,10 +528,11 @@ import UIKit
                 if Self.logsHeightDebug {
                     NSLog("CILICILI-HEIGHT loadMore failed streak=%d", consecutiveLoadMoreFailures)
                 }
-            } else if state == .loaded, previous.isLoading {
+            } else if previous.isLoading {
                 consecutiveLoadMoreFailures = 0
             }
             requestedLoadMoreToken = nil
+            requestedLoadMoreAt = 0
         }
         private func scheduleSnapshotRefresh() {
             guard !refreshScheduled else { return }
@@ -692,13 +694,24 @@ import UIKit
             }
             lastHeaderSignature = headerSignature
             lastFooterSignature = footerSignature
-            if reloadData || sortChanged || store.foldCard == nil {
+            if reloadData || sortChanged {
+                requestedLoadMoreToken = nil
+                requestedLoadMoreAt = 0
                 requestedFoldCardOffset = nil
+                consecutiveLoadMoreFailures = 0
+            } else {
+                if let requestedToken = requestedLoadMoreToken, requestedToken != store.comments.count {
+                    requestedLoadMoreToken = nil
+                    requestedLoadMoreAt = 0
+                }
+                if store.foldCard == nil {
+                    requestedFoldCardOffset = nil
+                }
             }
             if sortChanged { scheduleLayoutAdjustment() }
             lastSelectedSort = store.selectedSort
             preheatViewportMedia(items: items)
-            requestFoldedCommentsPageIfNeededIfVisibleOrShort()
+            triggerPaginationIfFooterVisibleOrShort()
         }
         private static func makeItemsByID(_ commentItems: [VideoDetailCommentDisplayItem]) -> [Int:
             VideoDetailCommentDisplayItem]
@@ -1074,10 +1087,19 @@ import UIKit
         }
         private func requestLoadMorePage() {
             let store = props.store
-            guard !store.loadMoreState.isLoading else { return }
+            guard props.isActive, store.hasMoreComments, !store.state.isLoading, !store.loadMoreState.isLoading
+            else { return }
+            if case .failed = store.loadMoreState { return }
             let token = store.comments.count
-            guard requestedLoadMoreToken != token else { return }
+            let now = CACurrentMediaTime()
+            if requestedLoadMoreToken == token,
+                !VideoDetailCommentPaginationTriggerPolicy.shouldAllowLoadMoreRetryAfterStaleToken(
+                    elapsedSinceRequest: now - requestedLoadMoreAt)
+            {
+                return
+            }
             requestedLoadMoreToken = token
+            requestedLoadMoreAt = now
             if Self.logsHeightDebug { NSLog("CILICILI-HEIGHT loadMoreRequest count=%d", token) }
             props.actions.loadMoreCommentsAction()
         }
@@ -1101,18 +1123,39 @@ import UIKit
             requestedFoldCardOffset = offset
             props.actions.loadFoldedCommentsAction()
         }
-        private func requestFoldedCommentsPageIfNeededIfVisibleOrShort() {
-            guard props.store.foldCard != nil, !props.store.hasMoreComments else { return }
-            let isShortList =
-                props.store.comments.count < VideoDetailCommentPaginationTriggerPolicy.mainListMinimumCommentsForEarlyTrigger
-            let isFooterVisible: Bool = {
-                guard let tableView, let dataSource, let visible = tableView.indexPathsForVisibleRows else {
-                    return false
-                }
-                return visible.contains { dataSource.itemIdentifier(for: $0) == .footer }
-            }()
-            guard isShortList || isFooterVisible else { return }
-            requestFoldedCommentsPageIfNeeded()
+        private func isFooterCurrentlyVisible() -> Bool {
+            guard let tableView, let dataSource, let visible = tableView.indexPathsForVisibleRows else {
+                return false
+            }
+            return visible.contains { dataSource.itemIdentifier(for: $0) == .footer }
+        }
+        private func triggerPaginationIfFooterVisibleOrShort() {
+            guard props.isActive else { return }
+            let store = props.store
+            let footerVisible = isFooterCurrentlyVisible()
+            if store.hasMoreComments {
+                guard footerVisible, !store.comments.isEmpty, consecutiveLoadMoreFailures == 0 else { return }
+                requestLoadMorePage()
+            } else if store.foldCard != nil {
+                let isShortList =
+                    store.comments.count < VideoDetailCommentPaginationTriggerPolicy.mainListMinimumCommentsForEarlyTrigger
+                guard isShortList || footerVisible else { return }
+                requestFoldedCommentsPageIfNeeded()
+            }
+        }
+        private func triggerPaginationIfNearBottom(in scrollView: UIScrollView) {
+            guard props.isActive else { return }
+            let nearBottom = VideoDetailCommentPaginationTriggerPolicy.isNearBottom(
+                contentOffsetY: scrollView.contentOffset.y,
+                contentHeight: scrollView.contentSize.height,
+                boundsHeight: scrollView.bounds.height,
+                bottomInset: scrollView.contentInset.bottom)
+            guard nearBottom || isFooterCurrentlyVisible() else { return }
+            if props.store.hasMoreComments {
+                requestLoadMorePage()
+            } else if props.store.foldCard != nil {
+                requestFoldedCommentsPageIfNeeded()
+            }
         }
         func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
             guard let item = dataSource?.itemIdentifier(for: indexPath) else { return UITableView.automaticDimension }
@@ -1435,6 +1478,9 @@ import UIKit
             guard !isApplyingSwipeScrollOffset else { return }
             if containerView?.sheetChrome.coordinateInnerDidScroll(scrollView) == true { return }
             reportScrollOffset(in: scrollView)
+            if scrollView.isDragging || scrollView.isDecelerating {
+                triggerPaginationIfNearBottom(in: scrollView)
+            }
         }
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             containerView?.sheetChrome.handleInnerWillBeginDragging(scrollView)
@@ -1461,6 +1507,24 @@ nonisolated enum VideoDetailCommentPaginationTriggerPolicy {
     static let mainListMinimumCommentsForEarlyTrigger = 6
     static let threadListLeadRows = 4
     static let threadListMinimumRepliesForAutoTrigger = 6
+    static let bottomProximityThreshold: CGFloat = 240
+    static let staleLoadMoreTokenResetSeconds: CFTimeInterval = 0.6
+
+    static func isNearBottom(
+        contentOffsetY: CGFloat,
+        contentHeight: CGFloat,
+        boundsHeight: CGFloat,
+        bottomInset: CGFloat,
+        threshold: CGFloat = bottomProximityThreshold
+    ) -> Bool {
+        guard boundsHeight > 0, contentHeight > 0 else { return false }
+        let visibleBottom = contentOffsetY + boundsHeight - bottomInset
+        return visibleBottom >= contentHeight - threshold
+    }
+
+    static func shouldAllowLoadMoreRetryAfterStaleToken(elapsedSinceRequest: CFTimeInterval) -> Bool {
+        elapsedSinceRequest >= staleLoadMoreTokenResetSeconds
+    }
 
     static func shouldTriggerMainListEarlyLoadMore(
         rowIndex: Int,

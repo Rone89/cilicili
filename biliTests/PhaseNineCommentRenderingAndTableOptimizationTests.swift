@@ -1257,6 +1257,18 @@ import XCTest
                 hasMoreReplies: false, foldCard: foldCard1, isLoading: false, isLoadingFoldedReplies: false,
                 isFailed: false, isTreeLoadingAll: true, lastRequestedOffset: nil))
 
+        // 2c. Bottom proximity detection & stale loadMore token self-healing
+        XCTAssertFalse(
+            VideoDetailCommentPaginationTriggerPolicy.isNearBottom(
+                contentOffsetY: 100, contentHeight: 2000, boundsHeight: 700, bottomInset: 40))
+        XCTAssertTrue(
+            VideoDetailCommentPaginationTriggerPolicy.isNearBottom(
+                contentOffsetY: 1120, contentHeight: 2000, boundsHeight: 700, bottomInset: 40))
+        XCTAssertFalse(
+            VideoDetailCommentPaginationTriggerPolicy.shouldAllowLoadMoreRetryAfterStaleToken(elapsedSinceRequest: 0.2))
+        XCTAssertTrue(
+            VideoDetailCommentPaginationTriggerPolicy.shouldAllowLoadMoreRetryAfterStaleToken(elapsedSinceRequest: 0.6))
+
         // 3. VideoDetailCommentsRenderStore.update incremental prefix reuse
         let commentsStore = VideoDetailCommentsRenderStore()
         let detail = VideoItem(

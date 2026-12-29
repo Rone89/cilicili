@@ -122,6 +122,7 @@ struct VideoDetailCommentListState {
     var needsThreadReload = false
     var subjectControl: CommentSubjectControl?
     var lastPageLoadStartedAt: CFTimeInterval = 0
+    var lastPageLoadCursor: String?
 }
 
 struct VideoDetailCommentsRenderSnapshot: Equatable {
@@ -863,6 +864,10 @@ extension VideoDetailViewModel {
         get { commentListState.lastPageLoadStartedAt }
         set { commentListState.lastPageLoadStartedAt = newValue }
     }
+    private var lastCommentPageLoadCursor: String? {
+        get { commentListState.lastPageLoadCursor }
+        set { commentListState.lastPageLoadCursor = newValue }
+    }
     func loadMoreComments() async {
         guard !commentState.isLoading, !commentLoadMoreState.isLoading else { return }
         if commentsEnd {
@@ -873,12 +878,16 @@ extension VideoDetailViewModel {
             return
         }
         let now = CACurrentMediaTime()
-        guard now - lastCommentPageLoadStartedAt >= 0.8 else { return }
+        let currentCursor = commentCursor
+        if lastCommentPageLoadCursor == currentCursor, now - lastCommentPageLoadStartedAt < 0.35 {
+            return
+        }
         if let totalReplyCount = detail.stat?.reply, totalReplyCount > 0, comments.count >= totalReplyCount {
             commentsEnd = true
             return
         }
         lastCommentPageLoadStartedAt = now
+        lastCommentPageLoadCursor = currentCursor
         await loadCommentsPage(presentsErrors: false, emptyPageSkipLimit: 2)
     }
     func retryComments() async {
