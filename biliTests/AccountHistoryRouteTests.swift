@@ -629,7 +629,8 @@ final class AccountHistoryRouteTests: XCTestCase {
         let entry = AccountVideoEntry(
             bvid: "BV1Cache001", aid: 1, title: "缓存测试视频", pic: nil, duration: 120,
             owner: VideoOwner(mid: 1, name: "测试UP", face: nil),
-            stat: nil, cid: 1, savedAt: nil, playbackTime: nil, playbackDuration: nil)
+            stat: nil, cid: 1, savedAt: Date(timeIntervalSince1970: 1_797_600_000),
+            playbackTime: nil, playbackDuration: nil, pgcSeasonID: nil, pgcEpisodeID: nil)
         let keyA = AccountLibraryVisibleItemsCache.Key(
             kind: .watchLater, accountLibraryRevision: 1, itemsCount: 1,
             firstItemID: entry.id, lastItemID: entry.id,

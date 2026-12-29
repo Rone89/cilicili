@@ -67,7 +67,7 @@ final class FeedChromeTitleStateTests: XCTestCase {
         XCTAssertEqual(state.progress, 1)
     }
 
-    func testCompactPillStateOnlyPublishesOnThresholdTransitions() {
+    @MainActor func testCompactPillStateOnlyPublishesOnThresholdTransitions() {
         let state = FeedChromeTitleState()
         var pillChangeCount = 0
         let cancellable = state.compactPillState.objectWillChange.sink { _ in

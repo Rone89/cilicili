@@ -14,7 +14,7 @@ struct VideoSurfaceView: UIViewRepresentable {
     var usesLiveSurfaceDuringLayoutTransition = false
     var isLayoutTransitioningForSurfaceHandoff: Bool?
 
-    private struct ResolvedNativePreferences: Equatable {
+    fileprivate struct ResolvedNativePreferences: Equatable {
         let showsControls: Bool
         let showsSpeeds: Bool
         let enablesGestures: Bool
@@ -22,7 +22,7 @@ struct VideoSurfaceView: UIViewRepresentable {
         let nativeAllowsPictureInPicturePlayback: Bool?
     }
 
-    private struct SurfaceUpdateSignature: Equatable {
+    fileprivate struct SurfaceUpdateSignature: Equatable {
         let viewModelID: ObjectIdentifier
         let isTerminated: Bool
         let prefersNativePlaybackControls: Bool
@@ -36,7 +36,7 @@ struct VideoSurfaceView: UIViewRepresentable {
     }
 
     @MainActor final class Coordinator {
-        var lastAppliedSignature: SurfaceUpdateSignature?
+        fileprivate var lastAppliedSignature: SurfaceUpdateSignature?
         private weak var observedViewModel: PlayerStateViewModel?
         private weak var observedContainer: VideoSurfaceContainerView?
         private var cancellables: Set<AnyCancellable> = []

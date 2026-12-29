@@ -544,11 +544,11 @@ nonisolated struct CommentContent: Decodable, Hashable, Sendable {
         var extraLottery = message.map(BiliContentFilter.isLotteryMetadataText) == true
             || richNote?.summary.map(BiliContentFilter.isLotteryMetadataText) == true
             || richNote?.clickURL.map(BiliContentFilter.isLotteryMetadataText) == true
-            || vote?.title.map(BiliContentFilter.isLotteryMetadataText) == true
+            || vote.map { BiliContentFilter.isLotteryMetadataText($0.title) } == true
         if !extraGoods {
             extraGoods = richNote?.summary.map(BiliContentFilter.isGoodsText) == true
                 || richNote?.clickURL.map(BiliContentFilter.isGoodsText) == true
-                || vote?.title.map(BiliContentFilter.isGoodsText) == true
+                || vote.map { BiliContentFilter.isGoodsText($0.title) } == true
         }
         if let dyn = try? decoder.container(keyedBy: CommentContentDynamicKey.self) {
             for key in dyn.allKeys {
