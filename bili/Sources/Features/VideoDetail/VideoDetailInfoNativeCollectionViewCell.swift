@@ -53,9 +53,30 @@ struct VideoDetailTagsFlowLayout: Equatable {
         let menuTitle: String
         let menuSystemImage: String
         let isNativeTopic: Bool
+        var isNativeMusic: Bool = false
     }
 
     static func resolvedPrimaryAction(for tag: VideoTag) -> TagPrimaryAction? {
+        if tag.kind == .bgm {
+            if let jumpURL = tag.safeJumpHTTPURL, AppLinkRouter.musicRoute(from: jumpURL) != nil {
+                return TagPrimaryAction(
+                    url: jumpURL,
+                    menuTitle: "打开音乐详情",
+                    menuSystemImage: "music.note",
+                    isNativeTopic: false,
+                    isNativeMusic: true)
+            }
+            if let musicID = tag.musicID, !musicID.isEmpty,
+                let musicURL = AppLinkRouter.canonicalMusicURL(musicID: musicID, musicTitle: tag.copyableTitle)
+            {
+                return TagPrimaryAction(
+                    url: musicURL,
+                    menuTitle: "打开音乐详情",
+                    menuSystemImage: "music.note",
+                    isNativeTopic: false,
+                    isNativeMusic: true)
+            }
+        }
         if tag.kind == .topic {
             if let jumpURL = tag.safeJumpHTTPURL, AppLinkRouter.topicRoute(from: jumpURL) != nil {
                 return TagPrimaryAction(
@@ -87,6 +108,9 @@ struct VideoDetailTagsFlowLayout: Equatable {
     static func accessibilityHint(for tag: VideoTag) -> String {
         guard let primaryAction = resolvedPrimaryAction(for: tag) else {
             return "轻点搜索此标签，长按查看更多选项"
+        }
+        if primaryAction.isNativeMusic {
+            return "轻点打开音乐详情，长按查看更多选项"
         }
         return primaryAction.isNativeTopic ? "轻点打开话题页，长按查看更多选项" : "轻点打开链接，长按查看更多选项"
     }
@@ -170,6 +194,9 @@ struct VideoDetailNativeInfoMeasuredLayout {
     let showsChargingChip: Bool
     let chargingChipHeight: CGFloat
     let chargingChipWidth: CGFloat
+    let showsBVIDChip: Bool
+    let bvidText: String?
+    let bvidChipFrame: CGRect
     let showsDescription: Bool
     let descriptionY: CGFloat
     let descriptionHeight: CGFloat
@@ -188,6 +215,9 @@ struct VideoDetailExpandedContentLayout {
     let showsChargingChip: Bool
     let chargingChipWidth: CGFloat
     let chargingChipHeight: CGFloat
+    let showsBVIDChip: Bool
+    let bvidText: String?
+    let bvidChipFrame: CGRect
     let showsDescription: Bool
     let descriptionY: CGFloat
     let descriptionHeight: CGFloat
@@ -199,8 +229,19 @@ struct VideoDetailExpandedContentLayout {
 }
 
 @MainActor enum VideoDetailExpandedContentLayoutCalculator {
+    static let chipHorizontalSpacing: CGFloat = 8
+    static let chipVerticalSpacing: CGFloat = 8
+    static let chipHorizontalPadding: CGFloat = 9
+    static let chipVerticalPadding: CGFloat = 5
+    static let chipIconSpacing: CGFloat = 4
     static let chipDescriptionSpacing: CGFloat = 8
     static let contentTagsSpacing: CGFloat = 8
+
+    static func bvidIconSize(contentSizeCategory: UIContentSizeCategory) -> CGFloat {
+        let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+        let caption2Font = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits)
+        return min(max(ceil(caption2Font.pointSize), 12), 20)
+    }
 
     static func measure(
         isChargingExclusive: Bool,
@@ -212,12 +253,16 @@ struct VideoDetailExpandedContentLayout {
         captionFont: UIFont,
         contentSizeCategory: UIContentSizeCategory,
         appThemeTintColor: UIColor,
-        timestampDurationLimitSeconds: Int?
+        timestampDurationLimitSeconds: Int?,
+        bvidText: String? = nil
     ) -> VideoDetailExpandedContentLayout {
         var cursorY = startY
         var showsChargingChip = false
         var chargingChipWidth: CGFloat = 0
         var chargingChipHeight: CGFloat = 0
+        var showsBVIDChip = false
+        let normalizedBVID = VideoDetailOverviewMetadataPolicy.copyableBVIDText(from: bvidText ?? "")
+        var bvidChipFrame: CGRect = .zero
         var showsDescription = false
         var descriptionY: CGFloat = 0
         var descriptionHeight: CGFloat = 0
@@ -229,12 +274,37 @@ struct VideoDetailExpandedContentLayout {
         if isChargingExclusive {
             showsChargingChip = true
             let textWidth = ceil(("充电专属" as NSString).size(withAttributes: [.font: captionFont]).width)
-            chargingChipWidth = min(contentWidth, 9 + 12 + 4 + textWidth + 9)
-            chargingChipHeight = ceil(captionFont.lineHeight) + 10
-            cursorY += chargingChipHeight
+            chargingChipWidth = min(contentWidth, chipHorizontalPadding + 12 + chipIconSpacing + textWidth + chipHorizontalPadding)
+            chargingChipHeight = ceil(captionFont.lineHeight) + chipVerticalPadding * 2
+            cursorY = startY + chargingChipHeight
         }
+        if let normalizedBVID {
+            showsBVIDChip = true
+            let bvidFont = VideoDetailNativeInfoLayoutCalculator.monospacedDigitFont(from: captionFont)
+            let iconSize = bvidIconSize(contentSizeCategory: contentSizeCategory)
+            let textWidth = ceil((normalizedBVID as NSString).size(withAttributes: [.font: bvidFont]).width) + 1
+            let bvidChipWidth = min(
+                contentWidth,
+                chipHorizontalPadding + iconSize + chipIconSpacing + textWidth + chipHorizontalPadding)
+            let bvidChipHeight = ceil(bvidFont.lineHeight) + chipVerticalPadding * 2
+            if showsChargingChip {
+                let candidateX = chargingChipWidth + chipHorizontalSpacing
+                if candidateX + bvidChipWidth <= contentWidth + 0.01 {
+                    bvidChipFrame = CGRect(x: candidateX, y: startY, width: bvidChipWidth, height: bvidChipHeight)
+                    cursorY = startY + max(chargingChipHeight, bvidChipHeight)
+                } else {
+                    let wrappedY = startY + chargingChipHeight + chipVerticalSpacing
+                    bvidChipFrame = CGRect(x: 0, y: wrappedY, width: bvidChipWidth, height: bvidChipHeight)
+                    cursorY = wrappedY + bvidChipHeight
+                }
+            } else {
+                bvidChipFrame = CGRect(x: 0, y: startY, width: bvidChipWidth, height: bvidChipHeight)
+                cursorY = startY + bvidChipHeight
+            }
+        }
+        let hasAnyTopChip = showsChargingChip || showsBVIDChip
         if hasDescriptionContent {
-            if showsChargingChip { cursorY += chipDescriptionSpacing }
+            if hasAnyTopChip { cursorY += chipDescriptionSpacing }
             showsDescription = true
             descriptionY = cursorY
             let bodyFont = AppTypography.Role.videoDetailBody.uiFont(contentSizeCategory: contentSizeCategory)
@@ -256,7 +326,7 @@ struct VideoDetailExpandedContentLayout {
             let measuredTags = VideoDetailTagsFlowLayoutCalculator.measure(
                 tags: tags, contentWidth: contentWidth, contentSizeCategory: contentSizeCategory)
             if !measuredTags.isEmpty {
-                if showsChargingChip || showsDescription { cursorY += contentTagsSpacing }
+                if hasAnyTopChip || showsDescription { cursorY += contentTagsSpacing }
                 showsTags = true
                 tagsY = cursorY
                 tagsLayout = measuredTags
@@ -268,6 +338,9 @@ struct VideoDetailExpandedContentLayout {
             showsChargingChip: showsChargingChip,
             chargingChipWidth: chargingChipWidth,
             chargingChipHeight: chargingChipHeight,
+            showsBVIDChip: showsBVIDChip,
+            bvidText: normalizedBVID,
+            bvidChipFrame: bvidChipFrame,
             showsDescription: showsDescription,
             descriptionY: descriptionY,
             descriptionHeight: descriptionHeight,
@@ -390,6 +463,7 @@ struct VideoDetailExpandedContentLayout {
                 isExpanded: defaultExpanded, canToggle: false, titleWidth: contentWidth, titleHeight: titleHeight,
                 metadataY: metaY, metadataHeight: metaHeight, headerHeight: metaY + metaHeight,
                 showsExpandedContent: false, showsChargingChip: false, chargingChipHeight: 0, chargingChipWidth: 0,
+                showsBVIDChip: false, bvidText: nil, bvidChipFrame: .zero,
                 showsDescription: false, descriptionY: 0, descriptionHeight: 0,
                 showsTags: false, tagsY: 0, tagsLayout: nil, titleAttributedText: titleAttr,
                 metadataAttributedText: nil, descriptionAttributedText: nil, titleText: store.titleText,
@@ -437,11 +511,13 @@ struct VideoDetailExpandedContentLayout {
                     captionFont: captionFont,
                     contentSizeCategory: contentSizeCategory,
                     appThemeTintColor: appThemeTintColor,
-                    timestampDurationLimitSeconds: timestampDurationLimitSeconds
+                    timestampDurationLimitSeconds: timestampDurationLimitSeconds,
+                    bvidText: presentation.copyableBVID
                 )
             } else {
                 VideoDetailExpandedContentLayout(
                     showsChargingChip: false, chargingChipWidth: 0, chargingChipHeight: 0,
+                    showsBVIDChip: false, bvidText: nil, bvidChipFrame: .zero,
                     showsDescription: false, descriptionY: 0, descriptionHeight: 0,
                     descriptionAttributedText: nil, showsTags: false, tagsY: 0, tagsLayout: nil, endY: headerHeight
                 )
@@ -456,6 +532,7 @@ struct VideoDetailExpandedContentLayout {
             metadataY: metaY, metadataHeight: metaHeight, headerHeight: headerHeight,
             showsExpandedContent: showsExpandedContent, showsChargingChip: expanded.showsChargingChip,
             chargingChipHeight: expanded.chargingChipHeight, chargingChipWidth: expanded.chargingChipWidth,
+            showsBVIDChip: expanded.showsBVIDChip, bvidText: expanded.bvidText, bvidChipFrame: expanded.bvidChipFrame,
             showsDescription: expanded.showsDescription, descriptionY: expanded.descriptionY,
             descriptionHeight: expanded.descriptionHeight, showsTags: expanded.showsTags,
             tagsY: expanded.tagsY, tagsLayout: expanded.tagsLayout, titleAttributedText: titleAttr,
@@ -478,7 +555,7 @@ struct VideoDetailExpandedContentLayout {
         return min(natural, capped)
     }
 
-    private static func monospacedDigitFont(from font: UIFont) -> UIFont {
+    static func monospacedDigitFont(from font: UIFont) -> UIFont {
         let descriptor = font.fontDescriptor.addingAttributes([
             .featureSettings: [
                 [
@@ -488,6 +565,98 @@ struct VideoDetailExpandedContentLayout {
             ]
         ])
         return UIFont(descriptor: descriptor, size: font.pointSize)
+    }
+}
+
+@MainActor private final class VideoDetailBVIDChipButton: UIButton {
+    private let iconImageView = UIImageView()
+    private let titleTextLabel = UILabel()
+    private var bvid: String?
+    private var iconSize: CGFloat = 12
+    private var onCopyBVID: ((String) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .tertiarySystemFill
+        layer.cornerCurve = .continuous
+        clipsToBounds = true
+
+        iconImageView.contentMode = .scaleAspectFit
+        iconImageView.tintColor = UIColor(CommentPalette.secondaryMeta)
+        iconImageView.isUserInteractionEnabled = false
+        iconImageView.isAccessibilityElement = false
+        addSubview(iconImageView)
+
+        titleTextLabel.textColor = UIColor(CommentPalette.secondaryMeta)
+        titleTextLabel.numberOfLines = 1
+        titleTextLabel.lineBreakMode = .byTruncatingTail
+        titleTextLabel.isUserInteractionEnabled = false
+        titleTextLabel.isAccessibilityElement = false
+        addSubview(titleTextLabel)
+
+        addTarget(self, action: #selector(handleTap), for: .touchUpInside)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityIdentifier = "video.detail.intro.copyBVID"
+        accessibilityHint = "轻点复制 BV 号"
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var isHighlighted: Bool {
+        didSet {
+            backgroundColor = isHighlighted ? .secondarySystemFill : .tertiarySystemFill
+        }
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard !isHidden, alpha > 0.01, isUserInteractionEnabled else { return false }
+        return bounds.insetBy(dx: -4, dy: -4).contains(point)
+    }
+
+    func configure(
+        bvid: String?,
+        captionFont: UIFont,
+        iconPointSize: CGFloat,
+        iconSize: CGFloat,
+        onCopyBVID: @escaping (String) -> Void
+    ) {
+        guard let bvid, !bvid.isEmpty else {
+            self.bvid = nil
+            self.onCopyBVID = nil
+            isHidden = true
+            return
+        }
+        self.bvid = bvid
+        self.iconSize = iconSize
+        self.onCopyBVID = onCopyBVID
+        isHidden = false
+
+        let symbolConfig = UIImage.SymbolConfiguration(pointSize: iconPointSize, weight: .semibold)
+        iconImageView.image = UIImage(systemName: "doc.on.doc", withConfiguration: symbolConfig)
+        titleTextLabel.font = VideoDetailNativeInfoLayoutCalculator.monospacedDigitFont(from: captionFont)
+        titleTextLabel.text = bvid
+        accessibilityLabel = "复制 BV 号，\(bvid)"
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = bounds.height * 0.5
+        let hPad = VideoDetailExpandedContentLayoutCalculator.chipHorizontalPadding
+        let iconSpacing = VideoDetailExpandedContentLayoutCalculator.chipIconSpacing
+        iconImageView.frame = CGRect(
+            x: hPad, y: (bounds.height - iconSize) * 0.5, width: iconSize, height: iconSize)
+        let textX = iconImageView.frame.maxX + iconSpacing
+        let textWidth = max(bounds.width - textX - hPad, 1)
+        titleTextLabel.frame = CGRect(x: textX, y: 0, width: textWidth, height: bounds.height)
+    }
+
+    @objc private func handleTap() {
+        guard let bvid else { return }
+        UIPasteboard.general.string = bvid
+        Haptics.success()
+        onCopyBVID?(bvid)
     }
 }
 
@@ -651,6 +820,7 @@ struct VideoDetailExpandedContentLayout {
     private var currentLayout: VideoDetailTagsFlowLayout?
     private var onURLTap: ((URL) -> Void)?
     private var onTagSearch: ((String) -> Void)?
+    private var onToast: ((String) -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -687,10 +857,12 @@ struct VideoDetailExpandedContentLayout {
         layout: VideoDetailTagsFlowLayout?,
         appThemeTintColor: UIColor,
         onURLTap: @escaping (URL) -> Void,
-        onTagSearch: @escaping (String) -> Void
+        onTagSearch: @escaping (String) -> Void,
+        onToast: ((String) -> Void)? = nil
     ) {
         self.onURLTap = onURLTap
         self.onTagSearch = onTagSearch
+        self.onToast = onToast
         guard let layout, !layout.isEmpty else {
             currentLayout = nil
             isHidden = true
@@ -733,10 +905,14 @@ struct VideoDetailExpandedContentLayout {
                             self.onTagSearch?(tag.copyableTitle)
                         }
                     },
-                    onCopyTag: { tag in
+                    onCopyTag: { [weak self] tag in
                         UIPasteboard.general.string = tag.copyableTitle
                         Haptics.success()
-                        UIAccessibility.post(notification: .announcement, argument: "已复制标签名")
+                        if let onToast = self?.onToast {
+                            onToast("已复制「\(tag.copyableTitle)」")
+                        } else {
+                            UIAccessibility.post(notification: .announcement, argument: "已复制标签名")
+                        }
                     },
                     onSearchTag: { [weak self] tag in
                         self?.onTagSearch?(tag.copyableTitle)
@@ -773,6 +949,7 @@ struct VideoDetailExpandedContentLayout {
     private let chargingChipView = UIView()
     private let chargingChipIcon = UIImageView()
     private let chargingChipLabel = UILabel()
+    private let bvidChipButton = VideoDetailBVIDChipButton()
     private let descriptionLabel = BiliInteractiveAttributedLabel()
     private let tagsFlowView = VideoDetailTagsFlowContainerView()
 
@@ -782,6 +959,7 @@ struct VideoDetailExpandedContentLayout {
     private var onToggleExpand: (() -> Void)?
     private var onURLTap: ((URL) -> Void)?
     private var onTagSearch: ((String) -> Void)?
+    private var onToast: ((String) -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -845,6 +1023,8 @@ struct VideoDetailExpandedContentLayout {
         chargingChipLabel.numberOfLines = 1
         chargingChipView.addSubview(chargingChipLabel)
 
+        expandedContainerView.addSubview(bvidChipButton)
+
         descriptionLabel.backgroundColor = bg
         descriptionLabel.isOpaque = true
         descriptionLabel.numberOfLines = 0
@@ -880,13 +1060,15 @@ struct VideoDetailExpandedContentLayout {
         animatedChevron: Bool,
         onToggleExpand: @escaping () -> Void,
         onURLTap: @escaping (URL) -> Void,
-        onTagSearch: @escaping (String) -> Void = { _ in }
+        onTagSearch: @escaping (String) -> Void = { _ in },
+        onToast: ((String) -> Void)? = nil
     ) {
         let wasExpanded = currentLayout?.isExpanded
         currentLayout = layout
         self.onToggleExpand = onToggleExpand
         self.onURLTap = onURLTap
         self.onTagSearch = onTagSearch
+        self.onToast = onToast
 
         let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
         let captionFont = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits)
@@ -957,6 +1139,19 @@ struct VideoDetailExpandedContentLayout {
                 chargingChipIcon.image = UIImage(systemName: "bolt.fill", withConfiguration: boltConfig)
                 chargingChipLabel.font = captionFont
             }
+            bvidChipButton.configure(
+                bvid: layout.showsBVIDChip ? layout.bvidText : nil,
+                captionFont: captionFont,
+                iconPointSize: caption2Font.pointSize,
+                iconSize: VideoDetailExpandedContentLayoutCalculator.bvidIconSize(
+                    contentSizeCategory: contentSizeCategory),
+                onCopyBVID: { [weak self] bvid in
+                    if let onToast = self?.onToast {
+                        onToast("已复制 \(bvid)")
+                    } else {
+                        UIAccessibility.post(notification: .announcement, argument: "已复制 \(bvid)")
+                    }
+                })
             descriptionLabel.isHidden = !layout.showsDescription
             if layout.showsDescription {
                 descriptionLabel.attributedText = layout.descriptionAttributedText
@@ -968,7 +1163,8 @@ struct VideoDetailExpandedContentLayout {
                 layout: layout.showsTags ? layout.tagsLayout : nil,
                 appThemeTintColor: appThemeTintColor,
                 onURLTap: { [weak self] url in self?.onURLTap?(url) },
-                onTagSearch: { [weak self] keyword in self?.onTagSearch?(keyword) })
+                onTagSearch: { [weak self] keyword in self?.onTagSearch?(keyword) },
+                onToast: onToast)
             if layout.showsTags, let tagsLayout = layout.tagsLayout, tagsFlowWasHiddenOrEmpty {
                 let expandedTop = layout.headerHeight + VideoDetailNativeInfoLayoutCalculator.headerExpandedSpacing
                 let localTagsY = max(layout.tagsY - expandedTop, 0)
@@ -986,9 +1182,13 @@ struct VideoDetailExpandedContentLayout {
                 }
             }
         } else {
+            bvidChipButton.configure(
+                bvid: nil, captionFont: captionFont, iconPointSize: caption2Font.pointSize, iconSize: 12,
+                onCopyBVID: { _ in })
             descriptionLabel.onLinkTap = nil
             tagsFlowView.configure(
-                layout: nil, appThemeTintColor: appThemeTintColor, onURLTap: { _ in }, onTagSearch: { _ in })
+                layout: nil, appThemeTintColor: appThemeTintColor, onURLTap: { _ in }, onTagSearch: { _ in },
+                onToast: nil)
         }
 
         setNeedsLayout()
@@ -1033,6 +1233,12 @@ struct VideoDetailExpandedContentLayout {
                 chargingChipLabel.frame = CGRect(
                     x: chargingChipIcon.frame.maxX + 4, y: 0,
                     width: max(layout.chargingChipWidth - 9 - 12 - 4 - 9, 1), height: layout.chargingChipHeight)
+            }
+            if layout.showsBVIDChip {
+                let localBVIDY = max(layout.bvidChipFrame.minY - expandedTop, 0)
+                bvidChipButton.frame = CGRect(
+                    x: layout.bvidChipFrame.minX, y: localBVIDY,
+                    width: layout.bvidChipFrame.width, height: layout.bvidChipFrame.height)
             }
             if layout.showsDescription {
                 let localDescY = max(layout.descriptionY - expandedTop, 0)
@@ -1082,6 +1288,9 @@ struct VideoDetailNativeExpandedDescriptionLayout {
     let showsChargingChip: Bool
     let chargingChipWidth: CGFloat
     let chargingChipHeight: CGFloat
+    let showsBVIDChip: Bool
+    let bvidText: String?
+    let bvidChipFrame: CGRect
     let showsDescription: Bool
     let descriptionY: CGFloat
     let descriptionHeight: CGFloat
@@ -1111,6 +1320,7 @@ struct VideoDetailNativeExpandedDescriptionLayout {
             return VideoDetailNativeExpandedDescriptionLayout(
                 totalHeight: 0, inset: inset, contentWidth: contentWidth, hasContent: false,
                 showsChargingChip: false, chargingChipWidth: 0, chargingChipHeight: 0,
+                showsBVIDChip: false, bvidText: nil, bvidChipFrame: .zero,
                 showsDescription: false, descriptionY: 0, descriptionHeight: 0,
                 descriptionAttributedText: nil, showsTags: false, tagsY: 0, tagsLayout: nil, descriptionText: "")
         }
@@ -1119,6 +1329,7 @@ struct VideoDetailNativeExpandedDescriptionLayout {
             return VideoDetailNativeExpandedDescriptionLayout(
                 totalHeight: 0, inset: inset, contentWidth: contentWidth, hasContent: false,
                 showsChargingChip: false, chargingChipWidth: 0, chargingChipHeight: 0,
+                showsBVIDChip: false, bvidText: nil, bvidChipFrame: .zero,
                 showsDescription: false, descriptionY: 0, descriptionHeight: 0,
                 descriptionAttributedText: nil, showsTags: false, tagsY: 0, tagsLayout: nil, descriptionText: "")
         }
@@ -1135,13 +1346,16 @@ struct VideoDetailNativeExpandedDescriptionLayout {
             captionFont: captionFont,
             contentSizeCategory: contentSizeCategory,
             appThemeTintColor: appThemeTintColor,
-            timestampDurationLimitSeconds: timestampDurationLimitSeconds
+            timestampDurationLimitSeconds: timestampDurationLimitSeconds,
+            bvidText: presentation.copyableBVID
         )
 
         return VideoDetailNativeExpandedDescriptionLayout(
             totalHeight: ceil(expanded.endY + bottomPadding), inset: inset, contentWidth: contentWidth, hasContent: true,
             showsChargingChip: expanded.showsChargingChip, chargingChipWidth: expanded.chargingChipWidth,
-            chargingChipHeight: expanded.chargingChipHeight, showsDescription: expanded.showsDescription,
+            chargingChipHeight: expanded.chargingChipHeight,
+            showsBVIDChip: expanded.showsBVIDChip, bvidText: expanded.bvidText, bvidChipFrame: expanded.bvidChipFrame,
+            showsDescription: expanded.showsDescription,
             descriptionY: expanded.descriptionY, descriptionHeight: expanded.descriptionHeight,
             descriptionAttributedText: expanded.descriptionAttributedText,
             showsTags: expanded.showsTags, tagsY: expanded.tagsY, tagsLayout: expanded.tagsLayout,
@@ -1155,11 +1369,13 @@ struct VideoDetailNativeExpandedDescriptionLayout {
     private let chargingChipView = UIView()
     private let chargingChipIcon = UIImageView()
     private let chargingChipLabel = UILabel()
+    private let bvidChipButton = VideoDetailBVIDChipButton()
     private let descriptionLabel = BiliInteractiveAttributedLabel()
     private let tagsFlowView = VideoDetailTagsFlowContainerView()
     private var currentLayout: VideoDetailNativeExpandedDescriptionLayout?
     private var onURLTap: ((URL) -> Void)?
     private var onTagSearch: ((String) -> Void)?
+    private var onToast: ((String) -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1181,6 +1397,8 @@ struct VideoDetailNativeExpandedDescriptionLayout {
         chargingChipLabel.numberOfLines = 1
         chargingChipView.addSubview(chargingChipLabel)
 
+        contentView.addSubview(bvidChipButton)
+
         descriptionLabel.backgroundColor = bg
         descriptionLabel.isOpaque = true
         descriptionLabel.numberOfLines = 0
@@ -1201,11 +1419,13 @@ struct VideoDetailNativeExpandedDescriptionLayout {
         contentSizeCategory: UIContentSizeCategory,
         appThemeTintColor: UIColor = UIColor(AppThemeTintColor.color(for: LibraryStore.defaultAppTintColorHex)),
         onURLTap: @escaping (URL) -> Void,
-        onTagSearch: @escaping (String) -> Void = { _ in }
+        onTagSearch: @escaping (String) -> Void = { _ in },
+        onToast: ((String) -> Void)? = nil
     ) {
         currentLayout = layout
         self.onURLTap = onURLTap
         self.onTagSearch = onTagSearch
+        self.onToast = onToast
 
         let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
         let captionFont = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits)
@@ -1217,6 +1437,19 @@ struct VideoDetailNativeExpandedDescriptionLayout {
             chargingChipIcon.image = UIImage(systemName: "bolt.fill", withConfiguration: boltConfig)
             chargingChipLabel.font = captionFont
         }
+        bvidChipButton.configure(
+            bvid: layout.showsBVIDChip ? layout.bvidText : nil,
+            captionFont: captionFont,
+            iconPointSize: caption2Font.pointSize,
+            iconSize: VideoDetailExpandedContentLayoutCalculator.bvidIconSize(
+                contentSizeCategory: contentSizeCategory),
+            onCopyBVID: { [weak self] bvid in
+                if let onToast = self?.onToast {
+                    onToast("已复制 \(bvid)")
+                } else {
+                    UIAccessibility.post(notification: .announcement, argument: "已复制 \(bvid)")
+                }
+            })
 
         descriptionLabel.isHidden = !layout.showsDescription
         if layout.showsDescription {
@@ -1232,7 +1465,8 @@ struct VideoDetailNativeExpandedDescriptionLayout {
             layout: layout.showsTags ? layout.tagsLayout : nil,
             appThemeTintColor: appThemeTintColor,
             onURLTap: { [weak self] url in self?.onURLTap?(url) },
-            onTagSearch: { [weak self] keyword in self?.onTagSearch?(keyword) })
+            onTagSearch: { [weak self] keyword in self?.onTagSearch?(keyword) },
+            onToast: onToast)
         if layout.showsTags, let tagsLayout = layout.tagsLayout, tagsFlowWasHiddenOrEmpty {
             UIView.performWithoutAnimation {
                 tagsFlowView.frame = CGRect(
@@ -1256,6 +1490,11 @@ struct VideoDetailNativeExpandedDescriptionLayout {
             chargingChipLabel.frame = CGRect(
                 x: chargingChipIcon.frame.maxX + 4, y: 0,
                 width: max(layout.chargingChipWidth - 9 - 12 - 4 - 9, 1), height: layout.chargingChipHeight)
+        }
+        if layout.showsBVIDChip {
+            bvidChipButton.frame = CGRect(
+                x: x + layout.bvidChipFrame.minX, y: layout.bvidChipFrame.minY,
+                width: layout.bvidChipFrame.width, height: layout.bvidChipFrame.height)
         }
         if layout.showsDescription {
             descriptionLabel.frame = CGRect(

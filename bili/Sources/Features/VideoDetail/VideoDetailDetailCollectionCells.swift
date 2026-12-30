@@ -46,6 +46,7 @@ struct VideoDetailDetailPageContext {
     let openVideoOwnerRoute: ((VideoOwner) -> Void)?
     let shouldAllowVideoRouteTap: (() -> Bool)?
     let commentContentOwnerMID: Int?
+    let onToast: ((String) -> Void)?
 
     init(
         dependencies: AppDependencies, libraryStore: LibraryStore, sessionStore: SessionStore,
@@ -57,7 +58,8 @@ struct VideoDetailDetailPageContext {
         openVideo: ((VideoItem) -> Void)?, prewarmVideoRoute: ((VideoItem) -> Void)?,
         openAppURL: ((URL) -> Void)?, openSearchKeyword: ((String) -> Void)? = nil,
         openVideoOwnerRoute: ((VideoOwner) -> Void)?,
-        shouldAllowVideoRouteTap: (() -> Bool)?, commentContentOwnerMID: Int?
+        shouldAllowVideoRouteTap: (() -> Bool)?, commentContentOwnerMID: Int?,
+        onToast: ((String) -> Void)? = nil
     ) {
         self.dependencies = dependencies
         self.libraryStore = libraryStore
@@ -80,6 +82,7 @@ struct VideoDetailDetailPageContext {
         self.openVideoOwnerRoute = openVideoOwnerRoute
         self.shouldAllowVideoRouteTap = shouldAllowVideoRouteTap
         self.commentContentOwnerMID = commentContentOwnerMID
+        self.onToast = onToast
     }
 }
 
@@ -353,7 +356,10 @@ struct VideoDetailSummaryBlock {
             openSearchKeyword: openSearchKeyword?.closure,
             openVideoOwnerRoute: openVideoOwnerRoute?.closure,
             shouldAllowVideoRouteTap: shouldAllowVideoRouteTap?.action,
-            commentContentOwnerMID: viewModel.detail.owner?.mid)
+            commentContentOwnerMID: viewModel.detail.owner?.mid,
+            onToast: { [weak viewModel] message in
+                viewModel?.transientFeedbackToast = VideoDetailTransientToast(message: message)
+            })
         let sheetContext = splitOverlay?.videoSheetContext ?? videoSheetContext
         VideoDetailDetailCollectionViewHost(
             store: viewModel.relatedRenderStore, detailBVID: viewModel.detail.bvid,

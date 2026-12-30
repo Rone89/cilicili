@@ -24,6 +24,7 @@ enum AppLinkDestination {
     case user(VideoOwner)
     case article(ArticleRoute)
     case topic(TopicDetailRoute)
+    case music(MusicDetailRoute)
     case browser(URL)
 }
 
@@ -91,6 +92,9 @@ nonisolated enum AppLinkRouter {
         if host == "topic", let topicRoute = topicRoute(from: url) {
             return canonicalTopicURL(topicID: topicRoute.topicID, topicName: topicRoute.initialTitle) ?? url
         }
+        if host == "music", let musicRoute = musicRoute(from: url) {
+            return canonicalMusicURL(musicID: musicRoute.musicID, musicTitle: musicRoute.initialTitle) ?? url
+        }
         guard let first = pathSegments.first, !first.isEmpty else { return url }
         switch host {
         case "video":
@@ -125,6 +129,7 @@ nonisolated enum AppLinkRouter {
     static func displayTitle(for url: URL) -> String {
         let normalizedURL = normalizedHTTPURL(url) ?? url
         if topicRoute(from: normalizedURL) != nil { return "打开话题" }
+        if musicRoute(from: normalizedURL) != nil { return "打开音乐" }
         if BiliVideoLink(url: normalizedURL) != nil { return "打开视频" }
         if liveRoom(from: normalizedURL) != nil { return "打开直播间" }
         if userOwner(from: normalizedURL) != nil { return "打开用户" }
@@ -229,8 +234,79 @@ nonisolated enum AppLinkRouter {
         else { return nil }
         return id
     }
+    static func canonicalMusicURL(musicID: String, musicTitle: String? = nil) -> URL? {
+        guard let normalizedID = normalizedMusicID(musicID) else { return nil }
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "music.bilibili.com"
+        components.path = "/h5/music-detail"
+        var items = [URLQueryItem(name: "music_id", value: normalizedID)]
+        if let trimmedTitle = musicTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmedTitle.isEmpty {
+            items.append(URLQueryItem(name: "music_title", value: trimmedTitle))
+        }
+        components.queryItems = items
+        return components.url
+    }
+    static func musicRoute(from url: URL) -> MusicDetailRoute? {
+        let resolvedURL = normalizedHTTPURL(url) ?? url
+        guard let components = URLComponents(url: resolvedURL, resolvingAgainstBaseURL: false),
+            let scheme = components.scheme?.lowercased()
+        else { return nil }
+        let queryItems = components.queryItems ?? []
+        let rawTitle = queryItems.firstValue(named: "music_title") ?? queryItems.firstValue(named: "title")
+        let trimmedTitle = rawTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let initialTitle = trimmedTitle.isEmpty ? nil : trimmedTitle
+        let host = (components.host ?? "").lowercased()
+        let pathSegments = resolvedURL.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+        let normalizedPath = "/" + pathSegments.map { $0.lowercased() }.joined(separator: "/")
+
+        if scheme == "bilibili" || scheme == "cilicili" {
+            guard host == "music" else { return nil }
+            if pathSegments.isEmpty {
+                guard let musicID = queryItems.firstValue(named: "music_id").flatMap(normalizedMusicID) else {
+                    return nil
+                }
+                return MusicDetailRoute(musicID: musicID, initialTitle: initialTitle)
+            }
+            let firstSegment = pathSegments[0]
+            let lowerFirst = firstSegment.lowercased()
+            if lowerFirst == "detail" {
+                let candidate =
+                    queryItems.firstValue(named: "music_id")
+                    ?? (pathSegments.count >= 2 ? pathSegments[1] : nil)
+                guard let musicID = candidate.flatMap(normalizedMusicID) else { return nil }
+                return MusicDetailRoute(musicID: musicID, initialTitle: initialTitle)
+            }
+            if pathSegments.count == 1, lowerFirst.hasPrefix("ma"), firstSegment.count > 2,
+                let musicID = normalizedMusicID(firstSegment)
+            {
+                return MusicDetailRoute(musicID: musicID, initialTitle: initialTitle)
+            }
+            return nil
+        }
+
+        guard scheme == "http" || scheme == "https", isBiliHost(host) else { return nil }
+        guard normalizedPath.contains("music-detail") else { return nil }
+        guard let musicID = queryItems.firstValue(named: "music_id").flatMap(normalizedMusicID) else {
+            return nil
+        }
+        return MusicDetailRoute(musicID: musicID, initialTitle: initialTitle)
+    }
+    private static func normalizedMusicID(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != "0" else { return nil }
+        let isValidChars = trimmed.utf8.allSatisfy { byte in
+            (byte >= 0x30 && byte <= 0x39)
+                || (byte >= 0x41 && byte <= 0x5A)
+                || (byte >= 0x61 && byte <= 0x7A)
+                || byte == 0x5F
+                || byte == 0x2D
+        }
+        return isValidChars ? trimmed : nil
+    }
     private static func internalDestination(for normalizedURL: URL, api: BiliAPIClient) async -> AppLinkDestination? {
         if let topic = topicRoute(from: normalizedURL) { return .topic(topic) }
+        if let music = musicRoute(from: normalizedURL) { return .music(music) }
         if let videoLink = BiliVideoLink(url: normalizedURL), let video = await videoItem(for: videoLink, api: api) {
             return commentAnchor(for: normalizedURL).map { .videoComment(VideoCommentRoute(video: video, anchor: $0)) }
                 ?? .video(video)

@@ -29,24 +29,34 @@ final class AppleHIGPartFourteenCraftTests: XCTestCase {
         let singleLineNoDesc = VideoDetailInfoPresentation(store: store, isExpanded: false)
         XCTAssertEqual(singleLineNoDesc.detailMetadataText, "42.8万观看 · 2618弹幕 · 2026-12-08")
         XCTAssertEqual(singleLineNoDesc.metadataText, "硬件茶谈 · 42.8万观看 · 2618弹幕 · 2026-12-08")
+        XCTAssertEqual(singleLineNoDesc.copyableBVID, "BV1fK411W7hP")
         XCTAssertFalse(singleLineNoDesc.hasDescriptionContent)
-        XCTAssertFalse(singleLineNoDesc.hasExpandedContent)
-        XCTAssertFalse(
+        XCTAssertTrue(singleLineNoDesc.hasExpandedContent)
+        XCTAssertTrue(
             VideoDetailResolvedInfoContent.canToggleExpansion(allowsCollapse: true, presentation: singleLineNoDesc))
 
         snapshot.titleText = "小米 18 Pro 深度评测：从屏幕亮度、能效曲线、影像算法到长期续航表现的全面实测与横评总结报告"
         store.update(snapshot)
         let longTitleNoDesc = VideoDetailInfoPresentation(store: store, isExpanded: false)
-        XCTAssertFalse(longTitleNoDesc.hasExpandedContent)
+        XCTAssertTrue(longTitleNoDesc.hasExpandedContent)
         XCTAssertTrue(
             VideoDetailResolvedInfoContent.canToggleExpansion(allowsCollapse: true, presentation: longTitleNoDesc))
 
         snapshot.titleText = "简短标题"
         store.update(snapshot)
         let shortTitleNoDesc = VideoDetailInfoPresentation(store: store, isExpanded: false)
-        XCTAssertFalse(shortTitleNoDesc.hasExpandedContent)
-        XCTAssertFalse(
+        XCTAssertTrue(shortTitleNoDesc.hasExpandedContent)
+        XCTAssertTrue(
             VideoDetailResolvedInfoContent.canToggleExpansion(allowsCollapse: true, presentation: shortTitleNoDesc))
+
+        // Without BV ID, description, charging badge, or tags, there is nothing to expand.
+        snapshot.bvidText = ""
+        store.update(snapshot)
+        let emptyMetadata = VideoDetailInfoPresentation(store: store, isExpanded: false)
+        XCTAssertNil(emptyMetadata.copyableBVID)
+        XCTAssertFalse(emptyMetadata.hasExpandedContent)
+        XCTAssertFalse(
+            VideoDetailResolvedInfoContent.canToggleExpansion(allowsCollapse: true, presentation: emptyMetadata))
 
         snapshot.isChargingExclusive = true
         store.update(snapshot)

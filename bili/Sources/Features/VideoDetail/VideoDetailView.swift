@@ -248,7 +248,10 @@ struct VideoDetailSummaryCard: View {
                 VideoDetailInfoBlock(
                     store: viewModel.descriptionRenderStore, defaultExpanded: defaultExpandDescription,
                     hidesOwnerInMetadata: true, omitsExpandedContent: defaultExpandDescription,
-                    showsTags: showsTags, contentWidth: contentWidth)
+                    showsTags: showsTags, contentWidth: contentWidth,
+                    onToast: { [weak viewModel] message in
+                        viewModel?.transientFeedbackToast = VideoDetailTransientToast(message: message)
+                    })
             }
             VideoDetailActionStripContainer(
                 descriptionStore: viewModel.descriptionRenderStore, store: viewModel.interactionRenderStore,
@@ -267,7 +270,10 @@ struct VideoDetailSummaryCard: View {
                 VideoDetailExpandedDescriptionBlock(
                     store: viewModel.descriptionRenderStore,
                     showsTags: showsTags,
-                    topSpacing: VideoDetailSummarySpacingPolicy.actionsToDescription)
+                    topSpacing: VideoDetailSummarySpacingPolicy.actionsToDescription,
+                    onToast: { [weak viewModel] message in
+                        viewModel?.transientFeedbackToast = VideoDetailTransientToast(message: message)
+                    })
             }
             if showsNetworkDiagnosticsButton {
                 VideoDetailNetworkDiagnosticsButton(action: onShowNetworkDiagnostics)

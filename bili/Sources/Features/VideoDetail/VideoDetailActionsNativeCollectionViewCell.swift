@@ -1827,18 +1827,6 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         copyLinkAction.accessibilityIdentifier = "video.detail.more.copyLink"
         shareActions.append(copyLinkAction)
 
-        if let copyableBVID = VideoDetailOverviewMetadataPolicy.copyableBVIDText(from: model.bvid ?? "") {
-            let copyBVIDAction = UIAction(
-                title: "复制 BV 号", image: UIImage(systemName: "number")
-            ) { [weak self] _ in
-                UIPasteboard.general.string = copyableBVID
-                Haptics.success()
-                self?.currentStateController?.showMoreCompletedMessage("已复制 \(copyableBVID)")
-            }
-            copyBVIDAction.accessibilityIdentifier = "video.detail.more.copyBVID"
-            shareActions.append(copyBVIDAction)
-        }
-
         let shareAction = UIAction(
             title: "分享", image: UIImage(systemName: "square.and.arrow.up"),
             attributes: model.shareURL == nil ? .disabled : []

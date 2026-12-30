@@ -476,6 +476,10 @@ import UIKit
             props.cellEnvironment.openSearchKeyword?(trimmed)
         }
 
+        private func handleNativeToast(_ message: String) {
+            props.cellEnvironment.onToast?(message)
+        }
+
         private func toggleNativeInfoExpansion() {
             guard let spec = currentNativeInfoSpec(), !spec.defaultExpanded else { return }
             isNativeInfoExpanded.toggle()
@@ -489,7 +493,8 @@ import UIKit
                     appThemeTintColor: UIColor(props.cellEnvironment.appThemeTintColor), animatedChevron: true,
                     onToggleExpand: { [weak self] in self?.toggleNativeInfoExpansion() },
                     onURLTap: { [weak self] url in self?.handleNativeInfoURLTap(url) },
-                    onTagSearch: { [weak self] keyword in self?.handleNativeTagSearch(keyword) })
+                    onTagSearch: { [weak self] keyword in self?.handleNativeTagSearch(keyword) },
+                    onToast: { [weak self] message in self?.handleNativeToast(message) })
             }
             if UIAccessibility.isReduceMotionEnabled {
                 UIView.performWithoutAnimation {
@@ -569,7 +574,8 @@ import UIKit
                     appThemeTintColor: appThemeTintColor, animatedChevron: false,
                     onToggleExpand: { [weak self] in self?.toggleNativeInfoExpansion() },
                     onURLTap: { [weak self] url in self?.handleNativeInfoURLTap(url) },
-                    onTagSearch: { [weak self] keyword in self?.handleNativeTagSearch(keyword) })
+                    onTagSearch: { [weak self] keyword in self?.handleNativeTagSearch(keyword) },
+                    onToast: { [weak self] message in self?.handleNativeToast(message) })
             }
             if previousHasExpandedDesc != currentHasExpandedDesc {
                 if collectionView.isTracking || collectionView.isDecelerating {
@@ -589,7 +595,8 @@ import UIKit
                     layout: expandedLayout, contentSizeCategory: currentContentSizeCategory(),
                     appThemeTintColor: appThemeTintColor,
                     onURLTap: { [weak self] url in self?.handleNativeInfoURLTap(url) },
-                    onTagSearch: { [weak self] keyword in self?.handleNativeTagSearch(keyword) })
+                    onTagSearch: { [weak self] keyword in self?.handleNativeTagSearch(keyword) },
+                    onToast: { [weak self] message in self?.handleNativeToast(message) })
             }
             let infoHeightChanged = previousHeight.map { abs($0 - newLayout.totalHeight) > 0.5 } ?? false
             let expandedHeightChanged: Bool = {
@@ -1509,7 +1516,8 @@ import UIKit
                             appThemeTintColor: UIColor(props.cellEnvironment.appThemeTintColor), animatedChevron: false,
                             onToggleExpand: { [weak self] in self?.toggleNativeInfoExpansion() },
                             onURLTap: { [weak self] url in self?.handleNativeInfoURLTap(url) },
-                            onTagSearch: { [weak self] keyword in self?.handleNativeTagSearch(keyword) })
+                            onTagSearch: { [weak self] keyword in self?.handleNativeTagSearch(keyword) },
+                            onToast: { [weak self] message in self?.handleNativeToast(message) })
                     }
                     return cell
                 }
@@ -1543,7 +1551,8 @@ import UIKit
                             layout: expandedLayout, contentSizeCategory: currentContentSizeCategory(),
                             appThemeTintColor: UIColor(props.cellEnvironment.appThemeTintColor),
                             onURLTap: { [weak self] url in self?.handleNativeInfoURLTap(url) },
-                            onTagSearch: { [weak self] keyword in self?.handleNativeTagSearch(keyword) })
+                            onTagSearch: { [weak self] keyword in self?.handleNativeTagSearch(keyword) },
+                            onToast: { [weak self] message in self?.handleNativeToast(message) })
                     }
                     return cell
                 }

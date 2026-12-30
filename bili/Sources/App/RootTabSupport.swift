@@ -404,6 +404,12 @@ extension View {
                     .toolbar(.visible, for: .navigationBar)
                     .toolbarColorScheme(navigationBarColorScheme, for: .navigationBar)
             }
+        }.navigationDestination(for: MusicDetailRoute.self) { route in
+            DuoInnerFullscreenDestinationWrapper {
+                MusicDetailDestinationView(route: route)
+                    .toolbar(.visible, for: .navigationBar)
+                    .toolbarColorScheme(navigationBarColorScheme, for: .navigationBar)
+            }
         }
     }
 }

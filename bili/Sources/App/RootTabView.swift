@@ -927,6 +927,7 @@ struct RootTabView: View {
         case .user(let owner): openVideoOwnerRoute(owner)
         case .article(let route): pushRootRoute(route)
         case .topic(let route): pushRootRoute(route)
+        case .music(let route): pushRootRoute(route)
         case .browser(let url): inAppBrowserItem = InAppBrowserItem(url: url)
         }
     }

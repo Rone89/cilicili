@@ -407,9 +407,6 @@ struct VideoDetailMoreMenu: View {
     @State private var context: LibraryManagementContext?
     @State private var loadedIdentity: String?
     @State private var completedMessage: String?
-    private var copyableBVID: String? {
-        VideoDetailOverviewMetadataPolicy.copyableBVIDText(from: bvid ?? "")
-    }
     private var effectiveAdded: Bool? {
         if loadedIdentity == identity, let isAdded { return isAdded }
         guard sessionStore.isLoggedIn else { return nil }
@@ -446,15 +443,6 @@ struct VideoDetailMoreMenu: View {
                 } label: {
                     Label("复制链接", systemImage: "link")
                 }.disabled(shareURL == nil).accessibilityIdentifier("video.detail.more.copyLink")
-                if let copyableBVID {
-                    Button {
-                        UIPasteboard.general.string = copyableBVID
-                        completedMessage = "已复制 \(copyableBVID)"
-                        Haptics.success()
-                    } label: {
-                        Label("复制 BV 号", systemImage: "number")
-                    }.accessibilityIdentifier("video.detail.more.copyBVID")
-                }
                 if let shareURL {
                     ShareLink(item: shareURL, subject: Text(shareSubject), message: Text(shareMessage)) {
                         Label("分享", systemImage: "square.and.arrow.up")
@@ -1704,18 +1692,20 @@ nonisolated enum VideoDetailOverviewMetadataPolicy {
 
 struct VideoDetailInfoPresentation {
     let titleText, descriptionText: String
+    let copyableBVID: String?
     let hasDescriptionContent: Bool
     let ownerName: String?
     let isChargingExclusive: Bool
     let visibleTags: [VideoTag]
     let detailMetadataText, metadataText: String
     var hasExpandedContent: Bool {
-        hasDescriptionContent || isChargingExclusive || !visibleTags.isEmpty
+        copyableBVID != nil || hasDescriptionContent || isChargingExclusive || !visibleTags.isEmpty
     }
     init(store: VideoDetailDescriptionRenderStore, isExpanded: Bool, showsTags: Bool? = nil) {
         _ = isExpanded
         titleText = store.titleText.isEmpty ? "视频详情" : store.titleText
         descriptionText = store.descriptionText
+        copyableBVID = VideoDetailOverviewMetadataPolicy.copyableBVIDText(from: store.bvidText)
         let trimmed = descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
         let placeholders = CharacterSet(charactersIn: "-—–")
         hasDescriptionContent =
@@ -1787,6 +1777,7 @@ struct VideoDetailResolvedInfoContent: View {
     var omitsExpandedContent = false
     var showsTags: Bool? = nil
     var contentWidth: CGFloat? = nil
+    var onToast: ((String) -> Void)? = nil
     private var effectiveIsExpanded: Bool { !allowsCollapse || isExpanded }
     static func canToggleExpansion(
         allowsCollapse: Bool,
@@ -1872,40 +1863,7 @@ struct VideoDetailResolvedInfoContent: View {
         }
     }
     @ViewBuilder private func expandedDetailContent(presentation: VideoDetailInfoPresentation) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if presentation.isChargingExclusive {
-                supplementaryChip(text: "充电专属", systemImage: "bolt.fill")
-            }
-            if presentation.hasDescriptionContent {
-                BiliLinkedText(
-                    presentation.descriptionText,
-                    font: AppTypography.Role.videoDetailBody.uiFont(
-                        contentSizeCategory: dynamicTypeSize.uiContentSizeCategory),
-                    textColor: CommentPalette.authorName, lineSpacing: 3.5
-                )
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .commentCopyContextMenu(text: presentation.descriptionText, title: "复制简介")
-            }
-            if !presentation.visibleTags.isEmpty {
-                VideoDetailTagsFlowView(tags: presentation.visibleTags)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    private func supplementaryChip(text: String, systemImage: String, tint: Color? = nil) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: systemImage)
-                .font(.caption2.weight(.semibold))
-                .accessibilityHidden(true)
-            Text(text)
-                .font(.caption)
-                .monospacedDigit()
-        }
-        .foregroundStyle(tint ?? CommentPalette.secondaryMeta)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background((tint?.opacity(0.12) ?? Color(uiColor: .secondarySystemFill).opacity(0.65)), in: Capsule())
+        VideoDetailExpandedDetailContent(presentation: presentation, onToast: onToast)
     }
     private func metadataText(presentation: VideoDetailInfoPresentation) -> Text {
         if !hidesOwnerInMetadata, let ownerName = presentation.ownerName, !ownerName.isEmpty {
@@ -1921,16 +1879,57 @@ struct VideoDetailResolvedInfoContent: View {
     }
 }
 
-struct VideoDetailExpandedDescriptionBlock: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ObservedObject var store: VideoDetailDescriptionRenderStore
-    var showsTags: Bool? = nil
-    var topSpacing: CGFloat = 0
+private struct VideoDetailBVIDCopyChip: View {
+    let bvid: String
+    var onToast: ((String) -> Void)? = nil
+
     var body: some View {
-        if store.hasResolvedDetailMetadata {
-            let presentation = VideoDetailInfoPresentation(store: store, isExpanded: true, showsTags: showsTags)
-            if presentation.hasExpandedContent {
-                VStack(alignment: .leading, spacing: 8) {
+        Button {
+            UIPasteboard.general.string = bvid
+            Haptics.success()
+            let message = "已复制 \(bvid)"
+            if let onToast {
+                onToast(message)
+            } else {
+                UIAccessibility.post(notification: .announcement, argument: message)
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "doc.on.doc")
+                    .font(.caption2.weight(.semibold))
+                    .accessibilityHidden(true)
+                Text(bvid)
+                    .font(.caption)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .foregroundStyle(CommentPalette.secondaryMeta)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(VideoDetailTagChipButtonStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("video.detail.intro.copyBVID")
+        .accessibilityLabel("复制 BV 号，\(bvid)")
+        .accessibilityHint("轻点复制 BV 号")
+    }
+}
+
+private struct VideoDetailExpandedDetailContent: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let presentation: VideoDetailInfoPresentation
+    var onToast: ((String) -> Void)? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: VideoDetailExpandedContentLayoutCalculator.chipDescriptionSpacing) {
+            if presentation.isChargingExclusive || presentation.copyableBVID != nil {
+                VideoTagsFlowLayout(
+                    horizontalSpacing: VideoDetailExpandedContentLayoutCalculator.chipHorizontalSpacing,
+                    verticalSpacing: VideoDetailExpandedContentLayoutCalculator.chipVerticalSpacing
+                ) {
                     if presentation.isChargingExclusive {
                         HStack(spacing: 4) {
                             Image(systemName: "bolt.fill")
@@ -1943,25 +1942,44 @@ struct VideoDetailExpandedDescriptionBlock: View {
                         .foregroundStyle(CommentPalette.secondaryMeta)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
-                        .background(Color(uiColor: .secondarySystemFill).opacity(0.65), in: Capsule())
+                        .background(Color(uiColor: .secondarySystemFill).opacity(0.65), in: Capsule(style: .continuous))
                     }
-                    if presentation.hasDescriptionContent {
-                        BiliLinkedText(
-                            presentation.descriptionText,
-                            font: AppTypography.Role.videoDetailBody.uiFont(
-                                contentSizeCategory: dynamicTypeSize.uiContentSizeCategory),
-                            textColor: CommentPalette.authorName, lineSpacing: 3.5
-                        )
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .commentCopyContextMenu(text: presentation.descriptionText, title: "复制简介")
-                    }
-                    if !presentation.visibleTags.isEmpty {
-                        VideoDetailTagsFlowView(tags: presentation.visibleTags)
+                    if let bvid = presentation.copyableBVID {
+                        VideoDetailBVIDCopyChip(bvid: bvid, onToast: onToast)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, topSpacing)
+            }
+            if presentation.hasDescriptionContent {
+                BiliLinkedText(
+                    presentation.descriptionText,
+                    font: AppTypography.Role.videoDetailBody.uiFont(
+                        contentSizeCategory: dynamicTypeSize.uiContentSizeCategory),
+                    textColor: CommentPalette.authorName, lineSpacing: 3.5
+                )
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .commentCopyContextMenu(text: presentation.descriptionText, title: "复制简介")
+            }
+            if !presentation.visibleTags.isEmpty {
+                VideoDetailTagsFlowView(tags: presentation.visibleTags, onToast: onToast)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct VideoDetailExpandedDescriptionBlock: View {
+    @ObservedObject var store: VideoDetailDescriptionRenderStore
+    var showsTags: Bool? = nil
+    var topSpacing: CGFloat = 0
+    var onToast: ((String) -> Void)? = nil
+    var body: some View {
+        if store.hasResolvedDetailMetadata {
+            let presentation = VideoDetailInfoPresentation(store: store, isExpanded: true, showsTags: showsTags)
+            if presentation.hasExpandedContent {
+                VideoDetailExpandedDetailContent(presentation: presentation, onToast: onToast)
+                    .padding(.top, topSpacing)
             }
         }
     }
@@ -2036,6 +2054,7 @@ struct VideoDetailTagsFlowView: View {
     @Environment(\.openSearchKeywordAction) private var openSearchKeyword
     @Environment(\.openAppURLAction) private var openAppURL
     let tags: [VideoTag]
+    var onToast: ((String) -> Void)? = nil
 
     var body: some View {
         if !tags.isEmpty {
@@ -2086,7 +2105,11 @@ struct VideoDetailTagsFlowView: View {
             Button {
                 UIPasteboard.general.string = tag.copyableTitle
                 Haptics.success()
-                UIAccessibility.post(notification: .announcement, argument: "已复制标签名")
+                if let onToast {
+                    onToast("已复制「\(tag.copyableTitle)」")
+                } else {
+                    UIAccessibility.post(notification: .announcement, argument: "已复制标签名")
+                }
             } label: {
                 Label("复制标签名", systemImage: "doc.on.doc")
             }
@@ -2117,6 +2140,7 @@ struct VideoDetailInfoBlock: View {
     var omitsExpandedContent = false
     var showsTags: Bool? = nil
     var contentWidth: CGFloat? = nil
+    var onToast: ((String) -> Void)? = nil
     @State private var isExpanded: Bool
     init(
         store: VideoDetailDescriptionRenderStore,
@@ -2124,7 +2148,8 @@ struct VideoDetailInfoBlock: View {
         hidesOwnerInMetadata: Bool = false,
         omitsExpandedContent: Bool = false,
         showsTags: Bool? = nil,
-        contentWidth: CGFloat? = nil
+        contentWidth: CGFloat? = nil,
+        onToast: ((String) -> Void)? = nil
     ) {
         self.store = store
         self.defaultExpanded = defaultExpanded
@@ -2132,6 +2157,7 @@ struct VideoDetailInfoBlock: View {
         self.omitsExpandedContent = omitsExpandedContent
         self.showsTags = showsTags
         self.contentWidth = contentWidth
+        self.onToast = onToast
         _isExpanded = State(initialValue: defaultExpanded)
     }
     var body: some View {
@@ -2140,7 +2166,8 @@ struct VideoDetailInfoBlock: View {
                 VideoDetailResolvedInfoContent(
                     store: store, isExpanded: defaultExpanded ? .constant(true) : $isExpanded,
                     allowsCollapse: !defaultExpanded, hidesOwnerInMetadata: hidesOwnerInMetadata,
-                    omitsExpandedContent: omitsExpandedContent, showsTags: showsTags, contentWidth: contentWidth)
+                    omitsExpandedContent: omitsExpandedContent, showsTags: showsTags, contentWidth: contentWidth,
+                    onToast: onToast)
             } else {
                 VideoDetailInfoLoadingPlaceholder(titleText: store.titleText, isExpanded: defaultExpanded)
             }
