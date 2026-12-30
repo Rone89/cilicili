@@ -277,6 +277,7 @@ extension PlayerStateViewModel {
         playbackPhase = .paused
         invalidatePictureInPicturePlaybackState()
         syncRemotePlaybackControls()
+        syncAppIdleTimer()
         rescheduleTimeObserverIfNeeded()
     }
     func pauseForNavigation() {
@@ -484,6 +485,7 @@ extension PlayerStateViewModel {
         didRecordFirstFrameEvent = false
         pendingEngineFirstFrameTime = nil
         invalidatePictureInPicturePlaybackState()
+        syncAppIdleTimer()
         isStopping = false
     }
     private func cancelScrubSeekTasks(resetUserSeeking: Bool) {

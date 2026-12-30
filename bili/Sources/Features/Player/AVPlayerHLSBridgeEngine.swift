@@ -204,10 +204,14 @@ import UIKit
         player.allowsExternalPlayback = allowed
         player.usesExternalPlaybackWhileExternalScreenIsActive = allowed
     }
+    func setPreventsDisplaySleepDuringVideoPlayback(_ enabled: Bool) {
+        player.preventsDisplaySleepDuringVideoPlayback = enabled
+    }
     init(audioSession: PlaybackAudioSession = .shared) {
         self.audioSession = audioSession
         player.allowsExternalPlayback = false
         player.usesExternalPlaybackWhileExternalScreenIsActive = false
+        player.preventsDisplaySleepDuringVideoPlayback = true
         observePlayerState()
     }
     deinit {
@@ -240,6 +244,7 @@ import UIKit
         tearDownCurrentItemForReplacement()
         audioSession.prewarmIfNeeded()
         self.source = source
+        setPreventsDisplaySleepDuringVideoPlayback(source.playbackContentMode != .audioOnly)
         PlayerMetricsLog.record(.manifestStage, metricsID: source.metricsID, title: source.title,
             message: "streamInfo" + " video=\(source.videoStream?.codecs ?? "-")"
                 + " res=\(source.videoStream?.resolutionLabel ?? "-")" + " fps=\(source.videoStream?.frameRate ?? "-")"

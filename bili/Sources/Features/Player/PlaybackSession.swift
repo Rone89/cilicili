@@ -58,6 +58,7 @@ import UIKit
         if activePlayer === player {
             activePlayer = nil
             activeGeneration = UUID()
+            AppIdleTimerCoordinator.shared.syncPlayback(activePlayer: nil)
         }
         cleanupRegisteredPlayers()
     }
@@ -66,17 +67,20 @@ import UIKit
         if let activePlayer, activePlayer !== player { activePlayer.pauseForNavigation() }
         activePlayer = player
         activeGeneration = UUID()
+        AppIdleTimerCoordinator.shared.syncPlayback(activePlayer: player)
         return activeGeneration
     }
     func deactivate(_ player: PlayerStateViewModel) {
         guard activePlayer === player else { return }
         activePlayer = nil
         activeGeneration = UUID()
+        AppIdleTimerCoordinator.shared.syncPlayback(activePlayer: nil)
     }
     func stopActivePlayback() {
         let players = registeredPlayersIncludingActive()
         activePlayer = nil
         activeGeneration = UUID()
+        AppIdleTimerCoordinator.shared.syncPlayback(activePlayer: nil)
         players.forEach { $0.stop(reason: .navigation) }
         cleanupRegisteredPlayers()
     }
@@ -107,6 +111,126 @@ import UIKit
 private struct WeakPlayerReference {
     weak var player: PlayerStateViewModel?
     init(_ player: PlayerStateViewModel) { self.player = player }
+}
+
+nonisolated enum PlaybackIdleTimerPolicy: Sendable {
+    static func shouldKeepScreenAwake(
+        isAppActive: Bool,
+        isActivePlayer: Bool,
+        playbackContentMode: PlayerPlaybackContentMode,
+        isPlaying: Bool,
+        isTerminated: Bool,
+        hasPlaybackFailure: Bool,
+        isExternalPlaybackActive: Bool,
+        isPictureInPictureActive: Bool
+    ) -> Bool {
+        isAppActive && isActivePlayer && playbackContentMode != .audioOnly
+            && isPlaying && !isTerminated && !hasPlaybackFailure
+            && !isExternalPlaybackActive && !isPictureInPictureActive
+    }
+}
+
+@MainActor final class AppIdleTimerCoordinator {
+    static let shared = AppIdleTimerCoordinator()
+    static let playbackActiveReason = "playback.active"
+    static let danmakuDiagnosticsReason = "diagnostics.danmaku"
+    static let recoveryDiagnosticsReason = "diagnostics.recovery"
+
+    private let setIdleTimerDisabledHandler: @MainActor (Bool) -> Void
+    private let isAppActiveProvider: @MainActor () -> Bool
+    private let activePlayerProvider: @MainActor () -> PlayerStateViewModel?
+    private let isActivePlayerCheck: @MainActor (PlayerStateViewModel) -> Bool
+    private var activeReasons: Set<String> = []
+    private(set) var isIdleTimerDisabled = false
+    private var isAppActiveOverride: Bool?
+    private nonisolated(unsafe) var lifecycleObservers: [NSObjectProtocol] = []
+
+    init(
+        setIdleTimerDisabled: @escaping @MainActor (Bool) -> Void = { UIApplication.shared.isIdleTimerDisabled = $0 },
+        isAppActiveProvider: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active },
+        activePlayerProvider: @escaping @MainActor () -> PlayerStateViewModel? = {
+            ActivePlaybackCoordinator.shared.currentActivePlayer()
+        },
+        isActivePlayerCheck: @escaping @MainActor (PlayerStateViewModel) -> Bool = {
+            ActivePlaybackCoordinator.shared.isActive($0)
+        },
+        observesAppLifecycle: Bool = true
+    ) {
+        self.setIdleTimerDisabledHandler = setIdleTimerDisabled
+        self.isAppActiveProvider = isAppActiveProvider
+        self.activePlayerProvider = activePlayerProvider
+        self.isActivePlayerCheck = isActivePlayerCheck
+        guard observesAppLifecycle else { return }
+        let center = NotificationCenter.default
+        lifecycleObservers = [
+            (UIApplication.didBecomeActiveNotification, true),
+            (UIApplication.willResignActiveNotification, false),
+            (UIApplication.didEnterBackgroundNotification, false),
+        ].map { name, active in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.handleAppLifecycleChange(isActive: active)
+                }
+            }
+        }
+    }
+
+    deinit {
+        for observer in lifecycleObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    var currentIsAppActive: Bool {
+        isAppActiveOverride ?? isAppActiveProvider()
+    }
+
+    func setReason(_ reason: String, active: Bool) {
+        if active {
+            activeReasons.insert(reason)
+        } else {
+            activeReasons.remove(reason)
+        }
+        applyIdleTimerStateIfNeeded()
+    }
+
+    func hasReason(_ reason: String) -> Bool {
+        activeReasons.contains(reason)
+    }
+
+    func syncPlayback(activePlayer: PlayerStateViewModel?) {
+        guard let player = activePlayer, isActivePlayerCheck(player) else {
+            setReason(Self.playbackActiveReason, active: false)
+            return
+        }
+        let shouldKeepAwake = PlaybackIdleTimerPolicy.shouldKeepScreenAwake(
+            isAppActive: currentIsAppActive,
+            isActivePlayer: true,
+            playbackContentMode: player.playbackContentMode,
+            isPlaying: player.isPlaying,
+            isTerminated: player.isTerminated,
+            hasPlaybackFailure: player.errorMessage != nil,
+            isExternalPlaybackActive: player.isExternalPlaybackActive,
+            isPictureInPictureActive: player.isPictureInPictureActive
+        )
+        setReason(Self.playbackActiveReason, active: shouldKeepAwake)
+    }
+
+    func setAppActiveForTesting(_ active: Bool) {
+        handleAppLifecycleChange(isActive: active)
+    }
+
+    private func handleAppLifecycleChange(isActive: Bool) {
+        isAppActiveOverride = isActive
+        syncPlayback(activePlayer: activePlayerProvider())
+    }
+
+    private func applyIdleTimerStateIfNeeded() {
+        let shouldDisable = !activeReasons.isEmpty
+        guard isIdleTimerDisabled != shouldDisable else { return }
+        isIdleTimerDisabled = shouldDisable
+        setIdleTimerDisabledHandler(shouldDisable)
+    }
 }
 
 enum PlayerStopReason { case navigation, replacedByAnotherPlayer, deallocated }

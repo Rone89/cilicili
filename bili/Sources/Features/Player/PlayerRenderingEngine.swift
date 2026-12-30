@@ -275,6 +275,7 @@ struct PlayerQualityControlItem: Identifiable {
     func setPictureInPictureEnabled(_ isEnabled: Bool)
     func setAutomaticPictureInPictureFromInlineAllowed(_ isAllowed: Bool)
     func setBackgroundPlaybackEnabled(_ isEnabled: Bool)
+    func setPreventsDisplaySleepDuringVideoPlayback(_ enabled: Bool)
     func suspendVideoSurfaceForBackgroundPlayback()
     func restoreVideoSurfaceAfterBackgroundPlayback()
     func seek(toTime time: TimeInterval) -> TimeInterval?
@@ -329,6 +330,7 @@ extension PlayerRenderingEngine {
     func setPictureInPictureEnabled(_: Bool) {}
     func setAutomaticPictureInPictureFromInlineAllowed(_: Bool) {}
     func setBackgroundPlaybackEnabled(_: Bool) {}
+    func setPreventsDisplaySleepDuringVideoPlayback(_: Bool) {}
     func suspendVideoSurfaceForBackgroundPlayback() {}
     func restoreVideoSurfaceAfterBackgroundPlayback() {}
     func stopPictureInPictureIfNeeded() {

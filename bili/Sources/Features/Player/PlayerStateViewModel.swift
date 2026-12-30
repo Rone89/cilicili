@@ -40,13 +40,25 @@ import UIKit
     #endif
     var currentTime: TimeInterval = 0
     @Published var duration: TimeInterval?
-    @Published var isPlaying = false
+    @Published var isPlaying = false {
+        didSet {
+            if oldValue != isPlaying { syncAppIdleTimer() }
+        }
+    }
     @Published var isSeekable = false
     @Published var playbackRate: BiliPlaybackRate = .x10
     @Published var isPreparing = true
     @Published var isBuffering = false
-    @Published var errorMessage: String?
-    @Published var isPictureInPictureActive = false
+    @Published var errorMessage: String? {
+        didSet {
+            if (oldValue != nil) != (errorMessage != nil) { syncAppIdleTimer() }
+        }
+    }
+    @Published var isPictureInPictureActive = false {
+        didSet {
+            if oldValue != isPictureInPictureActive { syncAppIdleTimer() }
+        }
+    }
     @Published var isPictureInPictureEnabled = false
     @Published var volume: Float = 1
     @Published var isMuted = false
@@ -67,7 +79,11 @@ import UIKit
     @Published private(set) var videoAspectMode: PlayerVideoAspectMode = .fit
     @Published private(set) var videoMirrorTransform: PlayerVideoMirrorTransform = .identity
     @Published private(set) var isFullscreenScreenLocked = false
-    @Published var isExternalPlaybackActivePublished = false
+    @Published var isExternalPlaybackActivePublished = false {
+        didSet {
+            if oldValue != isExternalPlaybackActivePublished { syncAppIdleTimer() }
+        }
+    }
     private(set) var surfaceLayoutGeneration = 0
     var isCurrentPlaybackSurfaceReady: Bool { isCurrentPlaybackSurfaceReadyForDisplay }
     var videoAspectRatio: CGFloat? {
@@ -215,7 +231,14 @@ import UIKit
     private var currentSurfaceRevealHoldUntilNanoseconds: UInt64 = 0
     var sponsorBlockEnabled = false
     var onSponsorBlockSegmentSkipped: (@Sendable (SponsorBlockSkipEvent) async -> Void)?
-    var isTerminated = false
+    var isTerminated = false {
+        didSet {
+            if oldValue != isTerminated {
+                AppIdleTimerCoordinator.shared.syncPlayback(
+                    activePlayer: ActivePlaybackCoordinator.shared.currentActivePlayer())
+            }
+        }
+    }
     var isStopping = false
     var lastBufferingPressureNotificationCount = 0
     var lastPeriodicEngineDiagnosticsSyncTime: CFTimeInterval = 0
@@ -425,6 +448,11 @@ import UIKit
         if didChange || !isInBackground {
             syncRemotePlaybackControls(forceNowPlayingTimeUpdate: isInBackground)
         }
+        syncAppIdleTimer()
+    }
+    func syncAppIdleTimer() {
+        AppIdleTimerCoordinator.shared.syncPlayback(
+            activePlayer: ActivePlaybackCoordinator.shared.currentActivePlayer())
     }
     private func handleAudioSessionInterruption(_ notification: Notification) {
         guard continuesPlaybackInBackground, ActivePlaybackCoordinator.shared.isActive(self),
@@ -548,6 +576,7 @@ import UIKit
     func setBackgroundPlaybackEnabled(_ isEnabled: Bool) {
         isBackgroundPlaybackEnabled = isEnabled
         engine.setBackgroundPlaybackEnabled(continuesPlaybackInBackground)
+        engine.setPreventsDisplaySleepDuringVideoPlayback(playbackContentMode != .audioOnly)
         if continuesPlaybackInBackground { prewarmNowPlayingArtworkIfNeeded() }
         syncRemotePlaybackControls(forceNowPlayingTimeUpdate: true)
     }
@@ -1775,6 +1804,7 @@ import UIKit
     }
     private func bindEngine(_ engine: PlayerRenderingEngine, restoreVolumeState: Bool) {
         engine.setBackgroundPlaybackEnabled(continuesPlaybackInBackground)
+        engine.setPreventsDisplaySleepDuringVideoPlayback(playbackContentMode != .audioOnly)
         engineCallbackGeneration &+= 1
         let callbackGeneration = engineCallbackGeneration
         if restoreVolumeState {
@@ -1806,10 +1836,12 @@ import UIKit
             if self.isExternalPlaybackActivePublished != isActive {
                 self.isExternalPlaybackActivePublished = isActive
             }
+            self.syncAppIdleTimer()
         }
         isExternalPlaybackActivePublished = engine.isExternalPlaybackActive
         engine.setViewModel(self)
         syncEngineDiagnostics(force: true)
+        syncAppIdleTimer()
     }
     private func isCurrentEngineCallbackGeneration(_ generation: Int) -> Bool {
         !isTerminated && engineCallbackGeneration == generation

@@ -1099,14 +1099,36 @@ private struct PlaybackRecoveryTestReportSection: View {
 @MainActor final class PlayerRecoveryTestDriver: PlaybackRecoveryTestDriving {
     private weak var player: PlayerStateViewModel?
     private let metricsID: String
+    private let setRecoveryIdleTimerReason: @MainActor (Bool) -> Void
+    private let readIdleTimerDisabled: @MainActor () -> Bool
+    private let restoreExternalIdleTimerDisabled: @MainActor (Bool) -> Void
+    private let hasManagedIdleTimerReason: @MainActor () -> Bool
     private var cancellables = Set<AnyCancellable>()
     private var interruptionCancellables = Set<AnyCancellable>()
-    private var originalIdleTimerDisabled: Bool?
+    private var isTestingActive = false
+    private var shouldRestoreExternalIdleTimerEnabled = false
     var onMetric: (@MainActor (String, String) -> Void)?
     var onInterrupt: (@MainActor (String) -> Void)?
-    init(player: PlayerStateViewModel, metricsID: String) {
+    init(
+        player: PlayerStateViewModel,
+        metricsID: String,
+        setRecoveryIdleTimerReason: @escaping @MainActor (Bool) -> Void = {
+            AppIdleTimerCoordinator.shared.setReason(AppIdleTimerCoordinator.recoveryDiagnosticsReason, active: $0)
+        },
+        readIdleTimerDisabled: @escaping @MainActor () -> Bool = { UIApplication.shared.isIdleTimerDisabled },
+        restoreExternalIdleTimerDisabled: @escaping @MainActor (Bool) -> Void = {
+            UIApplication.shared.isIdleTimerDisabled = $0
+        },
+        hasManagedIdleTimerReason: @escaping @MainActor () -> Bool = {
+            AppIdleTimerCoordinator.shared.isIdleTimerDisabled
+        }
+    ) {
         self.player = player
         self.metricsID = metricsID
+        self.setRecoveryIdleTimerReason = setRecoveryIdleTimerReason
+        self.readIdleTimerDisabled = readIdleTimerDisabled
+        self.restoreExternalIdleTimerDisabled = restoreExternalIdleTimerDisabled
+        self.hasManagedIdleTimerReason = hasManagedIdleTimerReason
         PlayerPerformanceStore.shared.updates.filter { $0.metricsID == metricsID }.sink { [weak self] _ in
             guard let self, let event = PlayerPerformanceStore.shared.events.last, event.metricsID == metricsID else {
                 return }
@@ -1156,9 +1178,10 @@ private struct PlaybackRecoveryTestReportSection: View {
     }
     func setTestingActive(_ active: Bool) {
         if active {
-            guard originalIdleTimerDisabled == nil else { return }
-            originalIdleTimerDisabled = UIApplication.shared.isIdleTimerDisabled
-            UIApplication.shared.isIdleTimerDisabled = true
+            guard !isTestingActive else { return }
+            isTestingActive = true
+            shouldRestoreExternalIdleTimerEnabled = readIdleTimerDisabled() && !hasManagedIdleTimerReason()
+            setRecoveryIdleTimerReason(true)
             NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
                 .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.onInterrupt?("App离开前台") }
                 .store(in: &interruptionCancellables)
@@ -1167,8 +1190,14 @@ private struct PlaybackRecoveryTestReportSection: View {
                 .store(in: &interruptionCancellables)
         } else {
             interruptionCancellables.removeAll()
-            if let originalIdleTimerDisabled { UIApplication.shared.isIdleTimerDisabled = originalIdleTimerDisabled }
-            originalIdleTimerDisabled = nil
+            guard isTestingActive else { return }
+            isTestingActive = false
+            let restoreExternal = shouldRestoreExternalIdleTimerEnabled
+            shouldRestoreExternalIdleTimerEnabled = false
+            setRecoveryIdleTimerReason(false)
+            if restoreExternal && !readIdleTimerDisabled() {
+                restoreExternalIdleTimerDisabled(true)
+            }
         }
     }
     func pause() { player?.pause() }
