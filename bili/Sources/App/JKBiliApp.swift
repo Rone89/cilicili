@@ -12,6 +12,7 @@ import UIKit
         #endif
         RefreshRateManager.shared.restorePersistedPreference()
         MainThreadHangDiagnosticsCollector.shared.start()
+        StabilityDiagnosticsCoordinator.shared.start()
     }
     var body: some Scene { WindowGroup { MainInterfaceHost().background(LaunchWindowBackgroundInstaller()) } }
 }

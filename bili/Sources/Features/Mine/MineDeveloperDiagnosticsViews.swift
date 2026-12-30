@@ -57,6 +57,12 @@ struct MineDeveloperDiagnosticsView: View {
                     PlainSettingsNavigationRow(
                         title: "主线程卡顿与崩溃诊断", subtitle: "MetricKit 系统级卡顿、崩溃与异常调用栈")
                 }.accessibilityIdentifier("mine.diagnostics.hangDiagnostics")
+                NavigationLink {
+                    MineStabilityDiagnosticsView(libraryStore: libraryStore).bottomBarBackButton()
+                } label: {
+                    PlainSettingsNavigationRow(
+                        title: "闪退与内存水位诊断", subtitle: "前台异常退出归因、实时内存趋势与诊断导出")
+                }.accessibilityIdentifier("mine.diagnostics.stabilityAndMemory")
             }
             Section("实验开关") {
                 MineSettingsToggle(
@@ -1001,5 +1007,209 @@ struct MineStartupAccelerationDiagnosticsView: View {
 
     private func msText(_ value: Int?) -> String {
         value.map { "\($0)ms" } ?? "-"
+    }
+}
+
+struct MineStabilityDiagnosticsView: View {
+    let libraryStore: LibraryStore
+    @State private var snapshot = StabilityDiagnosticsCoordinator.shared.liveSnapshot(samplingNow: true)
+    @State private var exportFileURL: URL?
+    @State private var copiedReport = false
+    @State private var didClearHistory = false
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MM-dd HH:mm:ss"
+        return formatter
+    }()
+
+    var body: some View {
+        Form {
+            Section("操作") {
+                Button {
+                    reloadSnapshot()
+                    UIPasteboard.general.string = StabilityDiagnosticsReportFormatter.formattedTextReport(
+                        snapshot: snapshot)
+                    Haptics.success()
+                    copiedReport = true
+                    didClearHistory = false
+                } label: {
+                    Label(
+                        copiedReport ? "已复制脱敏诊断报告" : "复制诊断报告",
+                        systemImage: copiedReport ? "checkmark" : "doc.on.doc")
+                }
+                if let exportFileURL {
+                    ShareLink(item: exportFileURL, preview: SharePreview(exportFileURL.lastPathComponent)) {
+                        Label("导出诊断文件 (.txt)", systemImage: "square.and.arrow.up")
+                    }
+                }
+                Button {
+                    reloadSnapshot()
+                    copiedReport = false
+                    didClearHistory = false
+                } label: {
+                    Label("刷新实时水位", systemImage: "arrow.clockwise")
+                }
+                Button(role: .destructive) {
+                    StabilityDiagnosticsCoordinator.shared.clearHistory()
+                    reloadSnapshot()
+                    copiedReport = false
+                    didClearHistory = true
+                } label: {
+                    Label(
+                        didClearHistory ? "已清空异常退出记录" : "清空异常退出记录",
+                        systemImage: didClearHistory ? "checkmark" : "trash")
+                }
+                .disabled(snapshot.history.isEmpty)
+            }
+
+            Section("当前会话实时状态") {
+                LabeledContent("应用版本", value: "v\(snapshot.appVersion) (\(snapshot.buildNumber))")
+                LabeledContent("设备与系统", value: "\(snapshot.deviceModel) · iOS \(snapshot.osVersion)")
+                LabeledContent("屏幕形态", value: snapshot.displayMode)
+                LabeledContent("当前页面", value: snapshot.activeRoute)
+                LabeledContent("本轮已运行", value: formatUptime(snapshot.uptimeSeconds))
+                LabeledContent(
+                    "物理内存 / 峰值",
+                    value: "\(formatMB(snapshot.currentFootprintMB)) / \(formatMB(snapshot.peakFootprintMB))")
+                LabeledContent(
+                    "剩余可用 / 最低",
+                    value: "\(formatMB(snapshot.currentAvailableMB)) / \(formatMB(snapshot.minAvailableMB))")
+                LabeledContent("内存告警次数", value: "\(snapshot.memoryWarningCount)")
+                LabeledContent(
+                    "发热 / 低电量",
+                    value: "\(snapshot.thermalState) / \(snapshot.lowPowerMode ? "低电量" : "正常")")
+            }
+
+            if !snapshot.recentMemoryTrend.isEmpty {
+                Section("本轮内存趋势（每 10 秒采样）") {
+                    ForEach(Array(snapshot.recentMemoryTrend.suffix(12).reversed().enumerated()), id: \.offset) {
+                        _, point in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text("+\(formatUptime(point.uptimeSeconds))")
+                                    .font(.caption.monospacedDigit().weight(.semibold))
+                                Spacer()
+                                Text("占用 \(formatMB(point.footprintMB)) · 剩余 \(formatMB(point.availableMB))")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text("\(point.displayMode) · \(point.activeRoute)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .padding(.vertical, 1)
+                    }
+                }
+            }
+
+            Section("历史前台异常退出记录 (\(snapshot.history.count))") {
+                if snapshot.history.isEmpty {
+                    Text("暂无前台异常退出记录。仅在前台使用中意外闪退或被系统 Jetsam 强杀后，于下次启动自动归档；正常退后台、强杀重启或版本升级不计入。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ForEach(snapshot.history) { item in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                Text(item.classification.shortTag)
+                                    .font(.caption2.weight(.bold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        item.classification == .probableForegroundOOM
+                                            ? Color.orange.opacity(0.18) : Color.red.opacity(0.15),
+                                        in: Capsule()
+                                    )
+                                    .foregroundStyle(
+                                        item.classification == .probableForegroundOOM ? Color.orange : Color.red)
+                                Text(item.classification.title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                            }
+                            Text(
+                                "v\(item.appVersion) (\(item.buildNumber)) · 存活 \(formatUptime(item.uptimeSeconds)) · 最后心跳 \(Self.dateFormatter.string(from: item.lastHeartbeatAt))"
+                            )
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            Text(
+                                "峰值 \(formatMB(item.peakFootprintMB)) · 末次 \(formatMB(item.lastFootprintMB)) · 最低剩余 \(formatMB(item.minAvailableMB)) · 告警 \(item.memoryWarningCount) 次 · 发热 \(item.lastThermalState)"
+                            )
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            Text("末次形态：\(item.lastDisplayMode) · 末次页面：\(item.lastActiveRoute)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            if !item.memoryTrend.isEmpty || !item.breadcrumbs.isEmpty {
+                                DisclosureGroup("闪退前趋势与轨迹") {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        if !item.memoryTrend.isEmpty {
+                                            Text(
+                                                "内存趋势："
+                                                    + item.memoryTrend.suffix(8).map {
+                                                        "+\(formatUptime($0.uptimeSeconds)) \(Int($0.footprintMB.rounded()))M(剩\(Int($0.availableMB.rounded()))M)"
+                                                    }.joined(separator: " → ")
+                                            )
+                                            .font(.system(.caption2, design: .monospaced))
+                                            .textSelection(.enabled)
+                                        }
+                                        if !item.breadcrumbs.isEmpty {
+                                            ForEach(item.breadcrumbs.suffix(10)) { crumb in
+                                                Text(
+                                                    "· +\(formatUptime(crumb.uptimeSeconds)) [\(crumb.category)] \(crumb.message)"
+                                                )
+                                                .font(.system(.caption2, design: .monospaced))
+                                                .foregroundStyle(.secondary)
+                                                .textSelection(.enabled)
+                                            }
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.top, 4)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 3)
+                    }
+                }
+            }
+
+            Section {
+                Text(
+                    "仅在前台每 10 秒记录轻量内存水位与脱敏操作轨迹，不接入底层信号拦截器，不影响系统 .ips 崩溃日志与 MetricKit 收集，也不记录账号、Cookie、Token 或播放链接。导出的 .txt 文件含可读摘要与原始历史 JSON。"
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .mineSettingsFormChrome(title: "闪退与内存水位诊断", tint: libraryStore.appTintColor)
+        .onAppear {
+            copiedReport = false
+            didClearHistory = false
+            reloadSnapshot()
+        }
+    }
+
+    private func reloadSnapshot() {
+        snapshot = StabilityDiagnosticsCoordinator.shared.liveSnapshot(samplingNow: true)
+        exportFileURL = StabilityDiagnosticsCoordinator.shared.exportDiagnosticFileURL()
+    }
+
+    private func formatMB(_ value: Double) -> String {
+        guard value.isFinite, value > 0 else { return "-" }
+        return String(format: "%.1f MB", value)
+    }
+
+    private func formatUptime(_ seconds: Int) -> String {
+        let clamped = max(0, seconds)
+        let mins = clamped / 60
+        let secs = clamped % 60
+        if mins >= 60 {
+            return String(format: "%dh%02dm%02ds", mins / 60, mins % 60, secs)
+        }
+        return String(format: "%02d:%02d", mins, secs)
     }
 }
