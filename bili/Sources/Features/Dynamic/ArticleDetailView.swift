@@ -130,7 +130,7 @@ private struct ArticleDetailLoadingPlaceholder: View {
             if abs(trailingChromeClearance - geometry.trailingChromeClearance) > 0.5 {
                 trailingChromeClearance = geometry.trailingChromeClearance
             }
-        }.duoCoverFullWidthContainer().background(Color(.systemBackground))
+        }.duoCoverFullWidthContainer().contentStateCanvasStyle(.standard).background(Color(.systemBackground))
     }
 }
 
@@ -261,7 +261,8 @@ private struct ArticleDetailView: View {
                 } else {
                     withAnimation(.smooth(duration: 0.18)) { isNavigationTitleHidden = isHidden }
                 }
-            }.refreshable { await refreshArticleAndComments() }.nativePullRefreshSensitivity().background(Color(.systemBackground)).toolbarBackground(
+            }.refreshable { await refreshArticleAndComments() }.nativePullRefreshSensitivity()
+                .contentStateCanvasStyle(.standard).background(Color(.systemBackground)).toolbarBackground(
                 .automatic, for: .bottomBar
             ).toolbar {
                 DetailMoreToolbarMenu(

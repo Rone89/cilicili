@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 nonisolated enum LoadingState: Equatable, Hashable {
     case idle, loading, loaded
@@ -15,17 +16,40 @@ nonisolated enum LoadingPresentationPolicy {
     static func shouldPresentIndicator(after elapsed: Duration) -> Bool { elapsed >= minimumIndicatorDelay }
 }
 
+nonisolated enum ContentStateCanvasStyle: Equatable, Hashable, Sendable {
+    case grouped
+    case standard
+}
+
+extension EnvironmentValues {
+    @Entry var contentStateCanvasStyle: ContentStateCanvasStyle = .grouped
+}
+
+extension View {
+    func contentStateCanvasStyle(_ style: ContentStateCanvasStyle) -> some View {
+        environment(\.contentStateCanvasStyle, style)
+    }
+}
+
 nonisolated enum ContentStateSurfacePolicy {
     static let minimumRetryButtonHeight: CGFloat = 44
 
     static func surfaceOpacity(highContrast: Bool, reduceTransparency: Bool) -> Double {
         (highContrast || reduceTransparency) ? 1.0 : 0.78
     }
+
+    static func surfaceUIColor(for canvasStyle: ContentStateCanvasStyle) -> UIColor {
+        switch canvasStyle {
+        case .grouped: .secondarySystemGroupedBackground
+        case .standard: .secondarySystemBackground
+        }
+    }
 }
 
 struct BiliContentStateSurface<Actions: View>: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.contentStateCanvasStyle) private var canvasStyle
     let title, message, systemImage: String
     let tint: Color
     var horizontalMargin: CGFloat = 0
@@ -62,7 +86,7 @@ struct BiliContentStateSurface<Actions: View>: View {
             }.accessibilityElement(children: .combine)
             actions
         }.frame(maxWidth: .infinity).padding(.horizontal, 20).padding(.vertical, 24).background(
-            Color(.secondarySystemGroupedBackground).opacity(opacity)
+            Color(ContentStateSurfacePolicy.surfaceUIColor(for: canvasStyle)).opacity(opacity)
         ).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)).overlay {
             RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(
                 Color(.separator).opacity(highContrast ? 0.36 : 0.12), lineWidth: highContrast ? 1.0 : 0.6)

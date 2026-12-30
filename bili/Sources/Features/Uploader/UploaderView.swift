@@ -518,9 +518,11 @@ struct UploaderSpaceContentView: View {
                             .accessibilityIdentifier("uploader.space.sections")
                     }
                     selectedContent
-                }.padding(.trailing, trailingChromeClearance).padding(.bottom, 24).background(alignment: .top) {
-                    Color(.systemBackground).padding(.top, overlap)
-                }
+                }.padding(.trailing, trailingChromeClearance).padding(.bottom, 24)
+                    .contentStateCanvasStyle(.standard)
+                    .background(alignment: .top) {
+                        Color(.systemBackground).padding(.top, overlap)
+                    }
             }
         }.onScrollGeometryChange(for: UploaderScrollSample.self) { geometry in
             UploaderScrollSample.quantized(

@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前版本 `2.3.1`（Build `1344`，已同步推送至 `origin/main`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1345`，`origin/main` 同步至 Build `1344` `7bb8920c`）
 - **最新已发布版本**：`2.3.1`（Build `1324`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.1
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
+
+### 拉齐纯白底页面通用状态卡 HIG 表面语义层级（2026-12-30，2.3.1 Build 1345 · 本地 `main`）
+- **分支与基线**　在 `main`（接续 `origin/main` `7bb8920c` / Build `1344`）按 Apple HIG `color.md` 双底色体系规范完成全应用页面底色核查并拉齐 `BiliContentStateSurface` 在纯白底页面上的表面色层级，6 项构建配置同步递进至 `2.3.1`（Build `1345`），保持本地未推送。
+- **已实现**　① 在 `bili/Sources/DesignSystem/StateAndSkeletonViews.swift` 新增 `ContentStateCanvasStyle`（`.grouped` / `.standard`）、`@Entry EnvironmentValues.contentStateCanvasStyle` 与 `ContentStateSurfacePolicy.surfaceUIColor(for:)`，使 `BiliContentStateSurface` 在浅灰分组页保持 `secondarySystemGroupedBackground`（浅色纯白卡）、在纯白内容页自动切换为 `secondarySystemBackground`（浅色浅灰卡），彻底消除「白底套白卡」；② 为 4 处纯白底宿主页面（`DynamicFeedScrollContent.swift` 单列态、`ArticleDetailView.swift`、`DynamicFeedCard.swift` 动态详情、`UploaderView.swift`）接入 `.contentStateCanvasStyle(.standard)`（另复核确认 `LiveRoomCard` 已用 `.videoCardBorderedSurface(..., usesGroupedSurface: true)` 正确配白卡、`LiveRoomShellContentView` 横屏抽屉位于深色视频浮层，均已符合 HIG 无需改动）。
+- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，5 个改动源码文件 **0 告警 / 0 错误**），`git diff --check` 通过。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器未跑单测；真机 `RCe2027` 当前为 Build `1344`，待按需安装 Build `1345`。
 
 ### Wave 3 P2 网络/模型解码/DailyPicks/首页/DesignSystem 与次级页滚动优化（2026-12-30，2.3.1 Build 1344 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能集成提交 `75441916`，接续 `64ad0d82` / Build `1343`）按序无冲突 cherry-pick 3 路 Wave 3 P2 优化提交（P2-1 `ce9a03b3`、P2-2A `6e4cbbbd`、P2-2B `1aac8a78`），完成集成期编译/并发告警修复与真机安装，6 项构建配置为 `2.3.1`（Build `1344`，纯真机安装不递增构建号），保持本地未推送。

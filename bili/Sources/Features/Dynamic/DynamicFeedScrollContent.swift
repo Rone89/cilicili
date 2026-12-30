@@ -47,8 +47,10 @@ struct DynamicInitialFeedContent: View {
     var body: some View {
         Group {
             if isLoggedIn { DynamicFeedSkeletonScrollContent(layoutMode: layoutMode) } else { DynamicLoginEmptyState() }
-        }.rootFloatingTabBarContentPadding().background(
-            layoutMode.usesMultiColumnFeed ? Color(.systemGroupedBackground) : Color(.systemBackground))
+        }.rootFloatingTabBarContentPadding()
+            .contentStateCanvasStyle(layoutMode.usesMultiColumnFeed ? .grouped : .standard)
+            .background(
+                layoutMode.usesMultiColumnFeed ? Color(.systemGroupedBackground) : Color(.systemBackground))
     }
 }
 
@@ -85,8 +87,10 @@ struct DynamicFeedScreenContent: View {
                 onFilterByUP: onFilterByUP, onClearSelectedUP: onClearSelectedUP,
                 titleState: titleState, showsTopUploaderStrip: showsTopUploaderStrip,
                 showsSelectedUPBanner: showsSelectedUPBanner, embeddedHeader: embeddedHeader)
-        }.duoCoverFullWidthContainer().background(
-            layoutMode.usesMultiColumnFeed ? Color(.systemGroupedBackground) : Color(.systemBackground))
+        }.duoCoverFullWidthContainer()
+            .contentStateCanvasStyle(layoutMode.usesMultiColumnFeed ? .grouped : .standard)
+            .background(
+                layoutMode.usesMultiColumnFeed ? Color(.systemGroupedBackground) : Color(.systemBackground))
     }
 }
 
@@ -139,7 +143,9 @@ struct DynamicFeedScrollContent: View {
                 viewModel: viewModel, canRefresh: isLoggedIn && !viewModel.isRefreshing,
                 isRefreshing: viewModel.isRefreshing, titleState: titleState, refresh: { refreshRequestID &+= 1 })
         ).contentMargins(.top, 0, for: .scrollContent).scrollBounceBehavior(.always, axes: .vertical)
-            .duoCoverFullWidthContainer().defersRemoteImageLoadsDuringFastScroll().background(
+            .duoCoverFullWidthContainer().defersRemoteImageLoadsDuringFastScroll()
+            .contentStateCanvasStyle(layoutMode == .list ? .standard : .grouped)
+            .background(
                 layoutMode == .list ? Color(.systemBackground) : Color(.systemGroupedBackground)
             ).nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).task(
                 id: DynamicFeedLoadIdentity(model: ObjectIdentifier(viewModel), isLoggedIn: isLoggedIn)
