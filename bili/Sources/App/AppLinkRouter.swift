@@ -23,6 +23,7 @@ enum AppLinkDestination {
     case liveRoom(LiveRoom)
     case user(VideoOwner)
     case article(ArticleRoute)
+    case topic(TopicDetailRoute)
     case browser(URL)
 }
 
@@ -87,6 +88,9 @@ nonisolated enum AppLinkRouter {
         let host = (components?.host ?? "").lowercased()
         let pathSegments = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
         let queryString = components?.percentEncodedQuery.map { "?\($0)" } ?? ""
+        if host == "topic", let topicRoute = topicRoute(from: url) {
+            return canonicalTopicURL(topicID: topicRoute.topicID, topicName: topicRoute.initialTitle) ?? url
+        }
         guard let first = pathSegments.first, !first.isEmpty else { return url }
         switch host {
         case "video":
@@ -120,6 +124,7 @@ nonisolated enum AppLinkRouter {
     }
     static func displayTitle(for url: URL) -> String {
         let normalizedURL = normalizedHTTPURL(url) ?? url
+        if topicRoute(from: normalizedURL) != nil { return "打开话题" }
         if BiliVideoLink(url: normalizedURL) != nil { return "打开视频" }
         if liveRoom(from: normalizedURL) != nil { return "打开直播间" }
         if userOwner(from: normalizedURL) != nil { return "打开用户" }
@@ -160,7 +165,72 @@ nonisolated enum AppLinkRouter {
         let name = queryItems.firstValue(named: "name") ?? queryItems.firstValue(named: "uname") ?? "用户主页"
         return VideoOwner(mid: mid, name: name, face: queryItems.firstValue(named: "face")?.normalizedBiliURL())
     }
+    static func canonicalTopicURL(topicID: Int64, topicName: String? = nil) -> URL? {
+        guard topicID > 0 else { return nil }
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "m.bilibili.com"
+        components.path = "/topic-detail"
+        var items = [URLQueryItem(name: "topic_id", value: String(topicID))]
+        if let trimmedName = topicName?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmedName.isEmpty {
+            items.append(URLQueryItem(name: "topic_name", value: trimmedName))
+        }
+        components.queryItems = items
+        return components.url
+    }
+    static func topicRoute(from url: URL) -> TopicDetailRoute? {
+        let resolvedURL = normalizedHTTPURL(url) ?? url
+        guard let components = URLComponents(url: resolvedURL, resolvingAgainstBaseURL: false),
+            let scheme = components.scheme?.lowercased()
+        else { return nil }
+        let queryItems = components.queryItems ?? []
+        let rawTitle = queryItems.firstValue(named: "topic_name") ?? queryItems.firstValue(named: "name")
+        let trimmedTitle = rawTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let initialTitle = trimmedTitle.isEmpty ? nil : trimmedTitle
+        let host = (components.host ?? "").lowercased()
+        let pathSegments = resolvedURL.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+        let normalizedPath = "/" + pathSegments.map { $0.lowercased() }.joined(separator: "/")
+
+        if scheme == "bilibili" || scheme == "cilicili" {
+            guard host == "topic" else { return nil }
+            let topicID =
+                queryItems.firstValue(named: "topic_id").flatMap(parsePositiveTopicID)
+                ?? pathSegments.compactMap(parsePositiveTopicID).first
+            guard let topicID else { return nil }
+            return TopicDetailRoute(topicID: topicID, initialTitle: initialTitle)
+        }
+
+        guard scheme == "http" || scheme == "https", isBiliHost(host) else { return nil }
+        if host == "m.bilibili.com", normalizedPath == "/topic-detail" {
+            guard let topicID = queryItems.firstValue(named: "topic_id").flatMap(parsePositiveTopicID) else {
+                return nil
+            }
+            return TopicDetailRoute(topicID: topicID, initialTitle: initialTitle)
+        }
+        if (host == "www.bilibili.com" || host == "bilibili.com"), normalizedPath == "/v/topic/detail" {
+            guard let topicID = queryItems.firstValue(named: "topic_id").flatMap(parsePositiveTopicID) else {
+                return nil
+            }
+            return TopicDetailRoute(topicID: topicID, initialTitle: initialTitle)
+        }
+        if host == "t.bilibili.com", pathSegments.first?.lowercased() == "topic" {
+            let topicID =
+                queryItems.firstValue(named: "topic_id").flatMap(parsePositiveTopicID)
+                ?? pathSegments.dropFirst().compactMap(parsePositiveTopicID).first
+            guard let topicID else { return nil }
+            return TopicDetailRoute(topicID: topicID, initialTitle: initialTitle)
+        }
+        return nil
+    }
+    private static func parsePositiveTopicID(_ raw: String) -> Int64? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }),
+            let id = Int64(trimmed), id > 0
+        else { return nil }
+        return id
+    }
     private static func internalDestination(for normalizedURL: URL, api: BiliAPIClient) async -> AppLinkDestination? {
+        if let topic = topicRoute(from: normalizedURL) { return .topic(topic) }
         if let videoLink = BiliVideoLink(url: normalizedURL), let video = await videoItem(for: videoLink, api: api) {
             return commentAnchor(for: normalizedURL).map { .videoComment(VideoCommentRoute(video: video, anchor: $0)) }
                 ?? .video(video)

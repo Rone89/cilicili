@@ -48,8 +48,47 @@ struct VideoDetailTagsFlowLayout: Equatable {
         }
     }
 
+    struct TagPrimaryAction: Equatable {
+        let url: URL
+        let menuTitle: String
+        let menuSystemImage: String
+        let isNativeTopic: Bool
+    }
+
+    static func resolvedPrimaryAction(for tag: VideoTag) -> TagPrimaryAction? {
+        if tag.kind == .topic {
+            if let jumpURL = tag.safeJumpHTTPURL, AppLinkRouter.topicRoute(from: jumpURL) != nil {
+                return TagPrimaryAction(
+                    url: jumpURL,
+                    menuTitle: "打开话题页",
+                    menuSystemImage: "number",
+                    isNativeTopic: true)
+            }
+            if let id = tag.tagID, id > 0,
+                let fallbackURL = AppLinkRouter.canonicalTopicURL(topicID: id, topicName: tag.displayTitle)
+            {
+                return TagPrimaryAction(
+                    url: fallbackURL,
+                    menuTitle: "打开话题页",
+                    menuSystemImage: "number",
+                    isNativeTopic: true)
+            }
+        }
+        if let jumpURL = tag.safeJumpHTTPURL {
+            return TagPrimaryAction(
+                url: jumpURL,
+                menuTitle: "在浏览器中打开",
+                menuSystemImage: "safari",
+                isNativeTopic: false)
+        }
+        return nil
+    }
+
     static func accessibilityHint(for tag: VideoTag) -> String {
-        tag.safeJumpHTTPURL != nil ? "轻点打开链接，长按查看更多选项" : "轻点搜索此标签，长按查看更多选项"
+        guard let primaryAction = resolvedPrimaryAction(for: tag) else {
+            return "轻点搜索此标签，长按查看更多选项"
+        }
+        return primaryAction.isNativeTopic ? "轻点打开话题页，长按查看更多选项" : "轻点打开链接，长按查看更多选项"
     }
 
     static func measure(
@@ -591,10 +630,13 @@ struct VideoDetailExpandedContentLayout {
                     self?.onSearchTag?(tag)
                 },
             ]
-            if let jumpURL = tag.safeJumpHTTPURL {
+            if let primaryAction = VideoDetailTagsFlowLayoutCalculator.resolvedPrimaryAction(for: tag) {
                 actions.append(
-                    UIAction(title: "在浏览器中打开", image: UIImage(systemName: "safari")) { [weak self] _ in
-                        self?.onOpenURLTag?(jumpURL)
+                    UIAction(
+                        title: primaryAction.menuTitle,
+                        image: UIImage(systemName: primaryAction.menuSystemImage)
+                    ) { [weak self] _ in
+                        self?.onOpenURLTag?(primaryAction.url)
                     })
             }
             return UIMenu(title: "", children: actions)
@@ -685,8 +727,8 @@ struct VideoDetailExpandedContentLayout {
                     appThemeTintColor: appThemeTintColor,
                     onTapTag: { [weak self] tag in
                         guard let self else { return }
-                        if let url = tag.safeJumpHTTPURL {
-                            self.onURLTap?(url)
+                        if let primaryAction = VideoDetailTagsFlowLayoutCalculator.resolvedPrimaryAction(for: tag) {
+                            self.onURLTap?(primaryAction.url)
                         } else {
                             self.onTagSearch?(tag.copyableTitle)
                         }

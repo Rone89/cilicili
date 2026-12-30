@@ -2055,11 +2055,11 @@ struct VideoDetailTagsFlowView: View {
 
     private func chipButton(for tag: VideoTag) -> some View {
         let iconName = VideoDetailTagsFlowLayoutCalculator.iconSystemName(for: tag)
-        let jumpURL = tag.safeJumpHTTPURL
+        let primaryAction = VideoDetailTagsFlowLayoutCalculator.resolvedPrimaryAction(for: tag)
         return Button {
             Haptics.light()
-            if let jumpURL {
-                openAppURL?(jumpURL)
+            if let primaryAction {
+                openAppURL?(primaryAction.url)
             } else {
                 openSearchKeyword?(tag.copyableTitle)
             }
@@ -2095,11 +2095,11 @@ struct VideoDetailTagsFlowView: View {
             } label: {
                 Label("搜索此标签", systemImage: "magnifyingglass")
             }
-            if let jumpURL {
+            if let primaryAction {
                 Button {
-                    openAppURL?(jumpURL)
+                    openAppURL?(primaryAction.url)
                 } label: {
-                    Label("在浏览器中打开", systemImage: "safari")
+                    Label(primaryAction.menuTitle, systemImage: primaryAction.menuSystemImage)
                 }
             }
         }

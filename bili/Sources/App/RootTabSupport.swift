@@ -398,6 +398,12 @@ extension View {
                     .visible, for: .navigationBar
                 ).toolbarColorScheme(navigationBarColorScheme, for: .navigationBar)
             }
+        }.navigationDestination(for: TopicDetailRoute.self) { route in
+            DuoInnerFullscreenDestinationWrapper {
+                TopicDetailDestinationView(route: route)
+                    .toolbar(.visible, for: .navigationBar)
+                    .toolbarColorScheme(navigationBarColorScheme, for: .navigationBar)
+            }
         }
     }
 }

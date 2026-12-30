@@ -26,7 +26,7 @@ nonisolated enum DynamicTextSegment: Hashable {
     var displayText: String {
         switch self {
         case .text(let text), .emoji(let text, _), .mention(let text, _, _): text
-        case .link: "查看链接"
+        case .link(let title, _): title.isEmpty ? "查看链接" : title
         }
     }
     static func displayText(from segments: [DynamicTextSegment]) -> String? {
@@ -116,9 +116,23 @@ nonisolated private func normalizedOpenDynamicURL(_ raw: String?) -> String? {
 
 nonisolated private func shouldRenderDynamicLinkNode(type: String?, url: String?) -> Bool {
     let upper = (type ?? "").uppercased()
-    if ["AT", "TOPIC", "EMOJI"].contains(where: upper.contains) { return false }
+    if ["AT", "EMOJI"].contains(where: upper.contains) { return false }
     if ["WEB", "LINK", "URL", "ARTICLE", "GOODS", "VOTE", "LOTTERY"].contains(where: upper.contains) { return true }
     return normalizedOpenDynamicURL(url) != nil
+}
+
+nonisolated private func topicDetailFallbackURL(object: [String: DynamicJSONValue], text: String?) -> String? {
+    guard let rawRID = object["rid"]?.textValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+        let rid = Int64(rawRID), rid > 0,
+        var components = URLComponents(string: "https://m.bilibili.com/topic-detail")
+    else { return nil }
+    var queryItems = [URLQueryItem(name: "topic_id", value: String(rid))]
+    let topicName = text?.trimmingCharacters(in: CharacterSet(charactersIn: "#").union(.whitespacesAndNewlines))
+    if let topicName, !topicName.isEmpty {
+        queryItems.append(URLQueryItem(name: "topic_name", value: topicName))
+    }
+    components.queryItems = queryItems
+    return components.url?.absoluteString
 }
 
 nonisolated private func uniqueDynamicImages(_ groups: [[DynamicImageItem]]) -> [DynamicImageItem] {
@@ -292,6 +306,13 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
                 return [.mention(text: mention.text, mid: mention.mid, url: mention.url)]
             }
             let linkCandidate = object.firstText("jump_url", "url", "uri", "link")
+            if (type ?? "").uppercased().contains("TOPIC") {
+                let topicURL = normalizedOpenDynamicURL(linkCandidate) ?? topicDetailFallbackURL(object: object, text: text)
+                if let topicURL {
+                    return [.link(title: text ?? "话题", url: topicURL)]
+                }
+                return dynamicPlainTextSegments(text)
+            }
             if shouldRenderDynamicLinkNode(type: type, url: linkCandidate),
                 let url = normalizedOpenDynamicURL(linkCandidate ?? text)
             { return [.link(title: "查看链接", url: url)] }
