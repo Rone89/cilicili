@@ -102,6 +102,7 @@ extension LibraryStore {
     static let blockedHomeRecommendationUPMIDsKey = "cc.bili.home.blockedUPMIDs.v1"
     static let videoDetailActionButtonStyleKey = "cc.bili.videoDetail.actionButtonStyle.v1"
     static let showsVideoDetailActionCountsKey = "cc.bili.videoDetail.showsActionCounts.v1"
+    static let showsVideoDetailTagsKey = "cc.bili.videoDetail.showsTags.v1"
     static let showsTabBarLabelsKey = "cc.bili.display.showsTabBarLabels.v1"
     static let minimizesTabBarOnScrollKey = "cc.bili.display.minimizesTabBarOnScroll.v1"
     static let duoBarAxisKey = "cc.bili.display.duoBarAxis.v1"
@@ -273,6 +274,7 @@ extension LibraryStore {
     ]
 
     static let defaultShowsVideoDetailActionCounts = true
+    static let defaultShowsVideoDetailTags = true
     static let defaultShowsTabBarLabels = false
     static let supportedBlockedCommentAtLimits = [0, 1, 2, 3, 5, 10]
     static let defaultCommentBodyCollapseLineLimit = 6

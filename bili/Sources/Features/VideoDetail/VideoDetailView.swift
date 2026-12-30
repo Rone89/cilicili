@@ -232,6 +232,7 @@ struct VideoDetailSummaryCard: View {
     let showsNetworkDiagnosticsButton: Bool
     var showsVideoInfo = true
     var defaultExpandDescription = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled
+    var showsTags = LibraryStore.defaultShowsVideoDetailTags
     let onShowNetworkDiagnostics: () -> Void
     let onShowFavoriteFolders: () -> Void
     let onShowCoinPicker: () -> Void
@@ -247,7 +248,7 @@ struct VideoDetailSummaryCard: View {
                 VideoDetailInfoBlock(
                     store: viewModel.descriptionRenderStore, defaultExpanded: defaultExpandDescription,
                     hidesOwnerInMetadata: true, omitsExpandedContent: defaultExpandDescription,
-                    contentWidth: contentWidth)
+                    showsTags: showsTags, contentWidth: contentWidth)
             }
             VideoDetailActionStripContainer(
                 descriptionStore: viewModel.descriptionRenderStore, store: viewModel.interactionRenderStore,
@@ -265,6 +266,7 @@ struct VideoDetailSummaryCard: View {
             if showsVideoInfo && defaultExpandDescription {
                 VideoDetailExpandedDescriptionBlock(
                     store: viewModel.descriptionRenderStore,
+                    showsTags: showsTags,
                     topSpacing: VideoDetailSummarySpacingPolicy.actionsToDescription)
             }
             if showsNetworkDiagnosticsButton {
@@ -302,6 +304,8 @@ struct VideoDetailLoadedDetailContentPage: View {
                 VideoDetailPgcEpisodeSection(
                     detail: detail, api: viewModel.api,
                     defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
+                    tagsStore: viewModel.descriptionRenderStore,
+                    showsTags: runtimeSettings.showsVideoDetailTags,
                     watchedProgressLookup: { [weak viewModel] bvid, duration in
                         viewModel?.api.libraryStore.localCompletionRatio(for: bvid, fallbackDuration: duration)
                     },
@@ -312,6 +316,7 @@ struct VideoDetailLoadedDetailContentPage: View {
                         showsNetworkDiagnosticsButton: runtimeSettings.showsNetworkDiagnosticsButton,
                         showsVideoInfo: false,
                         defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
+                        showsTags: runtimeSettings.showsVideoDetailTags,
                         onShowNetworkDiagnostics: onShowNetworkDiagnostics,
                         onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker,
                         onOpenDanmakuComposer: onOpenDanmakuComposer)
@@ -321,6 +326,7 @@ struct VideoDetailLoadedDetailContentPage: View {
                     viewModel: viewModel, contentWidth: contentWidth,
                     showsNetworkDiagnosticsButton: runtimeSettings.showsNetworkDiagnosticsButton,
                     defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
+                    showsTags: runtimeSettings.showsVideoDetailTags,
                     onShowNetworkDiagnostics: onShowNetworkDiagnostics, onShowFavoriteFolders: onShowFavoriteFolders,
                     onShowCoinPicker: onShowCoinPicker, onOpenDanmakuComposer: onOpenDanmakuComposer
                 ).padding(.horizontal, inset)

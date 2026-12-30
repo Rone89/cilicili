@@ -345,6 +345,9 @@ extension LibraryStore {
         updateValue(s, \.videoDetailDefaultExpandDescriptionEnabled,
             Self.boolValue(forKey: Self.videoDetailDefaultExpandDescriptionEnabledKey, in: userDefaults)
                 ?? Self.defaultVideoDetailDefaultExpandDescriptionEnabled, notifyObjectWillChange: n)
+        updateValue(s, \.showsVideoDetailTags,
+            Self.boolValue(forKey: Self.showsVideoDetailTagsKey, in: userDefaults)
+                ?? Self.defaultShowsVideoDetailTags, notifyObjectWillChange: n)
         updateValue(s, \.videoDetailSwipeTabSwitchEnabled,
             Self.boolValue(forKey: Self.videoDetailSwipeTabSwitchEnabledKey, in: userDefaults)
                 ?? Self.defaultVideoDetailSwipeTabSwitchEnabled, notifyObjectWillChange: n)

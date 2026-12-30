@@ -637,6 +637,10 @@ extension UIApplication {
     var uploaderInteractionTask: Task<Void, Never>?
     var uploaderInteractionLoadIdentity: String?
     var uploaderInteractionLoadGeneration = 0
+    var videoTags: [VideoTag] = [] { didSet { scheduleRenderStoreSync(.description) } }
+    var tagsLoadingTask: Task<Void, Never>?
+    var tagsLoadIdentity: String?
+    var tagsLoadGeneration = 0
     var lastUserSeekAt: Date?
     var detailLoadStartTime, playURLLoadStartTime, relatedLoadStartTime: CFTimeInterval?
     var isRouteRemovedFromNavigationStack: (() -> Bool)?
@@ -704,6 +708,7 @@ extension UIApplication {
         relatedPreloadTask?.cancel()
         relatedArtworkPrefetchTask?.cancel()
         uploaderInteractionTask?.cancel()
+        tagsLoadingTask?.cancel()
         sponsorBlockTask?.cancel()
         sponsorBlockSubtitleFetchTask?.cancel()
         danmakuTask?.cancel()
@@ -793,6 +798,7 @@ extension UIApplication {
         if activateCurrentDetailForFastStart(source: fastStartSource) {
             beginCloudHistoryResumeFetchIfNeeded()
             scheduleUploaderAndInteractionLoadIfNeeded()
+            scheduleTagsLoadIfNeeded()
             scheduleFullDetailLoadIfNeeded(priority: .utility, waitsForFirstFrame: libraryStore.videoDetailAutoplayEnabled)
             beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: true)
             if beginFastStartPlayURLOffMainActorIfEligible() {
@@ -1015,6 +1021,7 @@ extension UIApplication {
                     await self?.prioritizeCurrentPlaybackForStartup()
                 })
             scheduleUploaderAndInteractionLoadIfNeeded()
+            scheduleTagsLoadIfNeeded()
             scheduleFullDetailLoadIfNeeded(priority: .utility, waitsForFirstFrame: false)
             beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: true)
             await applyWebPageFastStartPlayURLData(data, cid: inferredCID)
@@ -1035,6 +1042,7 @@ extension UIApplication {
         scheduleDanmakuLoadIfNeeded()
         scheduleRelatedLoadIfNeeded()
         scheduleUploaderAndInteractionLoadIfNeeded()
+        scheduleTagsLoadIfNeeded()
         beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: false)
         if !hasResolvedDetailMetadata { scheduleFullDetailLoadIfNeeded(priority: .utility, waitsForFirstFrame: false) }
         guard stablePlayerViewModel == nil else { return }
@@ -1064,6 +1072,7 @@ extension UIApplication {
                 })
         }
         scheduleUploaderAndInteractionLoadIfNeeded()
+        scheduleTagsLoadIfNeeded()
         scheduleFullDetailLoadIfNeeded(priority: .utility, waitsForFirstFrame: libraryStore.videoDetailAutoplayEnabled)
         beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: true)
         await loadPlayURLIfNeeded()
@@ -1243,6 +1252,7 @@ extension UIApplication {
         beginCloudHistoryResumeFetchIfNeeded()
         schedulePlayURLLoadIfNeeded()
         scheduleUploaderAndInteractionLoadIfNeeded()
+        scheduleTagsLoadIfNeeded()
         beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: true)
         if isCurrentDetailTask { detailLoadingTask = nil }
     }

@@ -193,6 +193,8 @@ import UIKit
         private var nativeActionsStateController = VideoDetailNativeActionsStateController()
         private var isNativeInfoExpanded = false
         private var lastNativeInfoVideoIdentity = ""
+        private var lastInfoContentSizeCategory: UIContentSizeCategory?
+        private var pendingDeferredInfoLayoutRefresh = false
         private var cachedNativeInfoLayout: VideoDetailNativeInfoMeasuredLayout?
         private var cachedNativeActionsLayout: VideoDetailNativeActionsLayout?
         private var cachedNativeExpandedDescriptionLayout: VideoDetailNativeExpandedDescriptionLayout?
@@ -372,27 +374,32 @@ import UIKit
                 return nil
             }
             let resolvedWidth = max(width ?? collectionView?.bounds.width ?? props.context.layoutWidth, 1)
+            let contentSizeCategory = currentContentSizeCategory()
+            let appThemeTintColor = UIColor(props.cellEnvironment.appThemeTintColor)
             let layout = VideoDetailNativeInfoLayoutCalculator.measure(
                 store: spec.descriptionStore,
                 isExpanded: isNativeInfoExpanded,
                 defaultExpanded: spec.defaultExpanded,
                 omitsExpandedContent: spec.defaultExpanded,
+                showsTags: spec.showsTags,
                 layoutWidth: resolvedWidth,
                 standardHorizontalInset: props.context.standardHorizontalInset,
                 isDuoUnfoldedInnerDisplay: props.cellEnvironment.isDuoUnfoldedInnerDisplay,
-                contentSizeCategory: currentContentSizeCategory(),
-                appThemeTintColor: UIColor(props.cellEnvironment.appThemeTintColor),
+                contentSizeCategory: contentSizeCategory,
+                appThemeTintColor: appThemeTintColor,
                 timestampDurationLimitSeconds: spec.commentTimestampJumpContext?.videoDurationSeconds)
+            lastInfoContentSizeCategory = contentSizeCategory
             cachedNativeInfoLayout = layout
             measuredSummaryHeights[.info] = layout.totalHeight
 
             if spec.defaultExpanded {
                 let expandedLayout = VideoDetailNativeExpandedDescriptionLayoutCalculator.measure(
                     store: spec.descriptionStore,
+                    showsTags: spec.showsTags,
                     layoutWidth: resolvedWidth,
                     standardHorizontalInset: props.context.standardHorizontalInset,
-                    contentSizeCategory: currentContentSizeCategory(),
-                    appThemeTintColor: UIColor(props.cellEnvironment.appThemeTintColor),
+                    contentSizeCategory: contentSizeCategory,
+                    appThemeTintColor: appThemeTintColor,
                     timestampDurationLimitSeconds: spec.commentTimestampJumpContext?.videoDurationSeconds)
                 cachedNativeExpandedDescriptionLayout = expandedLayout
                 if expandedLayout.hasContent {
@@ -462,6 +469,12 @@ import UIKit
             }
         }
 
+        private func handleNativeTagSearch(_ keyword: String) {
+            let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            props.cellEnvironment.openSearchKeyword?(trimmed)
+        }
+
         private func toggleNativeInfoExpansion() {
             guard let spec = currentNativeInfoSpec(), !spec.defaultExpanded else { return }
             isNativeInfoExpanded.toggle()
@@ -471,9 +484,11 @@ import UIKit
                 let cell = collectionView.cellForItem(at: indexPath) as? VideoDetailInfoNativeCollectionViewCell
             {
                 cell.configure(
-                    layout: newLayout, contentSizeCategory: currentContentSizeCategory(), animatedChevron: true,
+                    layout: newLayout, contentSizeCategory: currentContentSizeCategory(),
+                    appThemeTintColor: UIColor(props.cellEnvironment.appThemeTintColor), animatedChevron: true,
                     onToggleExpand: { [weak self] in self?.toggleNativeInfoExpansion() },
-                    onURLTap: { [weak self] url in self?.handleNativeInfoURLTap(url) })
+                    onURLTap: { [weak self] url in self?.handleNativeInfoURLTap(url) },
+                    onTagSearch: { [weak self] keyword in self?.handleNativeTagSearch(keyword) })
             }
             if UIAccessibility.isReduceMotionEnabled {
                 UIView.performWithoutAnimation {
@@ -483,6 +498,27 @@ import UIKit
             } else {
                 UIView.animate(
                     withDuration: 0.24, delay: 0, usingSpringWithDamping: 0.94, initialSpringVelocity: 0,
+                    options: [.beginFromCurrentState, .allowUserInteraction]
+                ) {
+                    collectionView.performBatchUpdates(nil)
+                    collectionView.layoutIfNeeded()
+                }
+            }
+            updateBottomInset(in: collectionView)
+        }
+
+        private func flushDeferredInfoLayoutRefreshIfNeeded(in collectionView: UICollectionView) {
+            guard pendingDeferredInfoLayoutRefresh, !collectionView.isTracking, !collectionView.isDecelerating
+            else { return }
+            pendingDeferredInfoLayoutRefresh = false
+            if UIAccessibility.isReduceMotionEnabled {
+                UIView.performWithoutAnimation {
+                    collectionView.collectionViewLayout.invalidateLayout()
+                    collectionView.layoutIfNeeded()
+                }
+            } else {
+                UIView.animate(
+                    withDuration: 0.22, delay: 0, usingSpringWithDamping: 0.94, initialSpringVelocity: 0,
                     options: [.beginFromCurrentState, .allowUserInteraction]
                 ) {
                     collectionView.performBatchUpdates(nil)
@@ -512,17 +548,24 @@ import UIKit
             guard let newLayout = recomputeNativeInfoLayout(forWidth: collectionView.bounds.width) else { return }
             let currentHasExpandedDesc = cachedNativeExpandedDescriptionLayout?.hasContent ?? false
             let currentExpandedDescHeight = cachedNativeExpandedDescriptionLayout?.totalHeight
+            let appThemeTintColor = UIColor(props.cellEnvironment.appThemeTintColor)
 
             if let indexPath = dataSource?.indexPath(for: .summaryBlock(.info)),
                 let cell = collectionView.cellForItem(at: indexPath) as? VideoDetailInfoNativeCollectionViewCell
             {
                 cell.configure(
-                    layout: newLayout, contentSizeCategory: currentContentSizeCategory(), animatedChevron: false,
+                    layout: newLayout, contentSizeCategory: currentContentSizeCategory(),
+                    appThemeTintColor: appThemeTintColor, animatedChevron: false,
                     onToggleExpand: { [weak self] in self?.toggleNativeInfoExpansion() },
-                    onURLTap: { [weak self] url in self?.handleNativeInfoURLTap(url) })
+                    onURLTap: { [weak self] url in self?.handleNativeInfoURLTap(url) },
+                    onTagSearch: { [weak self] keyword in self?.handleNativeTagSearch(keyword) })
             }
             if previousHasExpandedDesc != currentHasExpandedDesc {
-                refreshSnapshot(reloadAll: false)
+                if collectionView.isTracking || collectionView.isDecelerating {
+                    pendingDeferredInfoLayoutRefresh = true
+                } else {
+                    refreshSnapshot(reloadAll: false)
+                }
                 return
             }
             if let expandedLayout = cachedNativeExpandedDescriptionLayout, expandedLayout.hasContent,
@@ -532,21 +575,37 @@ import UIKit
             {
                 cell.configure(
                     layout: expandedLayout, contentSizeCategory: currentContentSizeCategory(),
-                    onURLTap: { [weak self] url in self?.handleNativeInfoURLTap(url) })
+                    appThemeTintColor: appThemeTintColor,
+                    onURLTap: { [weak self] url in self?.handleNativeInfoURLTap(url) },
+                    onTagSearch: { [weak self] keyword in self?.handleNativeTagSearch(keyword) })
             }
             let infoHeightChanged = previousHeight.map { abs($0 - newLayout.totalHeight) > 0.5 } ?? false
             let expandedHeightChanged: Bool = {
-                guard let prev = previousExpandedDescHeight, let curr = currentExpandedDescHeight else { return false }
-                return abs(prev - curr) > 0.5
-            }()
-            if (infoHeightChanged || expandedHeightChanged),
-                !collectionView.isTracking && !collectionView.isDecelerating
-            {
-                UIView.performWithoutAnimation {
-                    collectionView.collectionViewLayout.invalidateLayout()
-                    collectionView.layoutIfNeeded()
+                switch (previousExpandedDescHeight, currentExpandedDescHeight) {
+                case (let prev?, let curr?): return abs(prev - curr) > 0.5
+                case (nil, .some), (.some, nil): return true
+                case (nil, nil): return false
                 }
-                updateBottomInset(in: collectionView)
+            }()
+            if infoHeightChanged || expandedHeightChanged {
+                if collectionView.isTracking || collectionView.isDecelerating {
+                    pendingDeferredInfoLayoutRefresh = true
+                } else if !isUpdatingView && !UIAccessibility.isReduceMotionEnabled {
+                    UIView.animate(
+                        withDuration: 0.22, delay: 0, usingSpringWithDamping: 0.94, initialSpringVelocity: 0,
+                        options: [.beginFromCurrentState, .allowUserInteraction]
+                    ) {
+                        collectionView.performBatchUpdates(nil)
+                        collectionView.layoutIfNeeded()
+                    }
+                    updateBottomInset(in: collectionView)
+                } else {
+                    UIView.performWithoutAnimation {
+                        collectionView.collectionViewLayout.invalidateLayout()
+                        collectionView.layoutIfNeeded()
+                    }
+                    updateBottomInset(in: collectionView)
+                }
             }
             if currentNativeActionsSpec() != nil {
                 applyNativeActionsUpdate(animated: false)
@@ -1001,6 +1060,8 @@ import UIKit
             cachedNativeExpandedDescriptionLayout = nil
             cachedNativeCompactEntryLayouts.removeAll()
             lastConfiguredSummarySignatures.removeAll()
+            lastInfoContentSizeCategory = nil
+            pendingDeferredInfoLayoutRefresh = false
             nativeActionsStateController.onStateChanged = nil
             nativeActionsStateController.resetForVideoChange()
             nativeActionsStateController = VideoDetailNativeActionsStateController()
@@ -1029,6 +1090,10 @@ import UIKit
                 previousProps.summaryBlocks.first(where: { $0.id == .info })?.nativeInfo?.defaultExpanded
             let currentDefaultExpand =
                 props.summaryBlocks.first(where: { $0.id == .info })?.nativeInfo?.defaultExpanded
+            let previousShowsTags =
+                previousProps.summaryBlocks.first(where: { $0.id == .info })?.nativeInfo?.showsTags
+            let currentShowsTags =
+                props.summaryBlocks.first(where: { $0.id == .info })?.nativeInfo?.showsTags
             if let currentDefaultExpand, previousDefaultExpand != currentDefaultExpand {
                 isNativeInfoExpanded = currentDefaultExpand
             }
@@ -1077,6 +1142,9 @@ import UIKit
                 || previousProps.cellEnvironment.showsActionCounts != props.cellEnvironment.showsActionCounts
                 || previousProps.cellEnvironment.isDuoUnfoldedInnerDisplay != props.cellEnvironment.isDuoUnfoldedInnerDisplay
                 || previousDefaultExpand != currentDefaultExpand
+                || previousShowsTags != currentShowsTags
+                || previousProps.runtimeSettings.showsVideoDetailTags != props.runtimeSettings.showsVideoDetailTags
+                || lastInfoContentSizeCategory != currentContentSizeCategory()
             let structureChanged =
                 previousProps.usesPGCPlaceholderPresentation != props.usesPGCPlaceholderPresentation
                 || previousProps.detailBVID != props.detailBVID
@@ -1238,7 +1306,8 @@ import UIKit
             guard let collectionView else { return }
             let layout = currentRelatedLayout(forWidth: collectionView.bounds.width)
             let rowHeight = deterministicRelatedRowHeight(for: layout)
-            if layout.columnCount != lastRenderedColumnCount
+            let categoryChanged = lastInfoContentSizeCategory != currentContentSizeCategory()
+            if categoryChanged || layout.columnCount != lastRenderedColumnCount
                 || abs(layout.horizontalPadding - lastRenderedHorizontalPadding) > 0.5
                 || abs(rowHeight - lastRenderedRowHeight) > 0.5
             {
@@ -1333,8 +1402,11 @@ import UIKit
             summaryBlocksByID = Dictionary(uniqueKeysWithValues: props.summaryBlocks.map { ($0.id, $0) })
             if reloadAll {
                 lastConfiguredSummarySignatures.removeAll()
+                cachedNativeInfoLayout = nil
+                cachedNativeExpandedDescriptionLayout = nil
                 cachedNativeActionsLayout = nil
                 cachedNativeCompactEntryLayouts.removeAll()
+                pendingDeferredInfoLayoutRefresh = false
             }
             _ = recomputeNativeInfoLayout(forWidth: collectionView.bounds.width)
             _ = recomputeNativeActionsLayout(forWidth: collectionView.bounds.width)
@@ -1419,9 +1491,11 @@ import UIKit
                         as! VideoDetailInfoNativeCollectionViewCell
                     if let layout = cachedNativeInfoLayout ?? recomputeNativeInfoLayout(forWidth: collectionView.bounds.width) {
                         cell.configure(
-                            layout: layout, contentSizeCategory: currentContentSizeCategory(), animatedChevron: false,
+                            layout: layout, contentSizeCategory: currentContentSizeCategory(),
+                            appThemeTintColor: UIColor(props.cellEnvironment.appThemeTintColor), animatedChevron: false,
                             onToggleExpand: { [weak self] in self?.toggleNativeInfoExpansion() },
-                            onURLTap: { [weak self] url in self?.handleNativeInfoURLTap(url) })
+                            onURLTap: { [weak self] url in self?.handleNativeInfoURLTap(url) },
+                            onTagSearch: { [weak self] keyword in self?.handleNativeTagSearch(keyword) })
                     }
                     return cell
                 }
@@ -1453,7 +1527,9 @@ import UIKit
                     if let expandedLayout = cachedNativeExpandedDescriptionLayout {
                         cell.configure(
                             layout: expandedLayout, contentSizeCategory: currentContentSizeCategory(),
-                            onURLTap: { [weak self] url in self?.handleNativeInfoURLTap(url) })
+                            appThemeTintColor: UIColor(props.cellEnvironment.appThemeTintColor),
+                            onURLTap: { [weak self] url in self?.handleNativeInfoURLTap(url) },
+                            onTagSearch: { [weak self] keyword in self?.handleNativeTagSearch(keyword) })
                     }
                     return cell
                 }
@@ -1821,6 +1897,9 @@ import UIKit
             if props.context.usesSheetChrome, !decelerate {
                 containerView?.sheetChrome.handleInnerDidEndScroll()
             }
+            if !decelerate, let collectionView = scrollView as? UICollectionView {
+                flushDeferredInfoLayoutRefreshIfNeeded(in: collectionView)
+            }
             updateScrollPhase(decelerate ? .decelerating : .idle)
         }
 
@@ -1835,6 +1914,9 @@ import UIKit
                     applyVirtualScrollOffset(max(0, clampedOffsetY - minY), to: scrollView)
                 }
                 if hasUserScrolled { reportScrollOffset(tab: props.context.tab, offset: virtualScrollOffset, immediately: true) }
+            }
+            if let collectionView = scrollView as? UICollectionView {
+                flushDeferredInfoLayoutRefreshIfNeeded(in: collectionView)
             }
             updateScrollPhase(.idle)
         }

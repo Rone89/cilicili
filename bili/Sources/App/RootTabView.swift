@@ -454,7 +454,8 @@ struct RootTabView: View {
             prewarmVideoRoute: beginPlaybackPreload,
             openPgcSeasonRoute: openPgcSeasonRoute,
             openVideoOwnerRoute: openVideoOwnerRoute,
-            openAppURL: openAppURL
+            openAppURL: openAppURL,
+            openSearchKeyword: openSearchKeyword
         )
     }
 
@@ -930,6 +931,11 @@ struct RootTabView: View {
     }
     func openPgcSeasonRoute(_ route: PgcSeasonRoute) { pushRootRoute(route) }
     func openVideoOwnerRoute(_ owner: VideoOwner) { if owner.mid > 0 { pushRootRoute(owner) } }
+    func openSearchKeyword(_ keyword: String) {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        pushRootRoute(SearchKeywordRoute(keyword: trimmed))
+    }
     private func pushRootRoute<Route: Hashable>(_ route: Route) {
         AppOrientationLock.restorePortrait()
         withAnimation(.smooth(duration: 0.30)) { appendActiveRootRoute(route) }

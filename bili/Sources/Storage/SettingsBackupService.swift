@@ -328,6 +328,7 @@ struct VideoDetailRuntimeSettingsSnapshot: Equatable {
     var portraitVideoDefaultStandardAspectEnabled =
         LibraryStore.defaultVideoDetailPortraitDefaultStandardAspectEnabled
     var showsActionCounts = LibraryStore.defaultShowsVideoDetailActionCounts
+    var showsVideoDetailTags: Bool = LibraryStore.defaultShowsVideoDetailTags
     var usesCustomPlaybackControlsOverlay = true
     var commentBodyCollapseLineLimit = LibraryStore.defaultCommentBodyCollapseLineLimit
     var commentInlineReplyExpandThreshold = CommentInlineReplyExpandPolicy.defaultThreshold
@@ -361,6 +362,7 @@ struct VideoDetailRuntimeSettingsSnapshot: Equatable {
                 defaultContentTab: store.videoDetailDefaultContentTab,
                 portraitVideoDefaultStandardAspectEnabled: store.videoDetailPortraitDefaultStandardAspectEnabled,
                 showsActionCounts: store.showsVideoDetailActionCounts,
+                showsVideoDetailTags: store.showsVideoDetailTags,
                 usesCustomPlaybackControlsOverlay: store.usesCustomPlaybackControlsOverlay,
                 commentBodyCollapseLineLimit: store.commentBodyCollapseLineLimit,
                 commentInlineReplyExpandThreshold: store.commentInlineReplyExpandThreshold)

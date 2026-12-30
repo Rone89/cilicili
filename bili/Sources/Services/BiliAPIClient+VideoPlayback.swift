@@ -117,6 +117,7 @@ nonisolated struct VideoPlayerSubtitlePayload: Decodable, Sendable, Equatable {
 
 extension BiliAPIClient {
     private static let historyLogger = Logger(subsystem: "cc.bili", category: "History")
+    private static let videoTagsLogger = Logger(subsystem: "cc.bili", category: "VideoTags")
     // MARK: - Video Content, Subtitles & Listen Playlist
     func videoContentListTask(for key: String) async -> Task<[VideoItem], Error>? {
         await state.videoListTask(for: key)
@@ -198,6 +199,42 @@ extension BiliAPIClient {
             responseCachePolicy: .short)
         try response.checkCode()
         return response.payload ?? []
+    }
+    func fetchVideoTags(bvid: String, cid: Int64? = nil) async -> [VideoTag] {
+        guard let normalizedBVID = bvid.trimmedNil, !Task.isCancelled else { return [] }
+        var query = ["bvid": normalizedBVID]
+        if let cid, cid > 0 { query["cid"] = String(cid) }
+        do {
+            let context = await videoContentRequestContext()
+            let response: BiliResponse<[VideoTag]> = try await get(
+                base: baseURL, path: "/x/web-interface/view/detail/tag", query: query,
+                referer: "https://www.bilibili.com/video/\(normalizedBVID)", userAgent: Self.webUserAgent,
+                cookieHeader: context.cookieHeader, cachePolicy: .useProtocolCachePolicy,
+                responseCachePolicy: .detail)
+            guard !Task.isCancelled, response.code == 0, let rawTags = response.data else { return [] }
+            var seenKeys = Set<String>()
+            var result: [VideoTag] = []
+            result.reserveCapacity(rawTags.count)
+            for tag in rawTags {
+                guard let trimmedName = tag.tagName.trimmedNil else { continue }
+                let dedupKey: String
+                if let tagID = tag.tagID, tagID > 0 {
+                    dedupKey = "id:\(tagID)"
+                } else {
+                    dedupKey = "name:\(trimmedName.lowercased())"
+                }
+                guard seenKeys.insert(dedupKey).inserted else { continue }
+                result.append(tag)
+            }
+            return result
+        } catch {
+            if !Task.isCancelled {
+                Self.videoTagsLogger.debug(
+                    "fetchVideoTags failed bvid=\(normalizedBVID, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
+                )
+            }
+            return []
+        }
     }
     func fetchVideoShot(bvid: String, cid: Int) async throws -> VideoShotMetadata {
         let normalizedBVID = BiliVideoID.canonicalPlayableID(bvid)

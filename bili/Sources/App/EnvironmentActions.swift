@@ -109,6 +109,10 @@ typealias EnvironmentAction<Input> = EnvironmentHandler<Input, Void>
 typealias EnvironmentVoidAction = EnvironmentHandler<Void, Void>
 typealias EnvironmentQuery<Output> = EnvironmentHandler<Void, Output>
 
+extension EnvironmentValues {
+    @Entry var openSearchKeywordAction: EnvironmentAction<String>? = nil
+}
+
 /// Stable holder for root-level routing handlers injected by `RootTabView`.
 @MainActor final class RootRoutingActionRegistry {
     private let openVideoSlot = EnvironmentActionSlot<VideoItem, Void> { _ in }
@@ -118,6 +122,7 @@ typealias EnvironmentQuery<Output> = EnvironmentHandler<Void, Output>
     private let openPgcSeasonRouteSlot = EnvironmentActionSlot<PgcSeasonRoute, Void> { _ in }
     private let openVideoOwnerRouteSlot = EnvironmentActionSlot<VideoOwner, Void> { _ in }
     private let openAppURLSlot = EnvironmentActionSlot<URL, Void> { _ in }
+    private let openSearchKeywordSlot = EnvironmentActionSlot<String, Void> { _ in }
 
     let openVideo: EnvironmentAction<VideoItem>
     let openLiveRoom: EnvironmentAction<LiveRoom>
@@ -126,6 +131,7 @@ typealias EnvironmentQuery<Output> = EnvironmentHandler<Void, Output>
     let openPgcSeasonRoute: EnvironmentAction<PgcSeasonRoute>
     let openVideoOwnerRoute: EnvironmentAction<VideoOwner>
     let openAppURL: EnvironmentAction<URL>
+    let openSearchKeyword: EnvironmentAction<String>
 
     init() {
         openVideo = openVideoSlot.handle
@@ -135,6 +141,7 @@ typealias EnvironmentQuery<Output> = EnvironmentHandler<Void, Output>
         openPgcSeasonRoute = openPgcSeasonRouteSlot.handle
         openVideoOwnerRoute = openVideoOwnerRouteSlot.handle
         openAppURL = openAppURLSlot.handle
+        openSearchKeyword = openSearchKeywordSlot.handle
     }
 
     func update(
@@ -144,7 +151,8 @@ typealias EnvironmentQuery<Output> = EnvironmentHandler<Void, Output>
         prewarmVideoRoute: @escaping (VideoItem) -> Void,
         openPgcSeasonRoute: @escaping (PgcSeasonRoute) -> Void,
         openVideoOwnerRoute: @escaping (VideoOwner) -> Void,
-        openAppURL: @escaping (URL) -> Void
+        openAppURL: @escaping (URL) -> Void,
+        openSearchKeyword: @escaping (String) -> Void
     ) {
         openVideoSlot.update(openVideo)
         openLiveRoomSlot.update(openLiveRoom)
@@ -153,6 +161,7 @@ typealias EnvironmentQuery<Output> = EnvironmentHandler<Void, Output>
         openPgcSeasonRouteSlot.update(openPgcSeasonRoute)
         openVideoOwnerRouteSlot.update(openVideoOwnerRoute)
         openAppURLSlot.update(openAppURL)
+        openSearchKeywordSlot.update(openSearchKeyword)
     }
 }
 
@@ -171,6 +180,7 @@ struct RootRoutingEnvironment: ViewModifier {
             \.prewarmVideoRouteAction, routingActions.prewarmVideoRoute
         ).environment(\.openPgcSeasonRouteAction, routingActions.openPgcSeasonRoute).environment(
             \.openVideoOwnerRouteAction, routingActions.openVideoOwnerRoute
-        ).environment(\.openAppURLAction, routingActions.openAppURL)
+        ).environment(\.openAppURLAction, routingActions.openAppURL).environment(
+            \.openSearchKeywordAction, routingActions.openSearchKeyword)
     }
 }

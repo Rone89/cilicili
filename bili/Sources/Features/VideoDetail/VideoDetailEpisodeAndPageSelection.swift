@@ -1190,6 +1190,8 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
     let detail: VideoItem
     let api: BiliAPIClient
     var defaultExpandDescription: Bool = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled
+    var tagsStore: VideoDetailDescriptionRenderStore? = nil
+    var showsTags: Bool = LibraryStore.defaultShowsVideoDetailTags
     var watchedProgressLookup: ((String, Int?) -> Double?)? = nil
     let selectEpisode: (VideoItem) -> Void
     @ViewBuilder let actionContent: () -> ActionContent
@@ -1202,19 +1204,25 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
                 VStack(alignment: .leading, spacing: 0) {
                     VideoDetailPgcSeasonInfoBlock(
                         season: season, detail: detail, defaultExpanded: defaultExpandDescription,
-                        showsDescription: !defaultExpandDescription)
+                        showsDescription: !defaultExpandDescription,
+                        tagsStore: defaultExpandDescription ? nil : tagsStore,
+                        showsTags: defaultExpandDescription ? false : showsTags)
                     actionContent()
                         .padding(.top, VideoDetailSummarySpacingPolicy.infoToActions)
-                    if defaultExpandDescription, let desc = season.evaluate?.trimmingCharacters(in: .whitespacesAndNewlines),
-                        !desc.isEmpty
-                    {
-                        Text(desc)
-                            .appTypography(.videoDetailBody, fallback: .subheadline)
-                            .lineSpacing(3.5)
-                            .foregroundStyle(CommentPalette.authorName)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .commentCopyContextMenu(text: desc, title: "复制简介")
-                            .padding(.top, VideoDetailSummarySpacingPolicy.actionsToDescription)
+                    if defaultExpandDescription {
+                        let trimmedDesc = season.evaluate?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        if let tagsStore, showsTags {
+                            VideoDetailPgcExpandedDescriptionObserverView(
+                                descriptionText: trimmedDesc, tagsStore: tagsStore)
+                        } else if !trimmedDesc.isEmpty {
+                            Text(trimmedDesc)
+                                .appTypography(.videoDetailBody, fallback: .subheadline)
+                                .lineSpacing(3.5)
+                                .foregroundStyle(CommentPalette.authorName)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .commentCopyContextMenu(text: trimmedDesc, title: "复制简介")
+                                .padding(.top, VideoDetailSummarySpacingPolicy.actionsToDescription)
+                        }
                     }
                     if season.selectableEpisodes.count > 1 {
                         let items = season.selectableEpisodes.map { episode in
@@ -1316,18 +1324,24 @@ struct VideoDetailPgcSeasonInfoBlock: View {
     let detail: VideoItem
     let defaultExpanded: Bool
     var showsDescription = true
+    var tagsStore: VideoDetailDescriptionRenderStore? = nil
+    var showsTags: Bool = LibraryStore.defaultShowsVideoDetailTags
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isDescriptionExpanded: Bool
     init(
         season: PgcSeasonInfo, detail: VideoItem,
         defaultExpanded: Bool = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled,
-        showsDescription: Bool = true
+        showsDescription: Bool = true,
+        tagsStore: VideoDetailDescriptionRenderStore? = nil,
+        showsTags: Bool = LibraryStore.defaultShowsVideoDetailTags
     ) {
         self.season = season
         self.detail = detail
         self.defaultExpanded = defaultExpanded
         self.showsDescription = showsDescription
+        self.tagsStore = tagsStore
+        self.showsTags = showsTags
         _isDescriptionExpanded = State(initialValue: defaultExpanded)
     }
     private var episodeCount: Int { season.selectableEpisodes.count }
@@ -1356,33 +1370,27 @@ struct VideoDetailPgcSeasonInfoBlock: View {
                     if let subtitleText { Text(subtitleText).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            if showsDescription, let descriptionText {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(descriptionText).appTypography(.videoDetailBody, fallback: .subheadline).lineSpacing(3.5)
-                        .foregroundStyle(CommentPalette.authorName).lineLimit(effectiveIsDescriptionExpanded ? nil : 3)
-                        .textSelection(.enabled).padding(.horizontal, 14).padding(.vertical, 12).frame(
-                            maxWidth: .infinity, alignment: .leading
-                        ).background(
-                            VideoDetailTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    if needsDescriptionExpansion && !defaultExpanded {
-                        Button {
-                            Haptics.light()
-                            if reduceMotion {
-                                isDescriptionExpanded.toggle()
-                            } else {
-                                withAnimation(.snappy(duration: 0.22)) { isDescriptionExpanded.toggle() }
-                            }
-                        } label: {
-                            Label(
-                                isDescriptionExpanded ? "收起简介" : "展开简介",
-                                systemImage: isDescriptionExpanded ? "chevron.up" : "chevron.down"
-                            )
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(appTintColor)
-                            .frame(minHeight: 44, alignment: .leading)
-                            .contentShape(Rectangle())
+            if showsDescription {
+                if let tagsStore, showsTags {
+                    VideoDetailPgcCollapsedDescriptionObserverView(
+                        descriptionText: descriptionText,
+                        tagsStore: tagsStore,
+                        effectiveIsDescriptionExpanded: effectiveIsDescriptionExpanded,
+                        needsExpansionToggle: needsDescriptionExpansion && !defaultExpanded,
+                        isExpanded: $isDescriptionExpanded,
+                        appTintColor: appTintColor,
+                        reduceMotion: reduceMotion)
+                } else if let descriptionText {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(descriptionText).appTypography(.videoDetailBody, fallback: .subheadline).lineSpacing(3.5)
+                            .foregroundStyle(CommentPalette.authorName).lineLimit(effectiveIsDescriptionExpanded ? nil : 3)
+                            .textSelection(.enabled).padding(.horizontal, 14).padding(.vertical, 12).frame(
+                                maxWidth: .infinity, alignment: .leading
+                            ).background(
+                                VideoDetailTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        if needsDescriptionExpansion && !defaultExpanded {
+                            descriptionToggleButton
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -1390,6 +1398,26 @@ struct VideoDetailPgcSeasonInfoBlock: View {
             guard oldValue != newValue else { return }
             isDescriptionExpanded = defaultExpanded
         }.onChange(of: defaultExpanded) { _, newValue in isDescriptionExpanded = newValue }
+    }
+    private var descriptionToggleButton: some View {
+        Button {
+            Haptics.light()
+            if reduceMotion {
+                isDescriptionExpanded.toggle()
+            } else {
+                withAnimation(.snappy(duration: 0.22)) { isDescriptionExpanded.toggle() }
+            }
+        } label: {
+            Label(
+                isDescriptionExpanded ? "收起简介" : "展开简介",
+                systemImage: isDescriptionExpanded ? "chevron.up" : "chevron.down"
+            )
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(appTintColor)
+            .frame(minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
     private var seasonCoverView: some View {
         let normalized = season.normalizedCover?.normalizedBiliURL()
@@ -1409,6 +1437,83 @@ struct VideoDetailPgcSeasonInfoBlock: View {
     private func normalizedText(_ text: String?) -> String? {
         let value = (text ?? "").removingHTMLTags().trimmingCharacters(in: .whitespacesAndNewlines)
         return value.isEmpty ? nil : value
+    }
+}
+
+private struct VideoDetailPgcCollapsedDescriptionObserverView: View {
+    let descriptionText: String?
+    @ObservedObject var tagsStore: VideoDetailDescriptionRenderStore
+    let effectiveIsDescriptionExpanded: Bool
+    let needsExpansionToggle: Bool
+    @Binding var isExpanded: Bool
+    let appTintColor: Color
+    let reduceMotion: Bool
+
+    var body: some View {
+        let tags = tagsStore.tags
+        if descriptionText != nil || !tags.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                if let descriptionText {
+                    Text(descriptionText).appTypography(.videoDetailBody, fallback: .subheadline).lineSpacing(3.5)
+                        .foregroundStyle(CommentPalette.authorName).lineLimit(effectiveIsDescriptionExpanded ? nil : 3)
+                        .textSelection(.enabled).padding(.horizontal, 14).padding(.vertical, 12).frame(
+                            maxWidth: .infinity, alignment: .leading
+                        ).background(
+                            VideoDetailTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                if !tags.isEmpty {
+                    VideoDetailTagsFlowView(tags: tags)
+                        .padding(.top, descriptionText != nil ? 2 : 0)
+                }
+                if needsExpansionToggle {
+                    Button {
+                        Haptics.light()
+                        if reduceMotion {
+                            isExpanded.toggle()
+                        } else {
+                            withAnimation(.snappy(duration: 0.22)) { isExpanded.toggle() }
+                        }
+                    } label: {
+                        Label(
+                            isExpanded ? "收起简介" : "展开简介",
+                            systemImage: isExpanded ? "chevron.up" : "chevron.down"
+                        )
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(appTintColor)
+                        .frame(minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}
+
+private struct VideoDetailPgcExpandedDescriptionObserverView: View {
+    let descriptionText: String
+    @ObservedObject var tagsStore: VideoDetailDescriptionRenderStore
+
+    var body: some View {
+        let tags = tagsStore.tags
+        let hasDesc = !descriptionText.isEmpty
+        if hasDesc || !tags.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                if hasDesc {
+                    Text(descriptionText)
+                        .appTypography(.videoDetailBody, fallback: .subheadline)
+                        .lineSpacing(3.5)
+                        .foregroundStyle(CommentPalette.authorName)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .commentCopyContextMenu(text: descriptionText, title: "复制简介")
+                }
+                if !tags.isEmpty {
+                    VideoDetailTagsFlowView(tags: tags)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, VideoDetailSummarySpacingPolicy.actionsToDescription)
+        }
     }
 }
 
@@ -1567,6 +1672,7 @@ extension VideoDetailViewModel {
         // `resetInlineStateForContentSwitch()` always clears related videos. Manual episode selection skips the
         // inline content reload above, so schedule the related list explicitly instead of leaving it idle forever.
         scheduleRelatedLoadIfNeeded()
+        scheduleTagsLoadIfNeeded()
         let switchedBVID = video.bvid
         Task(priority: .userInitiated) { [weak self] in
             guard let self, self.detail.bvid == switchedBVID else { return }
@@ -1580,8 +1686,15 @@ extension VideoDetailViewModel {
         saveCurrentPlaybackProgressBeforeContentSwitch()
         isPlaybackInvalidatedForNavigation = false
         cancelBackgroundTasks()
+        let previousTagsIdentity = currentTagsLoadIdentity
         detail = video
         selectedCID = targetCID
+        let tagsIdentityChanged = previousTagsIdentity != currentTagsLoadIdentity
+        if tagsIdentityChanged {
+            cancelTagsLoadTask()
+            tagsLoadIdentity = nil
+            videoTags = []
+        }
         detailLoadStartTime = nil
         detailLoadElapsedMilliseconds = nil
         didRecordDetailLoadedEvent = false
@@ -1603,7 +1716,10 @@ extension VideoDetailViewModel {
         if reloadsInlineContent {
             scheduleRelatedLoadIfNeeded()
             scheduleUploaderAndInteractionLoadIfNeeded()
+            scheduleTagsLoadIfNeeded()
             beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: false)
+        } else if tagsIdentityChanged {
+            scheduleTagsLoadIfNeeded()
         }
     }
     private func switchEpisodeContent(to video: VideoItem, startsFromBeginning: Bool, reloadsInlineContent: Bool) {

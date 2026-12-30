@@ -536,6 +536,8 @@ extension VideoDetailViewModel {
         cancelRelatedRefreshTask()
         cancelUploaderInteractionTask()
         uploaderInteractionLoadIdentity = nil
+        cancelTagsLoadTask()
+        tagsLoadIdentity = nil
         finishPlaybackStartupWaiters(with: nil)
     }
     nonisolated static func cancelMediaWarmupsPreservingCache() {

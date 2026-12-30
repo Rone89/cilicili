@@ -642,6 +642,95 @@ extension VideoDetailViewModel {
         if advancesGeneration { uploaderInteractionLoadGeneration += 1 }
     }
 
+    var currentTagsLoadIdentity: String? {
+        if detail.isPGCEpisode, let seasonID = detail.pgcSeasonID, seasonID > 0 {
+            return "pgc-season:\(seasonID)"
+        }
+        let bvid = detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !bvid.isEmpty, !bvid.hasPrefix("av"), !bvid.hasPrefix("ep"), !bvid.hasPrefix("ss") else {
+            return nil
+        }
+        return "bvid:\(bvid)"
+    }
+
+    private var fetchableTagsBVID: String? {
+        let bvid = detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !bvid.isEmpty, !bvid.hasPrefix("av"), !bvid.hasPrefix("ep"), !bvid.hasPrefix("ss") else {
+            return nil
+        }
+        return bvid
+    }
+
+    func scheduleTagsLoadIfNeeded(bvid explicitBVID: String? = nil, cid explicitCID: Int64? = nil) {
+        guard !isPlaybackInvalidatedForNavigation, tagsLoadingTask == nil,
+            let identity = currentTagsLoadIdentity, tagsLoadIdentity != identity
+        else { return }
+        let resolvedBVID =
+            explicitBVID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? fetchableTagsBVID
+        guard let bvid = resolvedBVID, !bvid.isEmpty, !bvid.hasPrefix("av"), !bvid.hasPrefix("ep"),
+            !bvid.hasPrefix("ss")
+        else { return }
+        let resolvedCID = explicitCID ?? (selectedCID ?? detail.cid).map(Int64.init)
+        let capturedSeasonID = detail.isPGCEpisode ? detail.pgcSeasonID : nil
+        tagsLoadIdentity = identity
+        tagsLoadGeneration += 1
+        let generation = tagsLoadGeneration
+        tagsLoadingTask = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.tagsLoadIdentity == identity, self.tagsLoadGeneration == generation {
+                    self.tagsLoadingTask = nil
+                }
+            }
+            let isStillValid = {
+                guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation,
+                    self.tagsLoadGeneration == generation,
+                    self.currentTagsLoadIdentity == identity
+                else { return false }
+                if let capturedSeasonID, capturedSeasonID > 0 {
+                    return self.detail.pgcSeasonID == capturedSeasonID
+                }
+                return self.detail.bvid == bvid
+            }
+            if self.libraryStore.videoDetailAutoplayEnabled {
+                guard let release = await self.waitForPlaybackStartupRelease(acceptsFailure: true), isStillValid()
+                else {
+                    if self.tagsLoadIdentity == identity, self.tagsLoadGeneration == generation {
+                        self.tagsLoadIdentity = nil
+                    }
+                    return
+                }
+                if case .firstFrame = release {
+                    let delayNanoseconds: UInt64 =
+                        PlaybackEnvironment.current.shouldPreferConservativePlayback ? 200_000_000 : 100_000_000
+                    if delayNanoseconds > 0 { try? await Task.sleep(nanoseconds: delayNanoseconds) }
+                }
+            }
+            guard isStillValid() else {
+                if self.tagsLoadIdentity == identity, self.tagsLoadGeneration == generation {
+                    self.tagsLoadIdentity = nil
+                }
+                return
+            }
+            let tags = await self.api.fetchVideoTags(bvid: bvid, cid: resolvedCID)
+            guard isStillValid() else {
+                if self.tagsLoadIdentity == identity, self.tagsLoadGeneration == generation {
+                    self.tagsLoadIdentity = nil
+                }
+                return
+            }
+            if self.videoTags != tags {
+                self.videoTags = tags
+            }
+        }
+    }
+
+    func cancelTagsLoadTask(advancesGeneration: Bool = true) {
+        tagsLoadingTask?.cancel()
+        tagsLoadingTask = nil
+        if advancesGeneration { tagsLoadGeneration += 1 }
+    }
+
     func presentRepostComposer() {
         guard !isPlaybackInvalidatedForNavigation else { return }
         guard let aid = detail.aid, aid > 0,

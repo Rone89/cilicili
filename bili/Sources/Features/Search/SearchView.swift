@@ -291,6 +291,105 @@ struct SearchFilterToolbarMenu: View {
     }
 }
 
+struct SearchKeywordRoute: Hashable, Sendable {
+    let keyword: String
+    var scope: SearchScope = .video
+}
+
+struct SearchKeywordDestinationView: View {
+    let route: SearchKeywordRoute
+    @EnvironmentObject private var dependencies: AppDependencies
+    @StateObject private var holder = SearchViewModelHolder()
+    @StateObject private var accessoryStore = SearchBottomAccessoryStore()
+    @StateObject private var hotSearchesObserver = SearchHotSearchesObserver()
+    @State private var searchText: String
+    @State private var activeTitle: String
+    @State private var loadedRoute: SearchKeywordRoute?
+    @FocusState private var isSearchFocused: Bool
+
+    init(route: SearchKeywordRoute) {
+        self.route = route
+        let trimmed = route.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        _searchText = State(initialValue: trimmed)
+        _activeTitle = State(initialValue: trimmed.isEmpty ? "搜索" : trimmed)
+    }
+
+    var body: some View {
+        Group {
+            if let viewModel = holder.viewModel {
+                SearchContentView(
+                    viewModel: viewModel,
+                    showsHotSearches: hotSearchesObserver.currentValue(in: dependencies.libraryStore),
+                    accessoryStore: accessoryStore,
+                    onDismissKeyboard: { isSearchFocused = false },
+                    onFocusSearch: { isSearchFocused = true }
+                )
+            } else {
+                SearchLoadingList()
+            }
+        }
+        .environment(\.isRootTabContent, false)
+        .navigationTitle(activeTitle)
+        .navigationHistoryTitle(route.keyword)
+        .toolbarTitleDisplayMode(.inline)
+        .toolbarVisibility(.visible, for: .navigationBar)
+        .searchable(
+            text: queryBinding,
+            placement: .automatic,
+            prompt: holder.viewModel?.searchPrompt ?? "搜索"
+        )
+        .searchFocused($isSearchFocused)
+        .onSubmit(of: .search) { submitSearch() }
+        .onAppear { hotSearchesObserver.bind(dependencies.libraryStore) }
+        .onReceive(holder.queryUpdates) { query in
+            if searchText != query { searchText = query }
+        }
+        .bottomBarBackButton()
+        .task(id: route) { await loadInitialRouteIfNeeded() }
+    }
+
+    private var queryBinding: Binding<String> {
+        Binding(
+            get: { searchText },
+            set: { query in
+                searchText = query
+                if holder.viewModel == nil, !query.isEmpty {
+                    holder.configure(api: dependencies.api)
+                }
+                guard let viewModel = holder.viewModel, viewModel.query != query else { return }
+                viewModel.query = query
+                viewModel.queryChanged()
+            })
+    }
+
+    private func loadInitialRouteIfNeeded() async {
+        guard loadedRoute != route else { return }
+        loadedRoute = route
+        hotSearchesObserver.bind(dependencies.libraryStore)
+        holder.configure(api: dependencies.api)
+        guard let viewModel = holder.viewModel else { return }
+        let trimmed = route.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        viewModel.selectedScope = route.scope
+        viewModel.selectedOrder = .comprehensive
+        guard !trimmed.isEmpty else { return }
+        searchText = trimmed
+        activeTitle = trimmed
+        viewModel.query = trimmed
+        await viewModel.search(trimmed)
+    }
+
+    private func submitSearch() {
+        isSearchFocused = false
+        holder.configure(api: dependencies.api)
+        guard let viewModel = holder.viewModel else { return }
+        let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return }
+        activeTitle = keyword
+        viewModel.query = keyword
+        Task { await viewModel.search(keyword) }
+    }
+}
+
 struct PgcSeasonPlaybackRouteView: View {
     let route: PgcSeasonRoute
     let onRequestClose: (() -> Void)?

@@ -1611,6 +1611,8 @@ struct VideoDetailDescriptionRenderSnapshot: Equatable {
     var canFavorite = false
     var isChargingExclusive = false
     var contentNoticeText: String?
+    var tags: [VideoTag] = []
+    var showsTags = LibraryStore.defaultShowsVideoDetailTags
     var shareURL: URL?
     var shareSubject = ""
     var shareMessage = "来自哔哩哔哩的视频"
@@ -1642,6 +1644,8 @@ struct VideoDetailDescriptionRenderSnapshot: Equatable {
         canFavorite = viewModel.detailDisplayMetrics.canFavorite
         isChargingExclusive = detail.isChargingExclusive
         contentNoticeText = detail.contentNotice
+        tags = viewModel.videoTags
+        showsTags = viewModel.libraryStore.showsVideoDetailTags
         shareURL = bvid.isEmpty ? nil : URL(string: "https://www.bilibili.com/video/\(bvid)")
         shareSubject = trimmedTitle
         shareMessage = trimmedTitle.isEmpty ? "来自哔哩哔哩的视频" : trimmedTitle
@@ -1678,6 +1682,8 @@ struct VideoDetailDescriptionRenderSnapshot: Equatable {
     var isFollowing: Bool { snapshot.isFollowing }
     var isMutatingInteraction: Bool { snapshot.isMutatingInteraction }
     var contentNoticeText: String? { snapshot.contentNoticeText }
+    var tags: [VideoTag] { snapshot.tags }
+    var showsTags: Bool { snapshot.showsTags }
     func update(_ next: VideoDetailDescriptionRenderSnapshot) {
         if let next = deferredSnapshot.submit(next, current: snapshot, isEquivalent: ==) { snapshot = next }
     }
@@ -1701,11 +1707,12 @@ struct VideoDetailInfoPresentation {
     let hasDescriptionContent: Bool
     let ownerName: String?
     let isChargingExclusive: Bool
+    let visibleTags: [VideoTag]
     let detailMetadataText, metadataText: String
     var hasExpandedContent: Bool {
-        hasDescriptionContent || isChargingExclusive
+        hasDescriptionContent || isChargingExclusive || !visibleTags.isEmpty
     }
-    init(store: VideoDetailDescriptionRenderStore, isExpanded: Bool) {
+    init(store: VideoDetailDescriptionRenderStore, isExpanded: Bool, showsTags: Bool? = nil) {
         _ = isExpanded
         titleText = store.titleText.isEmpty ? "视频详情" : store.titleText
         descriptionText = store.descriptionText
@@ -1717,6 +1724,8 @@ struct VideoDetailInfoPresentation {
         let name = store.owner?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         ownerName = name.isEmpty ? nil : name
         isChargingExclusive = store.isChargingExclusive
+        let effectiveShowsTags = showsTags ?? store.showsTags
+        visibleTags = effectiveShowsTags ? store.tags : []
         var parts = [String]()
         if store.viewCountText != "-" { parts.append("\(store.viewCountText)观看") }
         if store.danmakuCountText != "-" && store.danmakuCountText != "0" {
@@ -1776,6 +1785,7 @@ struct VideoDetailResolvedInfoContent: View {
     var allowsCollapse = true
     var hidesOwnerInMetadata = false
     var omitsExpandedContent = false
+    var showsTags: Bool? = nil
     var contentWidth: CGFloat? = nil
     private var effectiveIsExpanded: Bool { !allowsCollapse || isExpanded }
     static func canToggleExpansion(
@@ -1800,7 +1810,8 @@ struct VideoDetailResolvedInfoContent: View {
             allowsCollapse: allowsCollapse, presentation: presentation, titleExceedsCollapsedLimit: exceeds)
     }
     var body: some View {
-        let presentation = VideoDetailInfoPresentation(store: store, isExpanded: effectiveIsExpanded)
+        let presentation = VideoDetailInfoPresentation(
+            store: store, isExpanded: effectiveIsExpanded, showsTags: showsTags)
         VStack(alignment: .leading, spacing: 6) {
             disclosureHeader(presentation: presentation)
                 .commentCopyContextMenu(text: store.titleText, title: "复制标题")
@@ -1876,6 +1887,9 @@ struct VideoDetailResolvedInfoContent: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .commentCopyContextMenu(text: presentation.descriptionText, title: "复制简介")
             }
+            if !presentation.visibleTags.isEmpty {
+                VideoDetailTagsFlowView(tags: presentation.visibleTags)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1910,10 +1924,11 @@ struct VideoDetailResolvedInfoContent: View {
 struct VideoDetailExpandedDescriptionBlock: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject var store: VideoDetailDescriptionRenderStore
+    var showsTags: Bool? = nil
     var topSpacing: CGFloat = 0
     var body: some View {
         if store.hasResolvedDetailMetadata {
-            let presentation = VideoDetailInfoPresentation(store: store, isExpanded: true)
+            let presentation = VideoDetailInfoPresentation(store: store, isExpanded: true, showsTags: showsTags)
             if presentation.hasExpandedContent {
                 VStack(alignment: .leading, spacing: 8) {
                     if presentation.isChargingExclusive {
@@ -1941,6 +1956,9 @@ struct VideoDetailExpandedDescriptionBlock: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .commentCopyContextMenu(text: presentation.descriptionText, title: "复制简介")
                     }
+                    if !presentation.visibleTags.isEmpty {
+                        VideoDetailTagsFlowView(tags: presentation.visibleTags)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, topSpacing)
@@ -1949,11 +1967,155 @@ struct VideoDetailExpandedDescriptionBlock: View {
     }
 }
 
+struct VideoTagsFlowLayout: Layout {
+    var horizontalSpacing: CGFloat = 8
+    var verticalSpacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width.map { max($0, 1) } ?? .greatestFiniteMagnitude
+        var cursorX: CGFloat = 0
+        var cursorY: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var maxRowWidth: CGFloat = 0
+        var hasItem = false
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+            let clampedWidth = min(size.width, maxWidth)
+            if hasItem, cursorX > 0, cursorX + clampedWidth > maxWidth {
+                maxRowWidth = max(maxRowWidth, cursorX - horizontalSpacing)
+                cursorX = 0
+                cursorY += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            hasItem = true
+            cursorX += clampedWidth + horizontalSpacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        guard hasItem else { return .zero }
+        maxRowWidth = max(maxRowWidth, cursorX - horizontalSpacing)
+        let resolvedWidth = proposal.width ?? maxRowWidth
+        return CGSize(width: resolvedWidth, height: cursorY + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let maxWidth = max(bounds.width, 1)
+        var cursorX = bounds.minX
+        var cursorY = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+            let clampedWidth = min(size.width, maxWidth)
+            if cursorX > bounds.minX, cursorX + clampedWidth > bounds.maxX {
+                cursorX = bounds.minX
+                cursorY += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            subview.place(
+                at: CGPoint(x: cursorX, y: cursorY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: clampedWidth, height: size.height))
+            cursorX += clampedWidth + horizontalSpacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
+private struct VideoDetailTagChipButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                Color(uiColor: configuration.isPressed ? .secondarySystemFill : .tertiarySystemFill),
+                in: Capsule(style: .continuous))
+    }
+}
+
+struct VideoDetailTagsFlowView: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.openSearchKeywordAction) private var openSearchKeyword
+    @Environment(\.openAppURLAction) private var openAppURL
+    let tags: [VideoTag]
+
+    var body: some View {
+        if !tags.isEmpty {
+            VideoTagsFlowLayout(
+                horizontalSpacing: VideoDetailTagsFlowLayoutCalculator.horizontalSpacing,
+                verticalSpacing: VideoDetailTagsFlowLayoutCalculator.verticalSpacing
+            ) {
+                ForEach(tags) { tag in
+                    chipButton(for: tag)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("video.detail.tags")
+        }
+    }
+
+    private func chipButton(for tag: VideoTag) -> some View {
+        let iconName = VideoDetailTagsFlowLayoutCalculator.iconSystemName(for: tag)
+        let jumpURL = tag.safeJumpHTTPURL
+        return Button {
+            Haptics.light()
+            if let jumpURL {
+                openAppURL?(jumpURL)
+            } else {
+                openSearchKeyword?(tag.copyableTitle)
+            }
+        } label: {
+            HStack(spacing: VideoDetailTagsFlowLayoutCalculator.iconSpacing) {
+                if let iconName {
+                    Image(systemName: iconName)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(appTintColor)
+                        .accessibilityHidden(true)
+                }
+                Text(tag.displayTitle)
+                    .appTypography(.commentMeta, fallback: .caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .padding(.horizontal, VideoDetailTagsFlowLayoutCalculator.horizontalPadding)
+            .padding(.vertical, VideoDetailTagsFlowLayoutCalculator.verticalPadding)
+            .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(VideoDetailTagChipButtonStyle())
+        .contextMenu {
+            Button {
+                UIPasteboard.general.string = tag.copyableTitle
+                Haptics.success()
+                UIAccessibility.post(notification: .announcement, argument: "已复制标签名")
+            } label: {
+                Label("复制标签名", systemImage: "doc.on.doc")
+            }
+            Button {
+                openSearchKeyword?(tag.copyableTitle)
+            } label: {
+                Label("搜索此标签", systemImage: "magnifyingglass")
+            }
+            if let jumpURL {
+                Button {
+                    openAppURL?(jumpURL)
+                } label: {
+                    Label("在浏览器中打开", systemImage: "safari")
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(VideoDetailTagsFlowLayoutCalculator.accessibilityLabel(for: tag))
+        .accessibilityHint(VideoDetailTagsFlowLayoutCalculator.accessibilityHint(for: tag))
+    }
+}
+
 struct VideoDetailInfoBlock: View {
     @ObservedObject var store: VideoDetailDescriptionRenderStore
     let defaultExpanded: Bool
     var hidesOwnerInMetadata = false
     var omitsExpandedContent = false
+    var showsTags: Bool? = nil
     var contentWidth: CGFloat? = nil
     @State private var isExpanded: Bool
     init(
@@ -1961,12 +2123,14 @@ struct VideoDetailInfoBlock: View {
         defaultExpanded: Bool = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled,
         hidesOwnerInMetadata: Bool = false,
         omitsExpandedContent: Bool = false,
+        showsTags: Bool? = nil,
         contentWidth: CGFloat? = nil
     ) {
         self.store = store
         self.defaultExpanded = defaultExpanded
         self.hidesOwnerInMetadata = hidesOwnerInMetadata
         self.omitsExpandedContent = omitsExpandedContent
+        self.showsTags = showsTags
         self.contentWidth = contentWidth
         _isExpanded = State(initialValue: defaultExpanded)
     }
@@ -1976,7 +2140,7 @@ struct VideoDetailInfoBlock: View {
                 VideoDetailResolvedInfoContent(
                     store: store, isExpanded: defaultExpanded ? .constant(true) : $isExpanded,
                     allowsCollapse: !defaultExpanded, hidesOwnerInMetadata: hidesOwnerInMetadata,
-                    omitsExpandedContent: omitsExpandedContent, contentWidth: contentWidth)
+                    omitsExpandedContent: omitsExpandedContent, showsTags: showsTags, contentWidth: contentWidth)
             } else {
                 VideoDetailInfoLoadingPlaceholder(titleText: store.titleText, isExpanded: defaultExpanded)
             }

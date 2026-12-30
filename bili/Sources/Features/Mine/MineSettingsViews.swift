@@ -534,6 +534,12 @@ struct MineDetailAndCommentSettingsSection: View {
                 set: { libraryStore.setShowsVideoDetailActionCounts($0) }
             ).accessibilityIdentifier("settings.display.showsVideoDetailActionCounts")
             MineSettingsToggle(
+                "显示视频标签",
+                info: "开启后，在视频简介展开区显示视频、话题与音乐标签；点击可搜索或打开链接，长按可复制纯净标签名。",
+                get: { libraryStore.showsVideoDetailTags },
+                set: { libraryStore.setShowsVideoDetailTags($0) }
+            ).accessibilityIdentifier("settings.display.showsVideoDetailTags")
+            MineSettingsToggle(
                 "默认展开视频页简介", info: "开启后，视频详情页始终展示完整标题与简介，不提供折叠功能。",
                 get: { libraryStore.videoDetailDefaultExpandDescriptionEnabled },
                 set: { libraryStore.setVideoDetailDefaultExpandDescriptionEnabled($0) }

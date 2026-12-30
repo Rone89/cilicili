@@ -249,6 +249,101 @@ nonisolated struct VideoArgueInfo: Decodable, Sendable {
     }
 }
 
+nonisolated enum VideoTagKind: String, Hashable, Sendable {
+    case common
+    case topic
+    case bgm
+}
+
+nonisolated struct VideoTag: Identifiable, Hashable, Sendable, Decodable {
+    let tagID: Int64?
+    let tagName: String
+    let tagType: String?
+    let musicID: String?
+    let jumpURL: String?
+
+    enum CodingKeys: String, CodingKey {
+        case tagID = "tag_id"
+        case tagName = "tag_name"
+        case tagType = "tag_type"
+        case musicID = "music_id"
+        case jumpURL = "jump_url"
+    }
+
+    init(
+        tagID: Int64? = nil,
+        tagName: String,
+        tagType: String? = nil,
+        musicID: String? = nil,
+        jumpURL: String? = nil
+    ) {
+        self.tagID = tagID
+        self.tagName = tagName
+        self.tagType = tagType
+        self.musicID = musicID
+        self.jumpURL = jumpURL
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let value = try? c.decodeIfPresent(Int64.self, forKey: .tagID) {
+            tagID = value
+        } else if let text = (try? c.decodeIfPresent(String.self, forKey: .tagID))?.trimmedNil,
+            let parsed = Int64(text)
+        {
+            tagID = parsed
+        } else {
+            tagID = nil
+        }
+        tagName = c.lossyStr(.tagName) ?? ""
+        tagType = c.lossyStr(.tagType)?.trimmedNil
+        musicID = c.lossyStr(.musicID)?.trimmedNil
+        jumpURL = c.lossyStr(.jumpURL)?.trimmedNil
+    }
+
+    var id: String {
+        let normalizedName = tagName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let tagID, tagID > 0 {
+            return "\(tagID)-\(normalizedName)"
+        }
+        return "name-\(normalizedName)"
+    }
+
+    var kind: VideoTagKind {
+        switch tagType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "bgm": .bgm
+        case "topic": .topic
+        default: .common
+        }
+    }
+
+    var displayTitle: String {
+        let trimmedName = tagName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard kind == .bgm, trimmedName.hasPrefix("发现") else { return trimmedName }
+        let stripped = String(trimmedName.dropFirst("发现".count))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return stripped.isEmpty ? trimmedName : stripped
+    }
+
+    var copyableTitle: String { displayTitle }
+
+    var safeJumpHTTPURL: URL? {
+        guard let raw = jumpURL?.trimmedNil,
+            let components = URLComponents(string: raw),
+            let scheme = components.scheme?.lowercased(),
+            scheme == "http" || scheme == "https",
+            let host = components.host?.trimmedNil,
+            !host.isEmpty,
+            let url = components.url,
+            let urlScheme = url.scheme?.lowercased(),
+            urlScheme == "http" || urlScheme == "https",
+            let urlHost = url.host?.trimmedNil,
+            !urlHost.isEmpty
+        else { return nil }
+        return url
+    }
+}
+
 nonisolated struct VideoOwner: Hashable, Sendable {
     let mid: Int
     let name: String

@@ -392,6 +392,12 @@ extension View {
                     .visible, for: .navigationBar
                 ).toolbarColorScheme(navigationBarColorScheme, for: .navigationBar)
             }
+        }.navigationDestination(for: SearchKeywordRoute.self) { route in
+            DuoInnerFullscreenDestinationWrapper {
+                SearchKeywordDestinationView(route: route).navigationHistoryTitle(route.keyword).toolbar(
+                    .visible, for: .navigationBar
+                ).toolbarColorScheme(navigationBarColorScheme, for: .navigationBar)
+            }
         }
     }
 }

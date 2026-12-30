@@ -31,6 +31,7 @@ import Observation
     var videoDetailLandscapeRotationAutoFullscreenEnabled =
         LibraryStore.defaultVideoDetailLandscapeRotationAutoFullscreenEnabled
     var videoDetailDefaultExpandDescriptionEnabled = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled
+    var showsVideoDetailTags = LibraryStore.defaultShowsVideoDetailTags
     var videoDetailSwipeTabSwitchEnabled = LibraryStore.defaultVideoDetailSwipeTabSwitchEnabled
     var videoDetailPortraitDefaultStandardAspectEnabled =
         LibraryStore.defaultVideoDetailPortraitDefaultStandardAspectEnabled
@@ -81,6 +82,7 @@ extension LibraryStore {
         overlayState.videoDetailLandscapeRotationAutoFullscreenEnabled
     }
     var videoDetailDefaultExpandDescriptionEnabled: Bool { overlayState.videoDetailDefaultExpandDescriptionEnabled }
+    var showsVideoDetailTags: Bool { overlayState.showsVideoDetailTags }
     var videoDetailSwipeTabSwitchEnabled: Bool { overlayState.videoDetailSwipeTabSwitchEnabled }
     var videoDetailPortraitDefaultStandardAspectEnabled: Bool {
         overlayState.videoDetailPortraitDefaultStandardAspectEnabled
@@ -259,6 +261,9 @@ extension LibraryStore {
         store(
             overlayState, \.videoDetailDefaultExpandDescriptionEnabled, isEnabled,
             key: Self.videoDetailDefaultExpandDescriptionEnabledKey)
+    }
+    func setShowsVideoDetailTags(_ enabled: Bool) {
+        store(overlayState, \.showsVideoDetailTags, enabled, key: Self.showsVideoDetailTagsKey)
     }
     func setVideoDetailSwipeTabSwitchEnabled(_ isEnabled: Bool) {
         store(

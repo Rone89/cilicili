@@ -90,6 +90,7 @@ final class P0ViewUpdateAndEnvironmentActionTests: XCTestCase {
         let openSeasonHandle = registry.openPgcSeasonRoute
         let openOwnerHandle = registry.openVideoOwnerRoute
         let openURLHandle = registry.openAppURL
+        let openSearchHandle = registry.openSearchKeyword
 
         var lastEvent = ""
         registry.update(
@@ -99,7 +100,8 @@ final class P0ViewUpdateAndEnvironmentActionTests: XCTestCase {
             prewarmVideoRoute: { _ in lastEvent = "v1:prewarmVideo" },
             openPgcSeasonRoute: { _ in lastEvent = "v1:season" },
             openVideoOwnerRoute: { _ in lastEvent = "v1:owner" },
-            openAppURL: { _ in lastEvent = "v1:url" }
+            openAppURL: { _ in lastEvent = "v1:url" },
+            openSearchKeyword: { _ in lastEvent = "v1:search" }
         )
 
         var gen2Hits = 0
@@ -110,7 +112,8 @@ final class P0ViewUpdateAndEnvironmentActionTests: XCTestCase {
             prewarmVideoRoute: { _ in gen2Hits += 1; lastEvent = "v2:prewarmVideo" },
             openPgcSeasonRoute: { _ in gen2Hits += 1; lastEvent = "v2:season" },
             openVideoOwnerRoute: { _ in gen2Hits += 1; lastEvent = "v2:owner" },
-            openAppURL: { _ in gen2Hits += 1; lastEvent = "v2:url" }
+            openAppURL: { _ in gen2Hits += 1; lastEvent = "v2:url" },
+            openSearchKeyword: { keyword in gen2Hits += 1; lastEvent = "v2:search:\(keyword)" }
         )
 
         XCTAssertEqual(openVideoHandle, registry.openVideo)
@@ -120,6 +123,7 @@ final class P0ViewUpdateAndEnvironmentActionTests: XCTestCase {
         XCTAssertEqual(openSeasonHandle, registry.openPgcSeasonRoute)
         XCTAssertEqual(openOwnerHandle, registry.openVideoOwnerRoute)
         XCTAssertEqual(openURLHandle, registry.openAppURL)
+        XCTAssertEqual(openSearchHandle, registry.openSearchKeyword)
 
         let url = URL(string: "https://www.bilibili.com/video/BV1xx411c7mD")!
         openURLHandle(url)
@@ -129,6 +133,10 @@ final class P0ViewUpdateAndEnvironmentActionTests: XCTestCase {
         openOwnerHandle(VideoOwner(mid: 1, name: "UP", face: nil))
         XCTAssertEqual(lastEvent, "v2:owner")
         XCTAssertEqual(gen2Hits, 2)
+
+        openSearchHandle("SwiftUI")
+        XCTAssertEqual(lastEvent, "v2:search:SwiftUI")
+        XCTAssertEqual(gen2Hits, 3)
     }
 
     @MainActor func testNavigationHistoryControllerSkipsNoOpPublishAndDefersScheduleRefresh() async {
