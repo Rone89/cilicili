@@ -17,11 +17,11 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
 
-### 视频详情页切入 Apple HIG 标准内容纯白底体系（方案 A）（2026-12-30，2.3.1 Build 1346 · 本地 `main`）
-- **分支与基线**　在 `main`（接续 `b038738b` / Build `1345`）按用户选定的方案 A 将视频详情页 `VideoDetailTheme` 切换至标准内容纯白底体系，6 项构建配置同步递进至 `2.3.1`（Build `1346`），保持本地未推送。
+### 视频详情页切入 Apple HIG 标准内容纯白底体系（方案 A）（2026-12-30，2.3.1 Build 1346 · 本地 `main`，已安装真机）
+- **分支与基线**　在 `main`（功能提交 `76006b64`，接续 `b038738b` / Build `1345`）按用户选定的方案 A 将视频详情页 `VideoDetailTheme` 切换至标准内容纯白底体系并完成真机安装，6 项构建配置为 `2.3.1`（Build `1346`，纯真机安装不递增构建号），保持本地未推送。
 - **已实现**　调整 `bili/Sources/Features/VideoDetail/VideoDetailView.swift` 中的 `VideoDetailTheme`：`background` 由 `systemGroupedBackground` 改为 `systemBackground`（浅色纯白 / 深色纯黑），`surface` 与 `secondarySurface` 统一为 `secondarySystemBackground`（浅色浅灰 `#F2F2F7` / 深色 `#1C1C1E`），使视频详情页简介区、评论区与动态详情/专栏页完全统一、左右滑切页无缝衔接，同时解决评论区楼中楼预览块在浅色模式下与底色同色的问题。
-- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，改动源码文件 **0 告警 / 0 错误**），`git diff --check` 通过。
-- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器未跑单测；真机 `RCe2027` 当前为 Build `1344`，待按需安装 Build `1346` 实测视频详情页浅/深色观感与简介↔评论左右滑过渡。
+- **已验证（编译与真机安装）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing`（`** TEST BUILD SUCCEEDED **`，改动源码文件 **0 告警 / 0 错误**）与真机 arm64 Release 无签构建（`** BUILD SUCCEEDED **`）均通过，`git diff --check` 通过；产物经 `SKIP_BUILD=1 BUNDLE_ID=nsk-1695.v-team.cn DEVICE_UDID=00008160-001C311028434036 ./Scripts/install_device.sh` 重签校验、无线原位安装并成功拉起于 `RCe2027`（`nsk-1695.v-team.cn` `2.3.1 (1346)`，签名二进制 SHA-256 `238aa06568e7bf69abb9e877b9776dd8c4056aa9d13688bb585f5fdb8f93167e`，同包包含 Build `1345` 纯白底状态卡对齐与 Build `1346` 视频详情页方案 A）。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器未跑单测；待在真机 `RCe2027` 上实测 Build `1346` 视频详情页浅/深色观感与简介↔评论左右滑过渡。
 
 ### 拉齐纯白底页面通用状态卡 HIG 表面语义层级（2026-12-30，2.3.1 Build 1345 · 本地 `main`）
 - **分支与基线**　在 `main`（接续 `origin/main` `7bb8920c` / Build `1344`）按 Apple HIG `color.md` 双底色体系规范完成全应用页面底色核查并拉齐 `BiliContentStateSurface` 在纯白底页面上的表面色层级，6 项构建配置同步递进至 `2.3.1`（Build `1345`），保持本地未推送。
