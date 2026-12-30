@@ -229,24 +229,24 @@ nonisolated enum VideoDetailCoinAccessibilityPolicy {
 nonisolated enum VideoDetailActionStripPalette {
     static func foregroundStyle(
         isSelected: Bool,
-        usesPlain _: Bool,
+        usesPlain: Bool,
         appTintColor: Color
     ) -> AnyShapeStyle {
         if isSelected {
             return AnyShapeStyle(appTintColor)
         }
-        return AnyShapeStyle(.primary)
+        return usesPlain ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
     }
 
     static func buttonTintColor(
         isSelected: Bool,
-        usesPlain _: Bool,
+        usesPlain: Bool,
         appTintColor: Color
     ) -> Color {
         if isSelected {
             return appTintColor
         }
-        return .primary
+        return usesPlain ? .secondary : .primary
     }
 
     static func plainBackgroundColor(
@@ -332,9 +332,9 @@ extension View {
     ) -> some View {
         if usesPlainStyle {
             if isSelected {
-                buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.regular).tint(tint ?? .primary)
+                buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.regular).tint(tint ?? .secondary)
             } else {
-                buttonStyle(VideoDetailPlainGrayCircleButtonStyle()).tint(.primary)
+                buttonStyle(VideoDetailPlainGrayCircleButtonStyle()).tint(tint ?? .secondary)
             }
         } else {
             buttonBorderShape(.circle).controlSize(.regular).biliGlassButtonStyle().tint(tint ?? .primary)
@@ -573,7 +573,7 @@ private struct VideoDetailMoreMenuChromeModifier: ViewModifier {
             content.buttonStyle(.plain)
         } else {
             content.actionStripButtonAppearance(
-                usesPlainStyle: usesPlainStyle, isSelected: false, tint: .primary)
+                usesPlainStyle: usesPlainStyle, isSelected: false, tint: usesPlainStyle ? .secondary : .primary)
         }
     }
 }
@@ -1005,10 +1005,11 @@ struct VideoDetailActionStrip: View, Equatable {
                 Button(action: onOpenDanmakuComposer) {
                     Image("DanmakuCompose")
                         .font(.system(size: Metrics.iconSize, weight: .semibold))
-                        .foregroundStyle(AnyShapeStyle(.primary))
+                        .foregroundStyle(usesPlain ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
                         .frame(width: Metrics.actionLabelSide, height: Metrics.actionLabelSide)
                 }
-                .actionStripButtonAppearance(usesPlainStyle: usesPlain, isSelected: false, tint: .primary)
+                .actionStripButtonAppearance(
+                    usesPlainStyle: usesPlain, isSelected: false, tint: usesPlain ? .secondary : .primary)
                 .contentShape(Rectangle())
                 .frame(width: buttonSide, height: buttonSide)
                 .accessibilityLabel("发弹幕")

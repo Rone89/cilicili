@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1349`，`origin/main` 同步至 Build `1344` `7bb8920c`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1350`，`origin/main` 同步至 Build `1344` `7bb8920c`）
 - **最新已发布版本**：`2.3.1`（Build `1324`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.1
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
+
+### 视频详情页普通样式操作按钮改用方案 3（App Store `.gray()` 浅灰底 + 次级灰图标）（2026-12-30，2.3.1 Build 1350 · 本地 `main`）
+- **分支与基线**　在 `main`（接续 `3753c948` / Build `1349`）按用户指令将视频详情页普通样式未选中按钮图标前景色由 `.label` 调整为次级灰 `.secondaryLabel` / `.secondary`，保留 App Store 同款 `.gray()` 浅灰底（`tertiarySystemFill` `#EEEEEF`），6 项构建配置递进至 `2.3.1`（Build `1350`），保持本地未推送。
+- **已实现**　① `bili/Sources/Features/VideoDetail/VideoDetailActionsNativeCollectionViewCell.swift`：`configureCircleButton` 在未选中态继续使用 `UIButton.Configuration.gray()`，将 `baseForegroundColor` 设为 `usesPlain ? .secondaryLabel : .label`；② `bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`：`VideoDetailActionStripPalette` 与 SwiftUI `actionStripButtonAppearance` 同步在 `usesPlain` 未选中态使用 `.secondary` 图标前景色，保留 `Color(uiColor: .tertiarySystemFill)` 浅灰底；③ `biliTests/AppleHIGPartTwentyOneCraftTests.swift`：同步更新 `buttonTintColor(isSelected: false, usesPlain: true)` 断言为 `Color.secondary`。
+- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，改动行 **0 错误 / 0 新增告警**），`git diff --check` 通过。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器未跑单测；真机 `RCe2027` 当前为 Build `1349`，待按需安装 Build `1350` 实测效果。
 
 ### 视频详情页普通样式操作按钮对齐 App Store 同款 `.gray()` 风格（2026-12-30，2.3.1 Build 1349 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能提交 `0f6a283c`，接续 `0d1c6e28` / Build `1348`）按用户确认的方案 1 将视频详情页普通样式操作按钮（点赞/投币/收藏/转发/更多及宽屏弹幕按钮）对齐 App Store 原生 `.gray()` 浅灰底 + `.label` 主色图标并完成真机安装，6 项构建配置为 `2.3.1`（Build `1349`，纯真机安装不递增构建号），保持本地未推送。

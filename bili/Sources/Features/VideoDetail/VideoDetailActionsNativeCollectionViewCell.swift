@@ -1631,7 +1631,7 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         } else {
             var config = UIButton.Configuration.gray()
             config.image = image
-            config.baseForegroundColor = .label
+            config.baseForegroundColor = usesPlain ? .secondaryLabel : .label
             config.cornerStyle = .capsule
             config.contentInsets = .zero
             button.configuration = config
