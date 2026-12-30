@@ -4,9 +4,9 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1357`，`origin/main` 同步至 Build `1344` `7bb8920c`）
-- **最新已发布版本**：`2.3.1`（Build `1324`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.1
-- **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前版本 `2.3.2`（Build `1358`，`origin/main` 已同步）
+- **最新已发布版本**：`2.3.2`（Build `1358`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.2
+- **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.66 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`dbaebf9ecd7db78060bcd5dcc4bd4cc1be04b1dfb58bd91df0e8ac812346d6c3`）
 - **开发环境与约束**：
   - Xcode `27.1`，共享缓存 `build/DerivedData/Xcode-27`（通过 `python3 Scripts/build-cache.py run -- ...` 持锁复用）
   - 默认本地测试模拟器：`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）；`iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）仅在明确要求测试 Duo 时使用
@@ -15,7 +15,14 @@
 
 ---
 
-## 近期开发与发版记录（v2.0.3 – v2.3.1）
+## 近期开发与发版记录（v2.0.3 – v2.3.2）
+
+### 发布 `v2.3.2`（Build 1358）并推送至 GitHub `main` 与 Release（2026-12-30）
+- **分支、标签与 Release**：`main` 发版提交 `28940949`（标签 `v2.3.2`，累计合入 `v2.3.1` 以来 Build `1325`–`1358` 共 81 次提交），已推送至 `origin/main` 并发布 GitHub Release https://github.com/Rone89/cilicili/releases/tag/v2.3.2。
+- **版本与产物**：6 项构建配置同步升至 `MARKETING_VERSION = 2.3.2`、`CURRENT_PROJECT_VERSION = 1358`；经 `zsh Scripts/build-release-unsigned-ipa.sh`（复用共享 `build/DerivedData/Xcode-27` 缓存）打包并校验 4 份 Release 产物：
+  - `bili-release-unsigned.ipa`（`26.66 MiB`，Bundle ID `com.rayc.cilicili`，SHA-256：`dbaebf9ecd7db78060bcd5dcc4bd4cc1be04b1dfb58bd91df0e8ac812346d6c3`）+ `.sha256`
+  - `cilicili-v2.3.2-source.zip`（`20.48 MiB`，SHA-256：`3627a4e34201206105edd80255e7efe8ea544af55d7a3a0c2bee0bf272ff7d60`）+ `.sha256`
+- **待验证**：GitHub Actions `unsigned-ipa.yml` 将由标签 `v2.3.2` 自动触发云端复验；本地真机 `RCe2027` 现为 Build `1357`（代码与 `v2.3.2` Build `1358` 完全一致，仅版本号差异）。
 
 ### 修复设置页三级及以上页面无法长按返回键唤醒历史菜单（2026-12-30，2.3.1 Build 1357 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能提交 `04173449`，接续 `2f069b37` / Build `1356`）修复设置页三级页面（经 `NavigationLink { ... }` 推入 `NavigationPath` 之上）无法长按返回按钮唤醒历史菜单的问题并完成真机安装，6 项构建配置为 `2.3.1`（Build `1357`，纯真机安装不递增构建号），保持本地未推送。
