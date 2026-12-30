@@ -259,7 +259,6 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
             LibraryStore.defaultHomeRecommendFeedSourcePreference
         var guestModeEnabled = false
         var multiAccountEnabled = true
-        var playbackPlayableFallbackDeadlineExperimentEnabled = PlayableFallbackDeadlineExperiment.defaultIsEnabled
     }
 
     struct WatchLaterMembershipCache {
@@ -459,9 +458,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
             playbackStreamSourcePreference: playbackState.playbackStreamSourcePreference,
             homeRecommendFeedSourcePreference: navigationState.homeRecommendFeedSourcePreference,
             guestModeEnabled: accountState.guestModeEnabled,
-            multiAccountEnabled: accountState.multiAccountEnabled,
-            playbackPlayableFallbackDeadlineExperimentEnabled:
-                overlayState.playbackPlayableFallbackDeadlineExperimentEnabled)
+            multiAccountEnabled: accountState.multiAccountEnabled)
         threadSafeRequestSettingsLock.withLock { $0 = next }
     }
 

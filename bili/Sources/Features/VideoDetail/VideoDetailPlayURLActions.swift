@@ -800,7 +800,6 @@ extension VideoDetailViewModel {
                 message:
                     "historyResumeWarm=\(didWarm ? "hit" : "timeout") mode=background target=\(String(format: "%.2fs", resumeTime)) \(elapsedMs)ms budget=\(budgetMs)ms q\(selectedVariant.quality)"
             )
-            guard ResourceLoadingExperiment.isFeatureEnabled(.resumePacketWarmup) else { return }
             ResourceLoadingDiagnostics.shared.record(
                 didWarm ? .resumeWarmupHit : .resumeWarmupTimeout, durationMilliseconds: elapsedMs,
                 details: ["budget": "\(budgetMs)ms", "quality": "q\(selectedVariant.quality)"])

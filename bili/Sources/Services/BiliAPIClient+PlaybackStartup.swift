@@ -90,14 +90,12 @@ extension BiliAPIClient {
             cachePlatform: snapshot.playbackStreamSourcePreference.cachePlatform, isStartup: true
         ) { [self] in
             try await fetchStartupPlayURLUncached(bvid: bvid, cid: cid, page: page, preferredQuality: preferredQuality,
-                requestLease: requestLease, requestSource: requestSource,
-                fallbackDeadlineExperimentEnabled: snapshot.playbackPlayableFallbackDeadlineExperimentEnabled)
+                requestLease: requestLease, requestSource: requestSource)
         }
         return await applyingConfiguredHistoryAccount(to: data, playbackUserMID: snapshot.currentUserMID)
     }
     private func fetchStartupPlayURLUncached(bvid: String, cid: Int, page: Int? = nil, preferredQuality: Int? = nil,
-        requestLease: StartupPlayURLRequestLease?, requestSource: StartupPlayURLRequestSource,
-        fallbackDeadlineExperimentEnabled: Bool) async throws -> PlayURLData {
+        requestLease: StartupPlayURLRequestLease?, requestSource: StartupPlayURLRequestSource) async throws -> PlayURLData {
         let snapshot = requestSnapshot(purpose: .playback)
         let rawRequestedQuality =
             (preferredQuality ?? snapshot.effectivePreferredVideoQuality) ?? LibraryStore.defaultPreferredVideoQuality
@@ -122,7 +120,7 @@ extension BiliAPIClient {
                 .map(String.init) ?? "-"
             let budget = PlayableFallbackDeadlineExperiment.fullFallbackGraceNanoseconds / 1_000_000
             let msg =
-                "playURLPipeline cid=\(cid) source=\(requestSource.rawValue) target=\(requestedQuality) race=\(raceMs)ms raceQ=\(raceQ) fullFallback=\(fallbackMs) fullFallbackResult=\(fullFallbackStatus) selected=\(selectedQ) outcome=\(outcome) fallbackDeadline=\(fallbackDeadlineExperimentEnabled ? "on" : "off") fallbackDeadlineBudget=\(budget)ms total=\(ms(requestStart, now))ms"
+                "playURLPipeline cid=\(cid) source=\(requestSource.rawValue) target=\(requestedQuality) race=\(raceMs)ms raceQ=\(raceQ) fullFallback=\(fallbackMs) fullFallbackResult=\(fullFallbackStatus) selected=\(selectedQ) outcome=\(outcome) fallbackDeadline=on fallbackDeadlineBudget=\(budget)ms total=\(ms(requestStart, now))ms"
             Task(priority: .utility) { [self] in await recordStartupSchedulerMessage(msg, bvid: bvid) }
         }
         do {
@@ -159,8 +157,7 @@ extension BiliAPIClient {
                     bvid: bvid, cid: cid, qn: requestedQuality, page: page, preferredQuality: requestedQuality)
             }
             let data: PlayURLData
-            if PlayableFallbackDeadlineExperiment.allowsEarlyReturn(
-                isEnabled: fallbackDeadlineExperimentEnabled, hasPlayableFallback: bestStartupData != nil) {
+            if PlayableFallbackDeadlineExperiment.allowsEarlyReturn(hasPlayableFallback: bestStartupData != nil) {
                 guard
                     let completedData = try await PendingTaskDeadline.value(
                         within: PlayableFallbackDeadlineExperiment.fullFallbackGraceNanoseconds,

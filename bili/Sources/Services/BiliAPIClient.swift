@@ -524,7 +524,6 @@ nonisolated final class BiliAPIClient: @unchecked Sendable {
         let playbackCredentialVersion: Int
         let isAccountPurposeEnabled: Bool
         let effectivePreferredVideoQuality: Int?
-        let playbackPlayableFallbackDeadlineExperimentEnabled: Bool
     }
     nonisolated func requestSnapshot(purpose: BiliAccountPurpose = .main) -> RequestSnapshot {
         let settings = libraryStore.threadSafeRequestSettings()
@@ -544,9 +543,7 @@ nonisolated final class BiliAPIClient: @unchecked Sendable {
             playbackCredentialVersion: account.version,
             isAccountPurposeEnabled: account.isPurposeEnabled,
             effectivePreferredVideoQuality: LibraryStore.effectivePreferredVideoQuality(
-                preferred: preferred, cellular: cellular, networkClass: PlaybackEnvironment.current.networkClass),
-            playbackPlayableFallbackDeadlineExperimentEnabled: settings
-                .playbackPlayableFallbackDeadlineExperimentEnabled)
+                preferred: preferred, cellular: cellular, networkClass: PlaybackEnvironment.current.networkClass))
     }
 }
 

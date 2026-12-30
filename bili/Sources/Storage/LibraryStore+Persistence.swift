@@ -317,11 +317,6 @@ extension LibraryStore {
             readBool(Self.resumesPlaybackOnAppReturnEnabledKey, default: false), notifyObjectWillChange: n)
         updateValue(s, \.playerPerformanceOverlayEnabled,
             readBool(Self.playerPerformanceOverlayEnabledKey, default: false), notifyObjectWillChange: n)
-        updateValue(s, \.resourceLoadingResumePacketWarmupEnabled,
-            readBool(Self.resourceLoadingResumePacketWarmupEnabledKey, default: true), notifyObjectWillChange: n)
-        updateValue(s, \.playbackPlayableFallbackDeadlineExperimentEnabled,
-            readBool(Self.playbackPlayableFallbackDeadlineExperimentEnabledKey,
-                default: PlayableFallbackDeadlineExperiment.defaultIsEnabled), notifyObjectWillChange: n)
         updateValue(s, \.videoRotationFrameReportOverlayEnabled,
             readBool(Self.videoRotationFrameReportOverlayEnabledKey, default: false), notifyObjectWillChange: n)
         updateValue(s, \.videoDetailNavigationLatencyDiagnosticsEnabled,

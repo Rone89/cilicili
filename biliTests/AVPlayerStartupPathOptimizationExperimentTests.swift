@@ -68,12 +68,9 @@ final class AVPlayerStartupPathOptimizationExperimentTests: XCTestCase {
                 packageState: VideoStartupPackageWarmupWaitResult.ready.rawValue, leadMilliseconds: 425),
             "relatedStartupPackageWarmup event=consumed target=BVRelatedWarmup result=started package=ready lead=425ms")
     }
-    func testPlayableFallbackDeadlineOnlyAppliesToEnabledPlayableFallback() {
-        XCTAssertFalse(
-            PlayableFallbackDeadlineExperiment.allowsEarlyReturn(isEnabled: false, hasPlayableFallback: true))
-        XCTAssertFalse(
-            PlayableFallbackDeadlineExperiment.allowsEarlyReturn(isEnabled: true, hasPlayableFallback: false))
-        XCTAssertTrue(PlayableFallbackDeadlineExperiment.allowsEarlyReturn(isEnabled: true, hasPlayableFallback: true))
+    func testPlayableFallbackDeadlineAppliesOnlyWhenPlayableFallbackExists() {
+        XCTAssertFalse(PlayableFallbackDeadlineExperiment.allowsEarlyReturn(hasPlayableFallback: false))
+        XCTAssertTrue(PlayableFallbackDeadlineExperiment.allowsEarlyReturn(hasPlayableFallback: true))
     }
     func testPendingTaskDeadlineReturnsFastValueAndTimesOutSlowValue() async throws {
         let fastValue = try await PendingTaskDeadline.value(within: 100_000_000) { 42 }

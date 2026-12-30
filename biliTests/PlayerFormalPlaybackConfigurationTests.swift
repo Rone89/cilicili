@@ -900,13 +900,6 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             AppTypography.Role.dynamicBody.uiFont(contentSizeCategory: .large).pointSize,
             UIFont.preferredFont(forTextStyle: .body).pointSize, accuracy: 0.001)
     }
-    @MainActor func testLibraryStoreDefaultsPlayableFallbackDeadlineExperimentOnAndPersistsToggle() {
-        let defaults = makeUserDefaults()
-        let store = LibraryStore(userDefaults: defaults)
-        XCTAssertTrue(store.playbackPlayableFallbackDeadlineExperimentEnabled)
-        store.setPlaybackPlayableFallbackDeadlineExperimentEnabled(false)
-        XCTAssertFalse(LibraryStore(userDefaults: defaults).playbackPlayableFallbackDeadlineExperimentEnabled)
-    }
     @MainActor func testLibraryStoreRemovesRetiredExperimentPreferences() {
         let defaults = makeUserDefaults()
         let retiredKeys = [
@@ -981,6 +974,8 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             "cc.bili.playback.relatedEarlyPlayURLPrefetchExperimentEnabled.v1",
             "cc.bili.playback.relatedStartupPackageWarmupExperimentEnabled.v1",
             "cc.bili.pullRefresh.unifiedDetailStyleExperimentEnabled.v1",
+            "cc.bili.resourceLoading.resumePacketWarmupExperimentEnabled.v1",
+            "cc.bili.playback.playableFallbackDeadlineExperimentEnabled.v1",
         ]
         for key in retiredKeys { defaults.set(true, forKey: key) }
         _ = LibraryStore(userDefaults: defaults)

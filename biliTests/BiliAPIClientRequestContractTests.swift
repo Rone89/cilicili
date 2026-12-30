@@ -3340,7 +3340,6 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
                 await slowWebpageGate.wait()
                 throw URLError(.timedOut)
             })
-        api.libraryStore.setPlaybackPlayableFallbackDeadlineExperimentEnabled(true)
         let start = CFAbsoluteTimeGetCurrent()
         let data = try await api.fetchStartupPlayURL(
             bvid: bvid, cid: 24_685, preferredQuality: 112, requestSource: StartupPlayURLRequestSource.preload)

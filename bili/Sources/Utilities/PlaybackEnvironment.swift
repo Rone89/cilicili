@@ -721,7 +721,7 @@ nonisolated enum PiliPlusStylePlayURLSelectionExperiment {
         }
         let message = startupSchedulerMessage ?? ""
         if message.contains("fallbackDeadline=on") {
-            return (PlayableFallbackDeadlineExperiment.strategyKey, "取流策略：V18 + 降级限时实验")
+            return (PlayableFallbackDeadlineExperiment.strategyKey, "取流策略：V18 + 降级限时")
         }
         if message.contains("strategy=\(currentStrategyKey)") { return (currentStrategyKey, "取流策略：V18") }
         for item in legacyStrategies where message.contains(item.needle) { return (item.key, item.title) }
@@ -730,15 +730,10 @@ nonisolated enum PiliPlusStylePlayURLSelectionExperiment {
 }
 
 nonisolated enum PlayableFallbackDeadlineExperiment {
-    static let storageKey = "cc.bili.playback.playableFallbackDeadlineExperimentEnabled.v1"
-    static let defaultIsEnabled = true
     static let strategyKey = "piliPlusPlayableFallbackDeadlineV1"
     static let fullFallbackGraceNanoseconds: UInt64 = 280_000_000
-    static func stored(in userDefaults: UserDefaults = .standard) -> Bool {
-        userDefaults.object(forKey: storageKey) as? Bool ?? defaultIsEnabled
-    }
-    static func allowsEarlyReturn(isEnabled: Bool, hasPlayableFallback: Bool) -> Bool {
-        isEnabled && hasPlayableFallback
+    static func allowsEarlyReturn(hasPlayableFallback: Bool) -> Bool {
+        hasPlayableFallback
     }
 }
 

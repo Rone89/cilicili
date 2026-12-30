@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1354`，`origin/main` 同步至 Build `1344` `7bb8920c`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1355`，`origin/main` 同步至 Build `1344` `7bb8920c`）
 - **最新已发布版本**：`2.3.1`（Build `1324`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.1
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
+
+### 转正「断点续播预热」与「可播放降级限时」并清理实验开关（2026-12-30，2.3.1 Build 1355 · 本地 `main`）
+- **分支与基线**　在 `main`（接续 `b7bdafd2` / Build `1354`）按用户确认将自 `v1.0.19`/`v1.0.22` 起长期默认开启运行稳定的「断点续播预热」与「可播放降级限时实验」正式转正固化，移除对应开发者实验开关并将旧持久化键并入退役清理列表，6 项构建配置同步递增至 `2.3.1`（Build `1355`），保持本地未推送。
+- **已实现**　① **断点续播预热转正**（`ResourceRequestScheduling.swift`、`VideoDetailPlayURLActions.swift`、`ResourceCacheManagementView.swift`）：移除 `ResourceLoadingExperiment.Feature.resumePacketWarmup` 与 `isFeatureEnabled`，将后台续播预热等待预算固化为 `normalBudget + 0.10s`（常规 `220ms` / 保守网络 `280ms`）并始终上报续播预热诊断计数；资源加载诊断页状态改为全部五项均已转正并默认启用；② **可播放降级限时转正**（`PlaybackEnvironment.swift`、`BiliAPIClient.swift`、`BiliAPIClient+PlaybackStartup.swift`、`BiliAPIClient+VideoPlayback.swift`）：移除 `PlayableFallbackDeadlineExperiment` 的开关持久化与 `RequestSnapshot` 传递位（同时消除 PGC 回退路径中直接读取 `UserDefaults.standard` 的遗留代码），固化已有可播放流时 `280ms` 完整取流宽限策略，策略标题更新为 `取流策略：V18 + 降级限时`；③ **存储退役与诊断 UI 精简**（`LibraryStore.swift`、`LibraryStore+Keys.swift`、`LibraryStore+Persistence.swift`、`LibraryStore+PlaybackOverlaysAndDetail.swift`、`MineDeveloperDiagnosticsViews.swift`）：移除 `LibraryStore` 对应状态字段、读写方法与「开发者诊断 → 实验开关」中的两个旧开关（顺带清除过时的 `650ms` 文案），将 `cc.bili.resourceLoading.resumePacketWarmupExperimentEnabled.v1` 与 `cc.bili.playback.playableFallbackDeadlineExperimentEnabled.v1` 移入 `LibraryStore.retiredExperimentKeys`；④ **测试同步**（`ResourceLoadingExperimentTests.swift`、`AVPlayerStartupPathOptimizationExperimentTests.swift`、`BiliAPIClientRequestContractTests.swift`、`LibraryStoreObservationIsolationTests.swift`、`PlaybackStartupRequestSchedulingTests.swift`、`PlayerFormalPlaybackConfigurationTests.swift`、`VideoStartupP0OptimizationTests.swift`）：同步更新固化策略断言并在 `testLibraryStoreRemovesRetiredExperimentPreferences` 覆盖两个退役键清理断言。
+- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，全部 20 个改动文件本次改动行 **0 错误 / 0 新增告警**），`git diff --check` 通过。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器未跑单测；待安装真机 `RCe2027` 复核「开发者诊断 → 实验开关」已精简为仅剩「动态评论点击区域可视化」且资源加载诊断显示 5/5 正式启用。
 
 ### 为闪退与内存水位诊断新增默认关闭的「后台静默监控」开关（2026-12-30，2.3.1 Build 1354 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能提交 `e4f52b96`，接续 `f73c91bf` / Build `1353`）按用户要求为「闪退与内存水位诊断」新增默认关闭的「后台静默监控」开关并完成真机安装，6 项构建配置为 `2.3.1`（Build `1354`，纯真机安装不递增构建号），保持本地未推送。

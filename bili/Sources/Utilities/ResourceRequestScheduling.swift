@@ -96,18 +96,10 @@ nonisolated enum RelatedPlaybackPrefetchPolicy {
 }
 
 nonisolated enum ResourceLoadingExperiment {
-    enum Feature: CaseIterable {
-        case resumePacketWarmup
-        var storageKey: String { "cc.bili.resourceLoading.resumePacketWarmupExperimentEnabled.v1" }
-    }
     static let firstScreenPriorityWindow: TimeInterval = 0.95
     static let resumePacketWarmupAdditionalWait: TimeInterval = 0.10
-    static func isFeatureEnabled(_ feature: Feature, in userDefaults: UserDefaults = .standard) -> Bool {
-        userDefaults.object(forKey: feature.storageKey) as? Bool ?? true
-    }
-    static func resumeWarmupWait(normalBudget: TimeInterval, userDefaults: UserDefaults = .standard) -> TimeInterval {
-        isFeatureEnabled(.resumePacketWarmup, in: userDefaults)
-            ? normalBudget + resumePacketWarmupAdditionalWait : normalBudget
+    static func resumeWarmupWait(normalBudget: TimeInterval) -> TimeInterval {
+        normalBudget + resumePacketWarmupAdditionalWait
     }
 }
 

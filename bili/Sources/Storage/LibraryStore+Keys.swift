@@ -70,9 +70,6 @@ extension LibraryStore {
     static let backgroundPlaybackEnabledKey = "cc.bili.playback.backgroundPlaybackEnabled.v1"
     static let resumesPlaybackOnAppReturnEnabledKey = "cc.bili.playback.resumesPlaybackOnAppReturnEnabled.v1"
     nonisolated static let playerPerformanceOverlayEnabledKey = "cc.bili.playback.performanceOverlayEnabled.v1"
-    static let resourceLoadingResumePacketWarmupEnabledKey =
-        ResourceLoadingExperiment.Feature.resumePacketWarmup.storageKey
-    static let playbackPlayableFallbackDeadlineExperimentEnabledKey = PlayableFallbackDeadlineExperiment.storageKey
     static let videoRotationFrameReportOverlayEnabledKey = "cc.bili.playback.rotationFrameReportOverlayEnabled.v1"
     static let videoDetailNavigationLatencyDiagnosticsEnabledKey =
         "cc.bili.videoDetail.navigationLatencyDiagnosticsEnabled.v1"
@@ -270,6 +267,8 @@ extension LibraryStore {
         "cc.bili.dailyPicks.reminderEnabled.v1",
         "cc.bili.dailyPicks.reminderHour.v1",
         "cc.bili.dailyPicks.reminderMinute.v1",
+        "cc.bili.resourceLoading.resumePacketWarmupExperimentEnabled.v1",
+        "cc.bili.playback.playableFallbackDeadlineExperimentEnabled.v1",
         CommentInteractionSettings.limitsSheetMaxHeightKey,
     ]
 

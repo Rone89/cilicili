@@ -370,7 +370,7 @@ struct ResourceLoadingDiagnosticsView: View {
             } header: {
                 Text("功能状态")
             } footer: {
-                Text("前四项为正式功能；断点续播预热仍可独立调整。")
+                Text("全部五项均已转正并默认启用。")
             }
             Section("首屏资源优先") {
                 LabeledContent("首屏优先窗口", value: snapshot.firstScreenWindowCount.formatted())
@@ -455,7 +455,7 @@ struct ResourceLoadingDiagnosticsView: View {
     private var featureStates: [(String, Bool)] {
         [
             ("首屏资源优先", true), ("屏幕图片提权", true), ("重复接口合并", true), ("动态页快速恢复", true),
-            ("断点续播预热", libraryStore.resourceLoadingResumePacketWarmupEnabled),
+            ("断点续播预热", true),
         ]
     }
     private func reload() { snapshot = ResourceLoadingDiagnostics.shared.snapshot() }

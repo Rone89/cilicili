@@ -352,8 +352,7 @@ extension BiliAPIClient {
                     let requestUserAgent = userAgent(for: streamSource)
                     let response: BiliResponse<PgcPlayURLResult>
                     if let bestFallbackData,
-                        PlayableFallbackDeadlineExperiment.allowsEarlyReturn(
-                            isEnabled: PlayableFallbackDeadlineExperiment.stored(), hasPlayableFallback: true)
+                        PlayableFallbackDeadlineExperiment.allowsEarlyReturn(hasPlayableFallback: true)
                     {
                         if let boundedResponse = try await PendingTaskDeadline.value(
                             within: PlayableFallbackDeadlineExperiment.fullFallbackGraceNanoseconds,

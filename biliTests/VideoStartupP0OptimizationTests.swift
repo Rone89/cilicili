@@ -330,14 +330,10 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadDelayNanoseconds(for: cellEnv), 200_000_000)
     }
 
-    func testPlayableFallbackDeadlineExperimentDefaultsEnabledAndRespectsOverride() {
-        XCTAssertTrue(PlayableFallbackDeadlineExperiment.defaultIsEnabled)
-        let suiteName = "PlayableFallbackDeadlineTest-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        XCTAssertTrue(PlayableFallbackDeadlineExperiment.stored(in: defaults))
-        defaults.set(false, forKey: PlayableFallbackDeadlineExperiment.storageKey)
-        XCTAssertFalse(PlayableFallbackDeadlineExperiment.stored(in: defaults))
+    func testPlayableFallbackDeadlineIsGraduatedFormalPolicy() {
+        XCTAssertEqual(PlayableFallbackDeadlineExperiment.fullFallbackGraceNanoseconds, 280_000_000)
+        XCTAssertTrue(PlayableFallbackDeadlineExperiment.allowsEarlyReturn(hasPlayableFallback: true))
+        XCTAssertFalse(PlayableFallbackDeadlineExperiment.allowsEarlyReturn(hasPlayableFallback: false))
     }
 
     func testHomePaginationChecksEveryItemInTheActualPrefetchWindow() {

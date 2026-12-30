@@ -19,8 +19,6 @@ import Observation
     var backgroundPlaybackEnabled = false
     var resumesPlaybackOnAppReturnEnabled = false
     var playerPerformanceOverlayEnabled = false
-    var resourceLoadingResumePacketWarmupEnabled = true
-    var playbackPlayableFallbackDeadlineExperimentEnabled = PlayableFallbackDeadlineExperiment.defaultIsEnabled
     var videoRotationFrameReportOverlayEnabled = false
     var videoDetailNavigationLatencyDiagnosticsEnabled = false
     var playerControlEdgeScrimEnabled = true
@@ -68,10 +66,6 @@ extension LibraryStore {
     var backgroundPlaybackEnabled: Bool { overlayState.backgroundPlaybackEnabled }
     var resumesPlaybackOnAppReturnEnabled: Bool { overlayState.resumesPlaybackOnAppReturnEnabled }
     var playerPerformanceOverlayEnabled: Bool { overlayState.playerPerformanceOverlayEnabled }
-    var resourceLoadingResumePacketWarmupEnabled: Bool { overlayState.resourceLoadingResumePacketWarmupEnabled }
-    var playbackPlayableFallbackDeadlineExperimentEnabled: Bool {
-        overlayState.playbackPlayableFallbackDeadlineExperimentEnabled
-    }
     var videoRotationFrameReportOverlayEnabled: Bool { overlayState.videoRotationFrameReportOverlayEnabled }
     var videoDetailNavigationLatencyDiagnosticsEnabled: Bool {
         overlayState.videoDetailNavigationLatencyDiagnosticsEnabled
@@ -220,16 +214,6 @@ extension LibraryStore {
         if !isEnabled, userDefaults === UserDefaults.standard {
             PlaybackHitchMonitor.shared.stopIfMonitoringDisabled(userDefaults: userDefaults)
         }
-    }
-    func setResourceLoadingResumePacketWarmupEnabled(_ isEnabled: Bool) {
-        store(
-            overlayState, \.resourceLoadingResumePacketWarmupEnabled, isEnabled,
-            key: Self.resourceLoadingResumePacketWarmupEnabledKey)
-    }
-    func setPlaybackPlayableFallbackDeadlineExperimentEnabled(_ isEnabled: Bool) {
-        store(
-            overlayState, \.playbackPlayableFallbackDeadlineExperimentEnabled, isEnabled,
-            key: Self.playbackPlayableFallbackDeadlineExperimentEnabledKey, syncsRequestSettings: true)
     }
     func setVideoRotationFrameReportOverlayEnabled(_ isEnabled: Bool) {
         store(

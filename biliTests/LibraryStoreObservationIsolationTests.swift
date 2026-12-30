@@ -212,7 +212,6 @@ final class LibraryStoreObservationIsolationTests: XCTestCase {
         store.setPlaybackStreamSourcePreference(.web)
         store.setHomeRecommendFeedSourcePreference(.web)
         store.setGuestModeEnabled(true)
-        store.setPlaybackPlayableFallbackDeadlineExperimentEnabled(!PlayableFallbackDeadlineExperiment.defaultIsEnabled)
         store.setDanmakuEnabled(false)
         store.setSponsorBlockEnabled(false)
         store.setShowsHotSearches(false)
@@ -220,7 +219,6 @@ final class LibraryStoreObservationIsolationTests: XCTestCase {
         store.addBlockedCommentKeyword("剧透")
         store.blockHomeRecommendationUP(mid: 12345, name: "TestUP")
 
-        let expectedFallback = !PlayableFallbackDeadlineExperiment.defaultIsEnabled
         let liveSettings = store.threadSafeRequestSettings()
         XCTAssertEqual(liveSettings.preferredVideoQuality, 80)
         XCTAssertEqual(liveSettings.cellularPreferredVideoQuality, 32)
@@ -230,7 +228,6 @@ final class LibraryStoreObservationIsolationTests: XCTestCase {
         XCTAssertEqual(liveSettings.homeRecommendFeedSourcePreference, .web)
         XCTAssertTrue(liveSettings.guestModeEnabled)
         XCTAssertTrue(liveSettings.multiAccountEnabled)
-        XCTAssertEqual(liveSettings.playbackPlayableFallbackDeadlineExperimentEnabled, expectedFallback)
 
         let reloaded = LibraryStore(userDefaults: defaults)
         XCTAssertEqual(reloaded.appearanceMode, .dark)
@@ -252,7 +249,6 @@ final class LibraryStoreObservationIsolationTests: XCTestCase {
         XCTAssertEqual(reloadedSettings.homeRecommendFeedSourcePreference, .web)
         XCTAssertTrue(reloadedSettings.guestModeEnabled)
         XCTAssertTrue(reloadedSettings.multiAccountEnabled)
-        XCTAssertEqual(reloadedSettings.playbackPlayableFallbackDeadlineExperimentEnabled, expectedFallback)
 
         let receiver = LibraryStore(userDefaults: defaults)
         let appearanceChanges = ChangeCounter()

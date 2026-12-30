@@ -4,16 +4,9 @@ import XCTest
 @testable import bili
 
 final class ResourceLoadingExperimentTests: XCTestCase {
-    func testRemainingExperimentsCanBeDisabledIndividually() {
-        let defaults = makeUserDefaults()
-        XCTAssertEqual(
-            ResourceLoadingExperiment.resumeWarmupWait(normalBudget: 0.12, userDefaults: defaults), 0.22,
-            accuracy: 0.001)
-        defaults.set(false, forKey: ResourceLoadingExperiment.Feature.resumePacketWarmup.storageKey)
-        XCTAssertFalse(ResourceLoadingExperiment.isFeatureEnabled(.resumePacketWarmup, in: defaults))
-        XCTAssertEqual(
-            ResourceLoadingExperiment.resumeWarmupWait(normalBudget: 0.12, userDefaults: defaults), 0.12,
-            accuracy: 0.001)
+    func testResumePacketWarmupBudgetIsAlwaysApplied() {
+        XCTAssertEqual(ResourceLoadingExperiment.resumeWarmupWait(normalBudget: 0.12), 0.22, accuracy: 0.001)
+        XCTAssertEqual(ResourceLoadingExperiment.resumeWarmupWait(normalBudget: 0.18), 0.28, accuracy: 0.001)
     }
     func testReadRequestCoalescerSharesOneConcurrentOperation() async throws {
         let coalescer = BiliReadRequestCoalescer()

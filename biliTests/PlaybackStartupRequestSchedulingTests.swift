@@ -326,7 +326,7 @@ final class PlaybackStartupRequestSchedulingTests: XCTestCase {
                 "strategy=\(PiliPlusStylePlayURLSelectionExperiment.currentStrategyKey) fallbackDeadline=on",
             isEnabled: true)
         XCTAssertEqual(fallbackDeadlineStrategy.key, PlayableFallbackDeadlineExperiment.strategyKey)
-        XCTAssertEqual(fallbackDeadlineStrategy.title, "取流策略：V18 + 降级限时实验")
+        XCTAssertEqual(fallbackDeadlineStrategy.title, "取流策略：V18 + 降级限时")
     }
     @MainActor func testPiliPlusWebpageHedgeDiagnosticIncludesCancellationPhase() {
         let message = BiliAPIClient.piliPlusWebpageHedgeDiagnosticMessage(

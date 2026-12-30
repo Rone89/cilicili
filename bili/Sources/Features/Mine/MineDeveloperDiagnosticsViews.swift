@@ -69,14 +69,6 @@ struct MineDeveloperDiagnosticsView: View {
                     "动态评论点击区域可视化", info: "用半透明色块标示动态详情和评论弹窗中的回复与独立操作区域。",
                     get: { libraryStore.dynamicCommentHitAreaVisualizationExperimentEnabled },
                     set: { libraryStore.setDynamicCommentHitAreaVisualizationExperimentEnabled($0) })
-                MineSettingsToggle(
-                    "断点续播预热", info: "从上次进度继续播放时，提前准备目标片段。",
-                    get: { libraryStore.resourceLoadingResumePacketWarmupEnabled },
-                    set: { libraryStore.setResourceLoadingResumePacketWarmupEnabled($0) })
-                MineSettingsToggle(
-                    "可播放降级限时实验", info: "已有可播放低档位后，完整取流最多再等待 650ms。",
-                    get: { libraryStore.playbackPlayableFallbackDeadlineExperimentEnabled },
-                    set: { libraryStore.setPlaybackPlayableFallbackDeadlineExperimentEnabled($0) })
             }
             Section("缓存与资源") {
                 NavigationLink {
