@@ -29,7 +29,7 @@ struct VideoDetailTagsFlowLayout: Equatable {
     static let horizontalSpacing: CGFloat = 8
     static let verticalSpacing: CGFloat = 8
     static let horizontalPadding: CGFloat = 10
-    static let verticalPadding: CGFloat = 5
+    static let verticalPadding: CGFloat = 6
     static let iconSpacing: CGFloat = 4
 
     static func iconSystemName(for tag: VideoTag) -> String? {
@@ -80,7 +80,12 @@ struct VideoDetailTagsFlowLayout: Equatable {
             guard !title.isEmpty else { continue }
             let iconName = iconSystemName(for: tag)
             let iconWidth = iconName != nil ? (iconBoxSize + iconSpacing) : 0
-            let measuredTextWidth = ceil((title as NSString).size(withAttributes: textAttributes).width)
+            let measuredRect = (title as NSString).boundingRect(
+                with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: textAttributes,
+                context: nil)
+            let measuredTextWidth = ceil(measuredRect.width) + 1
             let rawChipWidth = horizontalPadding * 2 + iconWidth + measuredTextWidth
             let chipWidth = min(maxRowWidth, max(rawChipWidth, horizontalPadding * 2))
 
@@ -488,6 +493,13 @@ struct VideoDetailExpandedContentLayout {
         }
     }
 
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard !isHidden, alpha > 0.01, isUserInteractionEnabled else { return false }
+        let expandX = VideoDetailTagsFlowLayoutCalculator.horizontalSpacing * 0.5
+        let expandY = VideoDetailTagsFlowLayoutCalculator.verticalSpacing * 0.5
+        return bounds.insetBy(dx: -expandX, dy: -expandY).contains(point)
+    }
+
     func configure(
         chip: VideoDetailTagChipLayout,
         font: UIFont,
@@ -542,6 +554,28 @@ struct VideoDetailExpandedContentLayout {
         guard let tag = chipLayout?.tag else { return }
         Haptics.light()
         onTapTag?(tag)
+    }
+
+    private func capsuleTargetedPreview() -> UITargetedPreview? {
+        guard !bounds.isEmpty else { return nil }
+        let parameters = UIPreviewParameters()
+        parameters.backgroundColor = .clear
+        parameters.visiblePath = UIBezierPath(roundedRect: bounds, cornerRadius: bounds.height * 0.5)
+        return UITargetedPreview(view: self, parameters: parameters)
+    }
+
+    override func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration
+    ) -> UITargetedPreview? {
+        capsuleTargetedPreview()
+    }
+
+    override func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration
+    ) -> UITargetedPreview? {
+        capsuleTargetedPreview()
     }
 
     override func contextMenuInteraction(
@@ -624,6 +658,7 @@ struct VideoDetailExpandedContentLayout {
         currentLayout = layout
         isHidden = false
 
+        let previousButtonCount = chipButtons.count
         while chipButtons.count < layout.chips.count {
             let button = VideoDetailTagChipButton()
             addSubview(button)
@@ -633,8 +668,16 @@ struct VideoDetailExpandedContentLayout {
         for (index, button) in chipButtons.enumerated() {
             if index < layout.chips.count {
                 let chip = layout.chips[index]
+                let wasButtonHidden = button.isHidden || index >= previousButtonCount
                 button.isHidden = false
-                button.frame = chip.frame
+                if wasButtonHidden || button.frame.isEmpty {
+                    UIView.performWithoutAnimation {
+                        button.frame = chip.frame
+                        button.layoutIfNeeded()
+                    }
+                } else {
+                    button.frame = chip.frame
+                }
                 button.configure(
                     chip: chip,
                     font: layout.font,
@@ -878,11 +921,28 @@ struct VideoDetailExpandedContentLayout {
                 descriptionLabel.preferredMaxLayoutWidth = layout.contentWidth
                 descriptionLabel.onLinkTap = { [weak self] url in self?.onURLTap?(url) }
             }
+            let tagsFlowWasHiddenOrEmpty = tagsFlowView.isHidden || tagsFlowView.frame.isEmpty
             tagsFlowView.configure(
                 layout: layout.showsTags ? layout.tagsLayout : nil,
                 appThemeTintColor: appThemeTintColor,
                 onURLTap: { [weak self] url in self?.onURLTap?(url) },
                 onTagSearch: { [weak self] keyword in self?.onTagSearch?(keyword) })
+            if layout.showsTags, let tagsLayout = layout.tagsLayout, tagsFlowWasHiddenOrEmpty {
+                let expandedTop = layout.headerHeight + VideoDetailNativeInfoLayoutCalculator.headerExpandedSpacing
+                let localTagsY = max(layout.tagsY - expandedTop, 0)
+                UIView.performWithoutAnimation {
+                    if expandedContainerView.frame.width < 1 {
+                        let expandedHeight = max(
+                            layout.totalHeight - VideoDetailNativeInfoLayoutCalculator.bottomSpacingBridge - expandedTop,
+                            0)
+                        expandedContainerView.frame = CGRect(
+                            x: layout.inset, y: expandedTop, width: layout.contentWidth, height: expandedHeight)
+                    }
+                    tagsFlowView.frame = CGRect(
+                        x: 0, y: localTagsY, width: layout.contentWidth, height: tagsLayout.totalHeight)
+                    tagsFlowView.layoutIfNeeded()
+                }
+            }
         } else {
             descriptionLabel.onLinkTap = nil
             tagsFlowView.configure(
@@ -1125,11 +1185,19 @@ struct VideoDetailNativeExpandedDescriptionLayout {
             descriptionLabel.onLinkTap = nil
         }
 
+        let tagsFlowWasHiddenOrEmpty = tagsFlowView.isHidden || tagsFlowView.frame.isEmpty
         tagsFlowView.configure(
             layout: layout.showsTags ? layout.tagsLayout : nil,
             appThemeTintColor: appThemeTintColor,
             onURLTap: { [weak self] url in self?.onURLTap?(url) },
             onTagSearch: { [weak self] keyword in self?.onTagSearch?(keyword) })
+        if layout.showsTags, let tagsLayout = layout.tagsLayout, tagsFlowWasHiddenOrEmpty {
+            UIView.performWithoutAnimation {
+                tagsFlowView.frame = CGRect(
+                    x: layout.inset, y: layout.tagsY, width: layout.contentWidth, height: tagsLayout.totalHeight)
+                tagsFlowView.layoutIfNeeded()
+            }
+        }
         setNeedsLayout()
     }
 

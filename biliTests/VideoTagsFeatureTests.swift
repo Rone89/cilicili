@@ -49,19 +49,43 @@ final class VideoTagsFeatureTests: XCTestCase {
         XCTAssertEqual(tags[3].copyableTitle, "发现")
     }
 
+    func testVideoTagNormalizesEmptyAndZeroMusicIDToNil() throws {
+        let json = """
+        [
+          {"tag_id": 1, "tag_name": "发现《A》", "tag_type": "bgm", "music_id": "0"},
+          {"tag_id": 2, "tag_name": "发现《B》", "tag_type": "bgm", "music_id": ""},
+          {"tag_id": 3, "tag_name": "发现《C》", "tag_type": "bgm", "music_id": "   "},
+          {"tag_id": 4, "tag_name": "发现《D》", "tag_type": "bgm", "music_id": "MA99999"}
+        ]
+        """
+        let tags = try JSONDecoder.bili.decode([VideoTag].self, from: Data(json.utf8))
+        XCTAssertEqual(tags.count, 4)
+        XCTAssertNil(tags[0].musicID)
+        XCTAssertNil(tags[1].musicID)
+        XCTAssertNil(tags[2].musicID)
+        XCTAssertEqual(tags[3].musicID, "MA99999")
+
+        XCTAssertNil(VideoTag(tagName: "发现《X》", tagType: "bgm", musicID: "0").musicID)
+        XCTAssertNil(VideoTag(tagName: "发现《Y》", tagType: "bgm", musicID: "  ").musicID)
+        XCTAssertEqual(VideoTag(tagName: "发现《Z》", tagType: "bgm", musicID: " MA888 ").musicID, "MA888")
+    }
+
     func testVideoTagSafeJumpHTTPURLAllowsOnlyValidHTTPAndHTTPS() {
         let allowed = [
-            "https://www.bilibili.com/blackboard/activity.html",
-            "http://example.com/path?a=1",
+            ("https://www.bilibili.com/blackboard/activity.html", "https://www.bilibili.com/blackboard/activity.html"),
+            ("http://example.com/path?a=1", "http://example.com/path?a=1"),
+            ("//www.bilibili.com/blackboard/activity.html", "https://www.bilibili.com/blackboard/activity.html"),
         ]
-        for raw in allowed {
+        for (raw, expected) in allowed {
             let tag = VideoTag(tagName: "活动", jumpURL: raw)
-            XCTAssertNotNil(tag.safeJumpHTTPURL, "Expected valid HTTP(S) URL for \(raw)")
+            XCTAssertEqual(tag.safeJumpHTTPURL?.absoluteString, expected, "Unexpected safeJumpHTTPURL for \(raw)")
         }
 
         let rejected = [
             "",
             "   ",
+            "//",
+            "///evil.com/path",
             "bilibili://music/12345",
             "bilibili://topic/67890",
             "javascript:alert(1)",
@@ -225,7 +249,31 @@ final class VideoTagsFeatureTests: XCTestCase {
         XCTAssertTrue(MineSearchCatalog.search("BGM").contains { $0.id == "detail-comment-settings" })
     }
 
-    // MARK: - SearchKeywordRoute
+    @MainActor func testTagsFlowLayoutVerticalPaddingAndCJKEmojiSafetyMargin() {
+        XCTAssertEqual(VideoDetailTagsFlowLayoutCalculator.verticalPadding, 6)
+
+        let title = "音乐分享🎵Swift开发"
+        let tag = VideoTag(tagID: 10, tagName: title)
+        let contentWidth: CGFloat = 360
+        let layout = VideoDetailTagsFlowLayoutCalculator.measure(
+            tags: [tag], contentWidth: contentWidth, contentSizeCategory: .large)
+        XCTAssertEqual(layout.chips.count, 1)
+
+        let measuredRect = (title as NSString).boundingRect(
+            with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: layout.font],
+            context: nil)
+        let expectedWidth =
+            VideoDetailTagsFlowLayoutCalculator.horizontalPadding * 2 + ceil(measuredRect.width) + 1
+        let expectedHeight =
+            ceil(layout.font.lineHeight) + VideoDetailTagsFlowLayoutCalculator.verticalPadding * 2
+        XCTAssertEqual(layout.chips[0].frame.width, expectedWidth, accuracy: 0.01)
+        XCTAssertEqual(layout.chips[0].frame.height, expectedHeight, accuracy: 0.01)
+        XCTAssertLessThanOrEqual(layout.chips[0].frame.width, contentWidth + 0.01)
+    }
+
+    // MARK: - SearchKeywordRoute & Search History Recording
 
     @MainActor func testSearchKeywordRouteDefaultsToVideoScopeAndIsHashable() {
         let routeA = SearchKeywordRoute(keyword: "SwiftUI")
@@ -238,4 +286,27 @@ final class VideoTagsFeatureTests: XCTestCase {
         let set: Set<SearchKeywordRoute> = [routeA, routeB, routeC]
         XCTAssertEqual(set.count, 2)
     }
+
+    @MainActor func testSearchViewModelRecordsHistoryFlag() async {
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let viewModel = SearchViewModel(api: MockSearchAPI(), historyDefaults: defaults)
+        await viewModel.search("标签直达关键词", recordsHistory: false)
+        XCTAssertTrue(viewModel.searchHistory.isEmpty)
+
+        await viewModel.search("手动输入关键词")
+        XCTAssertEqual(viewModel.searchHistory, ["手动输入关键词"])
+    }
+}
+
+private struct MockSearchAPI: SearchAPIProviding {
+    func fetchHotSearch() async throws -> [HotSearchItem] { [] }
+    func fetchSearchSuggest(term: String) async throws -> [SearchSuggestItem] { [] }
+    func searchVideos(keyword: String, page: Int, order: String?) async throws -> [VideoItem] { [] }
+    func searchLiveRooms(keyword: String, page: Int) async throws -> [SearchLiveRoomItem] { [] }
+    func searchUsers(keyword: String, page: Int) async throws -> [SearchUserItem] { [] }
+    func searchBangumi(keyword: String, page: Int) async throws -> [SearchMediaItem] { [] }
+    func searchMovies(keyword: String, page: Int) async throws -> [SearchMediaItem] { [] }
+    func searchArticles(keyword: String, page: Int) async throws -> [SearchArticleItem] { [] }
 }

@@ -187,10 +187,10 @@ extension BiliAPIClient: SearchAPIProviding {}
         query = ""
         resetSearchState(clearSuggestions: true)
     }
-    func search(_ keyword: String? = nil) async {
+    func search(_ keyword: String? = nil, recordsHistory: Bool = true) async {
         let term = (keyword ?? query).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return }
-        recordSearchHistory(term)
+        if recordsHistory { recordSearchHistory(term) }
         debouncer.cancel()
         invalidateSearchRequests()
         let token = loadAdmission.supersedeAndAdmit(.initial)

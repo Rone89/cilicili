@@ -394,7 +394,7 @@ extension View {
             }
         }.navigationDestination(for: SearchKeywordRoute.self) { route in
             DuoInnerFullscreenDestinationWrapper {
-                SearchKeywordDestinationView(route: route).navigationHistoryTitle(route.keyword).toolbar(
+                SearchKeywordDestinationView(route: route).toolbar(
                     .visible, for: .navigationBar
                 ).toolbarColorScheme(navigationBarColorScheme, for: .navigationBar)
             }

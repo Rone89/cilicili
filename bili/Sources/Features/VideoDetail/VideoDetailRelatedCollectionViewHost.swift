@@ -195,6 +195,7 @@ import UIKit
         private var lastNativeInfoVideoIdentity = ""
         private var lastInfoContentSizeCategory: UIContentSizeCategory?
         private var pendingDeferredInfoLayoutRefresh = false
+        private var pendingDeferredSummarySnapshotRefresh = false
         private var cachedNativeInfoLayout: VideoDetailNativeInfoMeasuredLayout?
         private var cachedNativeActionsLayout: VideoDetailNativeActionsLayout?
         private var cachedNativeExpandedDescriptionLayout: VideoDetailNativeExpandedDescriptionLayout?
@@ -508,9 +509,19 @@ import UIKit
         }
 
         private func flushDeferredInfoLayoutRefreshIfNeeded(in collectionView: UICollectionView) {
-            guard pendingDeferredInfoLayoutRefresh, !collectionView.isTracking, !collectionView.isDecelerating
+            guard pendingDeferredInfoLayoutRefresh || pendingDeferredSummarySnapshotRefresh,
+                !collectionView.isTracking, !collectionView.isDecelerating
             else { return }
+            let needsSnapshotRefresh = pendingDeferredSummarySnapshotRefresh
+            pendingDeferredSummarySnapshotRefresh = false
             pendingDeferredInfoLayoutRefresh = false
+            if needsSnapshotRefresh {
+                refreshSnapshot(reloadAll: false)
+                UIView.performWithoutAnimation {
+                    collectionView.layoutIfNeeded()
+                }
+                return
+            }
             if UIAccessibility.isReduceMotionEnabled {
                 UIView.performWithoutAnimation {
                     collectionView.collectionViewLayout.invalidateLayout()
@@ -562,6 +573,7 @@ import UIKit
             }
             if previousHasExpandedDesc != currentHasExpandedDesc {
                 if collectionView.isTracking || collectionView.isDecelerating {
+                    pendingDeferredSummarySnapshotRefresh = true
                     pendingDeferredInfoLayoutRefresh = true
                 } else {
                     refreshSnapshot(reloadAll: false)
@@ -1062,6 +1074,7 @@ import UIKit
             lastConfiguredSummarySignatures.removeAll()
             lastInfoContentSizeCategory = nil
             pendingDeferredInfoLayoutRefresh = false
+            pendingDeferredSummarySnapshotRefresh = false
             nativeActionsStateController.onStateChanged = nil
             nativeActionsStateController.resetForVideoChange()
             nativeActionsStateController = VideoDetailNativeActionsStateController()
@@ -1407,6 +1420,7 @@ import UIKit
                 cachedNativeActionsLayout = nil
                 cachedNativeCompactEntryLayouts.removeAll()
                 pendingDeferredInfoLayoutRefresh = false
+                pendingDeferredSummarySnapshotRefresh = false
             }
             _ = recomputeNativeInfoLayout(forWidth: collectionView.bounds.width)
             _ = recomputeNativeActionsLayout(forWidth: collectionView.bounds.width)

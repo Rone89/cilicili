@@ -200,18 +200,32 @@ extension BiliAPIClient {
         try response.checkCode()
         return response.payload ?? []
     }
-    func fetchVideoTags(bvid: String, cid: Int64? = nil) async -> [VideoTag] {
-        guard let normalizedBVID = bvid.trimmedNil, !Task.isCancelled else { return [] }
-        var query = ["bvid": normalizedBVID]
+    func fetchVideoTags(videoID: String, cid: Int64? = nil) async -> [VideoTag]? {
+        guard let normalizedID = videoID.trimmedNil, !Task.isCancelled else { return nil }
+        let idParam: (key: String, value: String)
+        if normalizedID.allSatisfy({ $0.isASCII && $0.isNumber }) {
+            guard let aid = Int(normalizedID), aid > 0 else { return nil }
+            idParam = BiliVideoID.webViewIdentifierQueryItem(for: "av\(aid)")
+        } else {
+            idParam = BiliVideoID.webViewIdentifierQueryItem(for: normalizedID)
+        }
+        guard let paramValue = idParam.value.trimmedNil else { return nil }
+        if idParam.key == "bvid" {
+            let lower = paramValue.lowercased()
+            guard !lower.hasPrefix("av"), !lower.hasPrefix("ep"), !lower.hasPrefix("ss") else { return nil }
+        }
+        var query = [idParam.key: paramValue]
         if let cid, cid > 0 { query["cid"] = String(cid) }
+        let refererID = idParam.key == "aid" ? "av\(paramValue)" : paramValue
         do {
             let context = await videoContentRequestContext()
             let response: BiliResponse<[VideoTag]> = try await get(
                 base: baseURL, path: "/x/web-interface/view/detail/tag", query: query,
-                referer: "https://www.bilibili.com/video/\(normalizedBVID)", userAgent: Self.webUserAgent,
+                referer: "https://www.bilibili.com/video/\(refererID)", userAgent: Self.webUserAgent,
                 cookieHeader: context.cookieHeader, cachePolicy: .useProtocolCachePolicy,
                 responseCachePolicy: .detail)
-            guard !Task.isCancelled, response.code == 0, let rawTags = response.data else { return [] }
+            guard !Task.isCancelled, response.code == 0 else { return nil }
+            let rawTags = response.data ?? []
             var seenKeys = Set<String>()
             var result: [VideoTag] = []
             result.reserveCapacity(rawTags.count)
@@ -230,11 +244,14 @@ extension BiliAPIClient {
         } catch {
             if !Task.isCancelled {
                 Self.videoTagsLogger.debug(
-                    "fetchVideoTags failed bvid=\(normalizedBVID, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
+                    "fetchVideoTags failed id=\(normalizedID, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
                 )
             }
-            return []
+            return nil
         }
+    }
+    func fetchVideoTags(bvid: String, cid: Int64? = nil) async -> [VideoTag]? {
+        await fetchVideoTags(videoID: bvid, cid: cid)
     }
     func fetchVideoShot(bvid: String, cid: Int) async throws -> VideoShotMetadata {
         let normalizedBVID = BiliVideoID.canonicalPlayableID(bvid)

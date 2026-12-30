@@ -917,8 +917,15 @@ extension VideoDetailViewModel {
         cancelBackgroundTasks()
         recordAutoPlayVisitedKey(for: video)
         if playbackOptions.recordsPlaybackHistory { libraryStore.recordSessionWatchedVideo(bvid: video.bvid) }
+        let previousTagsIdentity = currentTagsLoadIdentity
         detail = video
         selectedCID = video.pages?.first?.cid ?? video.cid
+        let tagsIdentityChanged = previousTagsIdentity != currentTagsLoadIdentity
+        if tagsIdentityChanged {
+            cancelTagsLoadTask()
+            tagsLoadIdentity = nil
+            videoTags = []
+        }
         hasResolvedDetailMetadata = true
         manuallySelectedPageCID = nil
         didResolveCloudHistoryResume = true
@@ -935,6 +942,9 @@ extension VideoDetailViewModel {
         syncRelatedRenderStore()
         scheduleRelatedLoadIfNeeded()
         scheduleUploaderAndInteractionLoadIfNeeded()
+        if tagsIdentityChanged || tagsLoadIdentity == nil {
+            scheduleTagsLoadIfNeeded()
+        }
         beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: false)
         PlayerMetricsLog.record(
             .playbackRecovery, metricsID: video.bvid, title: video.title,

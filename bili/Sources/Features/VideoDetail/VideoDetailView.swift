@@ -309,6 +309,9 @@ struct VideoDetailLoadedDetailContentPage: View {
                     watchedProgressLookup: { [weak viewModel] bvid, duration in
                         viewModel?.api.libraryStore.localCompletionRatio(for: bvid, fallbackDuration: duration)
                     },
+                    onResolvedSeason: { [weak viewModel] season in
+                        viewModel?.scheduleTagsLoadIfNeeded(fromPgcSeason: season)
+                    },
                     selectEpisode: { [weak viewModel] in viewModel?.selectPgcEpisode($0) }
                 ) {
                     VideoDetailSummaryCard(

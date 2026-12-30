@@ -642,59 +642,111 @@ extension VideoDetailViewModel {
         if advancesGeneration { uploaderInteractionLoadGeneration += 1 }
     }
 
+    private static func isPGCRoutePlaceholder(_ value: String) -> Bool {
+        let lower = value.lowercased()
+        return lower.hasPrefix("ep") || lower.hasPrefix("ss")
+    }
+
     var currentTagsLoadIdentity: String? {
         if detail.isPGCEpisode, let seasonID = detail.pgcSeasonID, seasonID > 0 {
             return "pgc-season:\(seasonID)"
         }
-        let bvid = detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !bvid.isEmpty, !bvid.hasPrefix("av"), !bvid.hasPrefix("ep"), !bvid.hasPrefix("ss") else {
-            return nil
+        let raw = detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !raw.isEmpty, !Self.isPGCRoutePlaceholder(raw) {
+            let idParam = BiliVideoID.webViewIdentifierQueryItem(for: raw)
+            return "\(idParam.key):\(idParam.value)"
         }
-        return "bvid:\(bvid)"
+        if let aid = detail.aid, aid > 0 {
+            return "aid:\(aid)"
+        }
+        return nil
     }
 
-    private var fetchableTagsBVID: String? {
-        let bvid = detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !bvid.isEmpty, !bvid.hasPrefix("av"), !bvid.hasPrefix("ep"), !bvid.hasPrefix("ss") else {
-            return nil
+    private var fetchableTagsVideoID: String? {
+        let raw = detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !raw.isEmpty, !Self.isPGCRoutePlaceholder(raw) {
+            return BiliVideoID.parseSyntheticAVID(raw) != nil
+                ? BiliVideoID.canonicalPlayableID(raw) : raw
         }
-        return bvid
+        if let aid = detail.aid, aid > 0 {
+            return BiliVideoID.canonicalPlayableID("av\(aid)")
+        }
+        return nil
+    }
+
+    func scheduleTagsLoadIfNeeded(fromPgcSeason season: PgcSeasonInfo) {
+        let matched = season.selectableEpisodes.first(where: { episode in
+            if let episodeID = detail.pgcEpisodeID, episode.epID == episodeID || episode.idValue == episodeID {
+                return true
+            }
+            if let cid = detail.cid, episode.cid == cid { return true }
+            if let bvid = episode.bvid?.trimmingCharacters(in: .whitespacesAndNewlines), !bvid.isEmpty,
+                bvid == detail.bvid
+            {
+                return true
+            }
+            return false
+        })
+        guard let episode = matched ?? season.selectableEpisodes.first(where: {
+            guard let bvid = $0.bvid?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+            return !bvid.isEmpty && !Self.isPGCRoutePlaceholder(bvid)
+        }),
+        let bvid = episode.bvid?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !bvid.isEmpty, !Self.isPGCRoutePlaceholder(bvid)
+        else { return }
+        let resolvedCID = (episode.cid ?? selectedCID ?? detail.cid).map(Int64.init)
+        scheduleTagsLoadIfNeeded(bvid: bvid, cid: resolvedCID)
     }
 
     func scheduleTagsLoadIfNeeded(bvid explicitBVID: String? = nil, cid explicitCID: Int64? = nil) {
-        guard !isPlaybackInvalidatedForNavigation, tagsLoadingTask == nil,
-            let identity = currentTagsLoadIdentity, tagsLoadIdentity != identity
-        else { return }
-        let resolvedBVID =
-            explicitBVID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? fetchableTagsBVID
-        guard let bvid = resolvedBVID, !bvid.isEmpty, !bvid.hasPrefix("av"), !bvid.hasPrefix("ep"),
-            !bvid.hasPrefix("ss")
-        else { return }
+        guard !isPlaybackInvalidatedForNavigation else { return }
+        let resolvedVideoID: String? = {
+            if let explicit = explicitBVID?.trimmingCharacters(in: .whitespacesAndNewlines),
+                !explicit.isEmpty, !Self.isPGCRoutePlaceholder(explicit)
+            {
+                return BiliVideoID.parseSyntheticAVID(explicit) != nil
+                    ? BiliVideoID.canonicalPlayableID(explicit) : explicit
+            }
+            return fetchableTagsVideoID
+        }()
+        guard let targetID = resolvedVideoID else { return }
+        let identity: String = {
+            if let current = currentTagsLoadIdentity { return current }
+            let param = BiliVideoID.webViewIdentifierQueryItem(for: targetID)
+            return "\(param.key):\(param.value)"
+        }()
+        if tagsLoadingTask != nil, tagsLoadIdentity == identity { return }
+        guard tagsLoadIdentity != identity else { return }
+        if tagsLoadingTask != nil { cancelTagsLoadTask() }
         let resolvedCID = explicitCID ?? (selectedCID ?? detail.cid).map(Int64.init)
         let capturedSeasonID = detail.isPGCEpisode ? detail.pgcSeasonID : nil
+        let capturedEpisodeID = detail.isPGCEpisode ? detail.pgcEpisodeID : nil
+        let isExplicitPgcFallback = currentTagsLoadIdentity == nil && detail.isPGCEpisode
         tagsLoadIdentity = identity
         tagsLoadGeneration += 1
         let generation = tagsLoadGeneration
         tagsLoadingTask = Task(priority: .utility) { [weak self] in
             guard let self else { return }
             defer {
-                if self.tagsLoadIdentity == identity, self.tagsLoadGeneration == generation {
+                if self.tagsLoadGeneration == generation {
                     self.tagsLoadingTask = nil
                 }
             }
             let isStillValid = {
                 guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation,
-                    self.tagsLoadGeneration == generation,
-                    self.currentTagsLoadIdentity == identity
+                    self.tagsLoadGeneration == generation
                 else { return false }
                 if let capturedSeasonID, capturedSeasonID > 0 {
-                    return self.detail.pgcSeasonID == capturedSeasonID
+                    return self.currentTagsLoadIdentity == identity && self.detail.pgcSeasonID == capturedSeasonID
                 }
-                return self.detail.bvid == bvid
+                if isExplicitPgcFallback {
+                    return self.detail.isPGCEpisode && self.detail.pgcEpisodeID == capturedEpisodeID
+                }
+                return self.currentTagsLoadIdentity == identity
             }
             if self.libraryStore.videoDetailAutoplayEnabled {
-                guard let release = await self.waitForPlaybackStartupRelease(acceptsFailure: true), isStillValid()
-                else {
+                let release = await self.waitForPlaybackStartupRelease(acceptsFailure: true)
+                guard isStillValid() else {
                     if self.tagsLoadIdentity == identity, self.tagsLoadGeneration == generation {
                         self.tagsLoadIdentity = nil
                     }
@@ -712,15 +764,21 @@ extension VideoDetailViewModel {
                 }
                 return
             }
-            let tags = await self.api.fetchVideoTags(bvid: bvid, cid: resolvedCID)
+            let fetchedTags = await self.api.fetchVideoTags(videoID: targetID, cid: resolvedCID)
             guard isStillValid() else {
                 if self.tagsLoadIdentity == identity, self.tagsLoadGeneration == generation {
                     self.tagsLoadIdentity = nil
                 }
                 return
             }
-            if self.videoTags != tags {
-                self.videoTags = tags
+            guard let fetchedTags else {
+                if self.tagsLoadIdentity == identity, self.tagsLoadGeneration == generation {
+                    self.tagsLoadIdentity = nil
+                }
+                return
+            }
+            if self.videoTags != fetchedTags {
+                self.videoTags = fetchedTags
             }
         }
     }

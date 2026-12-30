@@ -330,7 +330,7 @@ struct SearchKeywordDestinationView: View {
         }
         .environment(\.isRootTabContent, false)
         .navigationTitle(activeTitle)
-        .navigationHistoryTitle(route.keyword)
+        .navigationHistoryTitle(activeTitle)
         .toolbarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible, for: .navigationBar)
         .searchable(
@@ -343,6 +343,18 @@ struct SearchKeywordDestinationView: View {
         .onAppear { hotSearchesObserver.bind(dependencies.libraryStore) }
         .onReceive(holder.queryUpdates) { query in
             if searchText != query { searchText = query }
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                if activeTitle != "搜索" { activeTitle = "搜索" }
+            } else {
+                Task { @MainActor in
+                    guard let viewModel = holder.viewModel,
+                        viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed,
+                        !viewModel.showsDiscovery, !viewModel.showsSuggestions
+                    else { return }
+                    if activeTitle != trimmed { activeTitle = trimmed }
+                }
+            }
         }
         .bottomBarBackButton()
         .task(id: route) { await loadInitialRouteIfNeeded() }
@@ -353,6 +365,9 @@ struct SearchKeywordDestinationView: View {
             get: { searchText },
             set: { query in
                 searchText = query
+                if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, activeTitle != "搜索" {
+                    activeTitle = "搜索"
+                }
                 if holder.viewModel == nil, !query.isEmpty {
                     holder.configure(api: dependencies.api)
                 }
@@ -375,7 +390,7 @@ struct SearchKeywordDestinationView: View {
         searchText = trimmed
         activeTitle = trimmed
         viewModel.query = trimmed
-        await viewModel.search(trimmed)
+        await viewModel.search(trimmed, recordsHistory: false)
     }
 
     private func submitSearch() {

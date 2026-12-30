@@ -1193,6 +1193,7 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
     var tagsStore: VideoDetailDescriptionRenderStore? = nil
     var showsTags: Bool = LibraryStore.defaultShowsVideoDetailTags
     var watchedProgressLookup: ((String, Int?) -> Double?)? = nil
+    var onResolvedSeason: ((PgcSeasonInfo) -> Void)? = nil
     let selectEpisode: (VideoItem) -> Void
     @ViewBuilder let actionContent: () -> ActionContent
     @State private var season: PgcSeasonInfo?
@@ -1289,8 +1290,10 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
         }
         state = .loading
         do {
-            season = try await api.fetchPgcSeasonInfo(seasonID: detail.pgcSeasonID, epID: epID)
+            let fetchedSeason = try await api.fetchPgcSeasonInfo(seasonID: detail.pgcSeasonID, epID: epID)
+            season = fetchedSeason
             state = .loaded
+            onResolvedSeason?(fetchedSeason)
         } catch is CancellationError { return } catch { state = .failed(error.localizedDescription) }
     }
 }
@@ -1376,7 +1379,8 @@ struct VideoDetailPgcSeasonInfoBlock: View {
                         descriptionText: descriptionText,
                         tagsStore: tagsStore,
                         effectiveIsDescriptionExpanded: effectiveIsDescriptionExpanded,
-                        needsExpansionToggle: needsDescriptionExpansion && !defaultExpanded,
+                        baseNeedsExpansionToggle: needsDescriptionExpansion,
+                        defaultExpanded: defaultExpanded,
                         isExpanded: $isDescriptionExpanded,
                         appTintColor: appTintColor,
                         reduceMotion: reduceMotion)
@@ -1444,14 +1448,17 @@ private struct VideoDetailPgcCollapsedDescriptionObserverView: View {
     let descriptionText: String?
     @ObservedObject var tagsStore: VideoDetailDescriptionRenderStore
     let effectiveIsDescriptionExpanded: Bool
-    let needsExpansionToggle: Bool
+    let baseNeedsExpansionToggle: Bool
+    let defaultExpanded: Bool
     @Binding var isExpanded: Bool
     let appTintColor: Color
     let reduceMotion: Bool
 
     var body: some View {
         let tags = tagsStore.tags
-        if descriptionText != nil || !tags.isEmpty {
+        let hasTags = !tags.isEmpty
+        let needsExpansionToggle = (baseNeedsExpansionToggle || hasTags) && !defaultExpanded
+        if descriptionText != nil || hasTags {
             VStack(alignment: .leading, spacing: 6) {
                 if let descriptionText {
                     Text(descriptionText).appTypography(.videoDetailBody, fallback: .subheadline).lineSpacing(3.5)
@@ -1461,7 +1468,7 @@ private struct VideoDetailPgcCollapsedDescriptionObserverView: View {
                         ).background(
                             VideoDetailTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
-                if !tags.isEmpty {
+                if effectiveIsDescriptionExpanded && hasTags {
                     VideoDetailTagsFlowView(tags: tags)
                         .padding(.top, descriptionText != nil ? 2 : 0)
                 }
@@ -1621,6 +1628,9 @@ extension VideoDetailViewModel {
         didResolveCloudHistoryResume = true
         selectedCID = page.cid
         resetPlaybackStateForSelectedPage()
+        if tagsLoadIdentity == nil {
+            scheduleTagsLoadIfNeeded()
+        }
         startPagePlayURLLoadTask { vm, token in vm.pageLoadingToken == token && vm.selectedCID == page.cid }
     }
     func resetPlaybackStateForSelectedPage() {
@@ -1718,7 +1728,7 @@ extension VideoDetailViewModel {
             scheduleUploaderAndInteractionLoadIfNeeded()
             scheduleTagsLoadIfNeeded()
             beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: false)
-        } else if tagsIdentityChanged {
+        } else if tagsIdentityChanged || tagsLoadIdentity == nil {
             scheduleTagsLoadIfNeeded()
         }
     }

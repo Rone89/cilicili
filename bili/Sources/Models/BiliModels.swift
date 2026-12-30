@@ -270,6 +270,11 @@ nonisolated struct VideoTag: Identifiable, Hashable, Sendable, Decodable {
         case jumpURL = "jump_url"
     }
 
+    private static func normalizedMusicID(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmedNil, trimmed != "0" else { return nil }
+        return trimmed
+    }
+
     init(
         tagID: Int64? = nil,
         tagName: String,
@@ -280,7 +285,7 @@ nonisolated struct VideoTag: Identifiable, Hashable, Sendable, Decodable {
         self.tagID = tagID
         self.tagName = tagName
         self.tagType = tagType
-        self.musicID = musicID
+        self.musicID = Self.normalizedMusicID(musicID)
         self.jumpURL = jumpURL
     }
 
@@ -297,7 +302,7 @@ nonisolated struct VideoTag: Identifiable, Hashable, Sendable, Decodable {
         }
         tagName = c.lossyStr(.tagName) ?? ""
         tagType = c.lossyStr(.tagType)?.trimmedNil
-        musicID = c.lossyStr(.musicID)?.trimmedNil
+        musicID = Self.normalizedMusicID(c.lossyStr(.musicID))
         jumpURL = c.lossyStr(.jumpURL)?.trimmedNil
     }
 
@@ -328,8 +333,9 @@ nonisolated struct VideoTag: Identifiable, Hashable, Sendable, Decodable {
     var copyableTitle: String { displayTitle }
 
     var safeJumpHTTPURL: URL? {
-        guard let raw = jumpURL?.trimmedNil,
-            let components = URLComponents(string: raw),
+        guard let raw = jumpURL?.trimmedNil else { return nil }
+        let candidate = raw.hasPrefix("//") ? "https:" + raw : raw
+        guard let components = URLComponents(string: candidate),
             let scheme = components.scheme?.lowercased(),
             scheme == "http" || scheme == "https",
             let host = components.host?.trimmedNil,
