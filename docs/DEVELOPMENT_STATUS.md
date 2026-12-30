@@ -17,11 +17,11 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
 
-### 新增「闪退与内存水位诊断」模块（方案 A：支持一键复制与导出诊断文件）（2026-12-30，2.3.1 Build 1353 · 本地 `main`）
-- **分支与基线**　在 `main`（接续 `bf703cb2` / Build `1352`）针对 iPhone Duo 用户反馈使用 2–3 分钟闪退的排查需求，新增轻量零副作用「闪退与内存水位诊断」功能（方案 A，不挂载底层 POSIX 信号拦截器，不影响系统 `.ips` 与 MetricKit），6 项构建配置同步递增至 `2.3.1`（Build `1353`），保持本地未推送。
+### 新增「闪退与内存水位诊断」模块（方案 A：支持一键复制与导出诊断文件）（2026-12-30，2.3.1 Build 1353 · 本地 `main`，已安装真机）
+- **分支与基线**　在 `main`（功能提交 `dfdff6e9`，接续 `bf703cb2` / Build `1352`）针对 iPhone Duo 用户反馈使用 2–3 分钟闪退的排查需求，新增轻量零副作用「闪退与内存水位诊断」功能（方案 A，不挂载底层 POSIX 信号拦截器，不影响系统 `.ips` 与 MetricKit）并完成真机安装，6 项构建配置为 `2.3.1`（Build `1353`，纯真机安装不递增构建号），保持本地未推送。
 - **已实现**　① **核心采集与归因引擎**（`bili/Sources/Utilities/StabilityAndMemoryDiagnostics.swift`）：新增 `StabilityDiagnosticsCoordinator`、`StabilityProcessMemoryReader`、`StabilityTerminationClassifier` 与 `StabilityDiagnosticsReportFormatter`，在前台每 10 秒于低优 `ioQueue` 采样 `TASK_VM_INFO` 物理内存占用（`phys_footprint`）、`os_proc_available_memory()` 剩余可用内存、发热状态、低电量、Duo 屏幕形态与当前页面（保留最近 30 次内存趋势与 25 条脱敏操作轨迹），进后台即停表、内存告警与正常退出即时落盘；下次冷启自动判定上轮是否在前台意外中止，区分「疑似前台内存 OOM（Jetsam 强杀）」与「疑似前台崩溃或主线程卡死强杀」，正常退出、后台回收与版本/构建号更新均不误报；② **生命周期、Duo 形态与页面轨迹接入**（`JKBiliApp.swift`、`AppDependencies.swift`、`RootTabView.swift`、`VideoDetailPlayerLifecycleAndOrder.swift`）：在启动、前后台切换、内存告警、正常终止、Duo 展开内屏/合盖外屏几何切换、根标签切换、进入直播间与进入/离开视频详情（记录脱敏 BV 号与清晰度 `qN`）自动刷新上下文；③ **开发者诊断入口与一键复制/导出 UI**（`MineDeveloperDiagnosticsViews.swift`、`MineView.swift`）：在「我的 → 开发者诊断」新增「闪退与内存水位诊断」（`MineStabilityDiagnosticsView`），展示实时内存水位/峰值/最低剩余、本轮内存趋势与历史前台异常退出归档（含闪退前趋势与操作轨迹折叠视图），支持**一键复制脱敏文本报告**与**系统分享表导出 `.txt` 诊断文件**（含可读报告 + 原始历史 JSON），并在「我的」搜索索引补充 `闪退`、`内存水位`、`OOM`、`Jetsam`、`导出诊断` 关键词；④ **单元测试**（`biliTests/StabilityDiagnosticsTests.swift`）：覆盖分类器全部边界（正常退出/后台/版本变更过滤、内存告警/低剩余/高占用 OOM 判定、内存健康时 Crash/Hang 判定）、独立临时目录端到端归档/报告格式化/导出载荷/清空流程以及「我的」搜索命中断言。
-- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，全部 8 个新增/改动源码与测试文件 **0 错误 / 0 新增告警**），`git diff --check` 通过。
-- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器未跑单测；待安装到 `RCe2027` 或 `iPhone Duo` 真机/模拟器实测内存水位采样、一键复制、`.txt` 导出分享与前台强杀重进后的自动归档效果。
+- **已验证（编译与真机安装）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing`（`** TEST BUILD SUCCEEDED **`，全部 8 个新增/改动源码与测试文件 **0 错误 / 0 新增告警**）与真机 arm64 Release 无签构建（`** BUILD SUCCEEDED **`）均通过，`git diff --check` 通过；产物经 `SKIP_BUILD=1 BUNDLE_ID=nsk-1695.v-team.cn DEVICE_UDID=00008160-001C311028434036 ./Scripts/install_device.sh` 重签校验、无线原位安装并成功拉起于 `RCe2027`（`nsk-1695.v-team.cn` `2.3.1 (1353)`，签名二进制 SHA-256 `c57eefc82cfdec3fcdef993da9b959a7152629edc6549d34c25135346f3d2756`）。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器未跑单测；待在真机 `RCe2027` 与 `iPhone Duo` 上实测内存水位采样、一键复制、`.txt` 导出分享与前台异常退出重开后的自动归档效果。
 
 ### 新增「免登录 1080P」开关与全链路取流联动（2026-12-30，2.3.1 Build 1352 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能提交 `2d6c3d32`，接续 `1d019162` / Build `1351`）实现对齐 PiliPlus 的「免登录 1080P」开关与全链路取流画质联动并完成真机安装，6 项构建配置为 `2.3.1`（Build `1352`，纯真机安装不递增构建号），保持本地未推送。
