@@ -1883,33 +1883,41 @@ private struct VideoDetailBVIDCopyChip: View {
     let bvid: String
     var onToast: ((String) -> Void)? = nil
 
+    private func copyBVID() {
+        UIPasteboard.general.string = bvid
+        Haptics.success()
+        let message = "已复制 \(bvid)"
+        if let onToast {
+            onToast(message)
+        } else {
+            UIAccessibility.post(notification: .announcement, argument: message)
+        }
+    }
+
     var body: some View {
-        Button {
-            UIPasteboard.general.string = bvid
-            Haptics.success()
-            let message = "已复制 \(bvid)"
-            if let onToast {
-                onToast(message)
-            } else {
-                UIAccessibility.post(notification: .announcement, argument: message)
-            }
-        } label: {
-            HStack(spacing: 4) {
+        Button(action: copyBVID) {
+            HStack(spacing: VideoDetailTagsFlowLayoutCalculator.iconSpacing) {
                 Image(systemName: "doc.on.doc")
                     .font(.caption2.weight(.semibold))
+                    .foregroundStyle(CommentPalette.secondaryMeta)
                     .accessibilityHidden(true)
                 Text(bvid)
-                    .font(.caption)
+                    .appTypography(.commentMeta, fallback: .caption)
                     .monospacedDigit()
+                    .foregroundStyle(CommentPalette.secondaryMeta)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            .foregroundStyle(CommentPalette.secondaryMeta)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
+            .padding(.horizontal, VideoDetailTagsFlowLayoutCalculator.horizontalPadding)
+            .padding(.vertical, VideoDetailTagsFlowLayoutCalculator.verticalPadding)
             .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(VideoDetailTagChipButtonStyle())
+        .contextMenu {
+            Button(action: copyBVID) {
+                Label("复制 BV 号", systemImage: "doc.on.doc")
+            }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("video.detail.intro.copyBVID")
@@ -1925,29 +1933,19 @@ private struct VideoDetailExpandedDetailContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: VideoDetailExpandedContentLayoutCalculator.chipDescriptionSpacing) {
-            if presentation.isChargingExclusive || presentation.copyableBVID != nil {
-                VideoTagsFlowLayout(
-                    horizontalSpacing: VideoDetailExpandedContentLayoutCalculator.chipHorizontalSpacing,
-                    verticalSpacing: VideoDetailExpandedContentLayoutCalculator.chipVerticalSpacing
-                ) {
-                    if presentation.isChargingExclusive {
-                        HStack(spacing: 4) {
-                            Image(systemName: "bolt.fill")
-                                .font(.caption2.weight(.semibold))
-                                .accessibilityHidden(true)
-                            Text("充电专属")
-                                .font(.caption)
-                                .monospacedDigit()
-                        }
-                        .foregroundStyle(CommentPalette.secondaryMeta)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(Color(uiColor: .secondarySystemFill).opacity(0.65), in: Capsule(style: .continuous))
-                    }
-                    if let bvid = presentation.copyableBVID {
-                        VideoDetailBVIDCopyChip(bvid: bvid, onToast: onToast)
-                    }
+            if presentation.isChargingExclusive {
+                HStack(spacing: 4) {
+                    Image(systemName: "bolt.fill")
+                        .font(.caption2.weight(.semibold))
+                        .accessibilityHidden(true)
+                    Text("充电专属")
+                        .font(.caption)
+                        .monospacedDigit()
                 }
+                .foregroundStyle(CommentPalette.secondaryMeta)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Color(uiColor: .secondarySystemFill).opacity(0.65), in: Capsule(style: .continuous))
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             if presentation.hasDescriptionContent {
@@ -1961,8 +1959,11 @@ private struct VideoDetailExpandedDetailContent: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .commentCopyContextMenu(text: presentation.descriptionText, title: "复制简介")
             }
-            if !presentation.visibleTags.isEmpty {
-                VideoDetailTagsFlowView(tags: presentation.visibleTags, onToast: onToast)
+            if presentation.copyableBVID != nil || !presentation.visibleTags.isEmpty {
+                VideoDetailTagsFlowView(
+                    tags: presentation.visibleTags,
+                    onToast: onToast,
+                    bvidText: presentation.copyableBVID)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2055,13 +2056,18 @@ struct VideoDetailTagsFlowView: View {
     @Environment(\.openAppURLAction) private var openAppURL
     let tags: [VideoTag]
     var onToast: ((String) -> Void)? = nil
+    var bvidText: String? = nil
 
     var body: some View {
-        if !tags.isEmpty {
+        let normalizedBVID = bvidText.flatMap { VideoDetailOverviewMetadataPolicy.copyableBVIDText(from: $0) }
+        if normalizedBVID != nil || !tags.isEmpty {
             VideoTagsFlowLayout(
                 horizontalSpacing: VideoDetailTagsFlowLayoutCalculator.horizontalSpacing,
                 verticalSpacing: VideoDetailTagsFlowLayoutCalculator.verticalSpacing
             ) {
+                if let normalizedBVID {
+                    VideoDetailBVIDCopyChip(bvid: normalizedBVID, onToast: onToast)
+                }
                 ForEach(tags) { tag in
                     chipButton(for: tag)
                 }

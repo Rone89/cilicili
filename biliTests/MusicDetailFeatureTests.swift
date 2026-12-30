@@ -258,68 +258,88 @@ final class MusicDetailFeatureTests: XCTestCase {
 
     // MARK: - Expanded Content Layout with BVID Chip
 
-    @MainActor func testExpandedContentLayoutPositionsBVIDChipBesideOrWrappedBelowChargingChip() {
+    @MainActor func testExpandedContentLayoutPlacesBVIDChipFirstInTagsFlow() throws {
         let traits = UITraitCollection(preferredContentSizeCategory: .large)
         let captionFont = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits)
+        let bvid = "BV1fK411W7hP"
+        let sampleTag = VideoTag(tagID: 42, tagName: "科技", tagType: "old_channel")
 
+        // Full expanded content: charging chip on top, description in the middle,
+        // BVID chip as the first chip in the tags flow below the description.
+        let full = VideoDetailExpandedContentLayoutCalculator.measure(
+            isChargingExclusive: true,
+            hasDescriptionContent: true,
+            descriptionText: "这是一段视频简介内容",
+            tags: [sampleTag],
+            startY: 10,
+            contentWidth: 320,
+            captionFont: captionFont,
+            contentSizeCategory: .large,
+            appThemeTintColor: .systemPink,
+            timestampDurationLimitSeconds: nil,
+            bvidText: bvid)
+        XCTAssertTrue(full.showsChargingChip)
+        XCTAssertTrue(full.showsDescription)
+        XCTAssertTrue(full.showsTags)
+        XCTAssertTrue(full.showsBVIDChip)
+        XCTAssertEqual(full.bvidText, bvid)
+        XCTAssertEqual(
+            full.descriptionY,
+            10 + full.chargingChipHeight + VideoDetailExpandedContentLayoutCalculator.chipDescriptionSpacing,
+            accuracy: 0.01)
+        XCTAssertEqual(
+            full.tagsY,
+            full.descriptionY + full.descriptionHeight + VideoDetailExpandedContentLayoutCalculator.contentTagsSpacing,
+            accuracy: 0.01)
+
+        let fullTagsLayout = try XCTUnwrap(full.tagsLayout)
+        XCTAssertEqual(fullTagsLayout.chips.count, 2)
+        XCTAssertEqual(fullTagsLayout.chips.first?.kind, .bvid(bvid))
+        XCTAssertEqual(fullTagsLayout.chips.first?.accessibilityIdentifier, "video.detail.intro.copyBVID")
+        XCTAssertEqual(fullTagsLayout.chips.last?.kind, .tag(sampleTag))
+
+        let localBVIDFrame = try XCTUnwrap(fullTagsLayout.bvidChipFrame)
+        let localFirstTagFrame = fullTagsLayout.chips[1].frame
+        XCTAssertEqual(localBVIDFrame.minX, 0, accuracy: 0.01)
+        XCTAssertEqual(localBVIDFrame.minY, 0, accuracy: 0.01)
+        XCTAssertEqual(localBVIDFrame.minY, localFirstTagFrame.minY, accuracy: 0.01)
+        XCTAssertEqual(localBVIDFrame.height, localFirstTagFrame.height, accuracy: 0.01)
+        XCTAssertEqual(
+            localFirstTagFrame.minX,
+            localBVIDFrame.maxX + VideoDetailTagsFlowLayoutCalculator.horizontalSpacing,
+            accuracy: 0.01)
+        XCTAssertGreaterThan(full.bvidChipFrame.minY, full.descriptionY + full.descriptionHeight)
+        XCTAssertEqual(full.bvidChipFrame.minX, localBVIDFrame.minX, accuracy: 0.01)
+        XCTAssertEqual(full.bvidChipFrame.minY, full.tagsY + localBVIDFrame.minY, accuracy: 0.01)
+        XCTAssertEqual(full.bvidChipFrame.height, localBVIDFrame.height, accuracy: 0.01)
+
+        // When tags are hidden/empty but bvidText is valid, tags flow still renders [BVID].
         let bvidOnly = VideoDetailExpandedContentLayoutCalculator.measure(
             isChargingExclusive: false,
             hasDescriptionContent: false,
             descriptionText: "",
+            tags: [],
             startY: 10,
             contentWidth: 320,
             captionFont: captionFont,
             contentSizeCategory: .large,
             appThemeTintColor: .systemPink,
             timestampDurationLimitSeconds: nil,
-            bvidText: "BV1fK411W7hP")
+            bvidText: bvid)
         XCTAssertFalse(bvidOnly.showsChargingChip)
+        XCTAssertFalse(bvidOnly.showsDescription)
+        XCTAssertTrue(bvidOnly.showsTags)
         XCTAssertTrue(bvidOnly.showsBVIDChip)
-        XCTAssertEqual(bvidOnly.bvidText, "BV1fK411W7hP")
+        XCTAssertEqual(bvidOnly.bvidText, bvid)
+        let bvidOnlyTags = try XCTUnwrap(bvidOnly.tagsLayout)
+        XCTAssertEqual(bvidOnlyTags.chips.count, 1)
+        XCTAssertEqual(bvidOnlyTags.chips.first?.kind, .bvid(bvid))
+        XCTAssertGreaterThan(bvidOnlyTags.totalHeight, 0)
         XCTAssertEqual(bvidOnly.bvidChipFrame.minX, 0, accuracy: 0.01)
         XCTAssertEqual(bvidOnly.bvidChipFrame.minY, 10, accuracy: 0.01)
-        XCTAssertGreaterThan(bvidOnly.endY, 10)
+        XCTAssertEqual(bvidOnly.endY, 10 + bvidOnlyTags.totalHeight, accuracy: 0.01)
 
-        let sideBySide = VideoDetailExpandedContentLayoutCalculator.measure(
-            isChargingExclusive: true,
-            hasDescriptionContent: false,
-            descriptionText: "",
-            startY: 10,
-            contentWidth: 320,
-            captionFont: captionFont,
-            contentSizeCategory: .large,
-            appThemeTintColor: .systemPink,
-            timestampDurationLimitSeconds: nil,
-            bvidText: "BV1fK411W7hP")
-        XCTAssertTrue(sideBySide.showsChargingChip)
-        XCTAssertTrue(sideBySide.showsBVIDChip)
-        XCTAssertEqual(sideBySide.bvidChipFrame.minY, 10, accuracy: 0.01)
-        XCTAssertEqual(
-            sideBySide.bvidChipFrame.minX,
-            sideBySide.chargingChipWidth + VideoDetailExpandedContentLayoutCalculator.chipHorizontalSpacing,
-            accuracy: 0.01)
-
-        let wrapped = VideoDetailExpandedContentLayoutCalculator.measure(
-            isChargingExclusive: true,
-            hasDescriptionContent: false,
-            descriptionText: "",
-            startY: 10,
-            contentWidth: 120,
-            captionFont: captionFont,
-            contentSizeCategory: .large,
-            appThemeTintColor: .systemPink,
-            timestampDurationLimitSeconds: nil,
-            bvidText: "BV1fK411W7hP")
-        XCTAssertTrue(wrapped.showsChargingChip)
-        XCTAssertTrue(wrapped.showsBVIDChip)
-        XCTAssertEqual(wrapped.bvidChipFrame.minX, 0, accuracy: 0.01)
-        XCTAssertEqual(
-            wrapped.bvidChipFrame.minY,
-            10 + wrapped.chargingChipHeight + VideoDetailExpandedContentLayoutCalculator.chipVerticalSpacing,
-            accuracy: 0.01)
-        XCTAssertGreaterThan(wrapped.endY, sideBySide.endY)
-
-        // Omitting bvidText stays backward compatible with existing callers.
+        // Empty tags + nil bvidText produces strictly zero height (backward compatible).
         let legacyEmpty = VideoDetailExpandedContentLayoutCalculator.measure(
             isChargingExclusive: false,
             hasDescriptionContent: false,
@@ -331,7 +351,18 @@ final class MusicDetailFeatureTests: XCTestCase {
             appThemeTintColor: .systemPink,
             timestampDurationLimitSeconds: nil)
         XCTAssertFalse(legacyEmpty.showsBVIDChip)
+        XCTAssertFalse(legacyEmpty.showsTags)
+        XCTAssertNil(legacyEmpty.tagsLayout)
         XCTAssertNil(legacyEmpty.bvidText)
         XCTAssertEqual(legacyEmpty.endY, 12, accuracy: 0.01)
+
+        let emptyFlow = VideoDetailTagsFlowLayoutCalculator.measure(
+            tags: [],
+            contentWidth: 320,
+            contentSizeCategory: .large,
+            bvidText: nil)
+        XCTAssertTrue(emptyFlow.isEmpty)
+        XCTAssertNil(emptyFlow.bvidChipFrame)
+        XCTAssertEqual(emptyFlow.totalHeight, 0, accuracy: 0.01)
     }
 }

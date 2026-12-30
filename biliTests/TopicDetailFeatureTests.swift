@@ -214,7 +214,7 @@ final class TopicDetailFeatureTests: XCTestCase {
 
         XCTAssertEqual(links[1].0, "#SwiftUI#")
         XCTAssertEqual(AppLinkRouter.topicRoute(from: URL(string: links[1].1)!)?.topicID, 202)
-        XCTAssertEqual(DynamicTextSegment.displayText(from: dynamicText.segments), "#苹果生态# 和 #SwiftUI#")
+        XCTAssertEqual(DynamicTextSegment.displayText(from: dynamicText.segments), "#苹果生态#和#SwiftUI#")
     }
 
     // MARK: - VideoDetailTagsFlowLayoutCalculator
