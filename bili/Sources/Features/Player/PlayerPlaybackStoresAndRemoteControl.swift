@@ -91,6 +91,7 @@ private struct PlayerNowPlayingMetadataFingerprint: Equatable {
     let isLiveStream: Bool
     let playbackContentMode: PlayerPlaybackContentMode
     let isInBackgroundWithoutPiP: Bool
+    let usesBackgroundAudioDirectHandoff: Bool
 }
 
 enum PlayerSystemMediaPresentationPolicy {
@@ -99,9 +100,10 @@ enum PlayerSystemMediaPresentationPolicy {
         playbackContentMode: PlayerPlaybackContentMode, isLiveStream: Bool, backgroundPlaybackEnabled: Bool
     ) -> Bool { playbackContentMode == .audioOnly || backgroundPlaybackEnabled }
     static func mediaType(
-        for contentMode: PlayerPlaybackContentMode, isInBackgroundWithoutPiP: Bool = false
+        for contentMode: PlayerPlaybackContentMode, isInBackgroundWithoutPiP: Bool = false,
+        usesBackgroundAudioDirectHandoff: Bool = false
     ) -> MPNowPlayingInfoMediaType {
-        (contentMode == .audioOnly || isInBackgroundWithoutPiP) ? .audio : .video
+        (contentMode == .audioOnly || isInBackgroundWithoutPiP || usesBackgroundAudioDirectHandoff) ? .audio : .video
     }
 }
 
@@ -110,18 +112,22 @@ enum PlayerNowPlayingPublicationPolicy {
         isActive: Bool, wantsAutoplay: Bool, isPlaying: Bool, isTerminated: Bool, hasPlaybackFailure: Bool,
         playbackContentMode: PlayerPlaybackContentMode = .video, isLiveStream: Bool = false,
         backgroundPlaybackEnabled: Bool = false, isAppInBackground: Bool = false,
-        retainsPausedSessionInBackground: Bool = false
+        retainsPausedSessionInBackground: Bool = false,
+        allowsAutoInlinePictureInPicture: Bool = false,
+        isPictureInPictureActive: Bool = false
     ) -> Bool {
         guard PlayerSystemMediaPresentationPolicy.publishesNowPlayingInfo else { return false }
-        guard isAppInBackground else { return false }
         guard PlayerSystemMediaPresentationPolicy.continuesPlaybackInBackground(
             playbackContentMode: playbackContentMode, isLiveStream: isLiveStream,
             backgroundPlaybackEnabled: backgroundPlaybackEnabled
         ) else {
             return false
         }
-        return !isTerminated && !hasPlaybackFailure && isActive
-            && (wantsAutoplay || isPlaying || retainsPausedSessionInBackground)
+        guard !isTerminated && !hasPlaybackFailure && isActive else { return false }
+        if isAppInBackground {
+            return wantsAutoplay || isPlaying || retainsPausedSessionInBackground
+        }
+        return !allowsAutoInlinePictureInPicture && !isPictureInPictureActive && (wantsAutoplay || isPlaying)
     }
 }
 
@@ -212,12 +218,14 @@ enum PlayerNowPlayingPublicationPolicy {
         let duration = player.displayDuration.flatMap { $0 > 0 ? $0 : nil }
         let playbackState = player.nowPlayingPlaybackState
         let isInBackgroundWithoutPiP = player.isAppInBackgroundForNowPlaying && !player.isPictureInPictureActive
+        let usesBackgroundAudioDirectHandoff = player.usesBackgroundAudioDirectHandoffForNowPlaying
         let fingerprint = PlayerNowPlayingMetadataFingerprint(
             playerID: playerID, title: player.title, artist: player.nowPlayingArtist, artworkURL: player.artworkURL,
             durationSeconds: duration.map { Int($0.rounded()) },
             playbackRatePercent: Int((player.playbackRate.rawValue * 100).rounded()), playbackState: playbackState,
             isLiveStream: player.isNowPlayingLiveStream, playbackContentMode: player.playbackContentMode,
-            isInBackgroundWithoutPiP: isInBackgroundWithoutPiP)
+            isInBackgroundWithoutPiP: isInBackgroundWithoutPiP,
+            usesBackgroundAudioDirectHandoff: usesBackgroundAudioDirectHandoff)
         let commandCenter = MPRemoteCommandCenter.shared()
         let nextEnabled = player.canRequestNextTrack
         if lastNextTrackEnabled != nextEnabled {
@@ -237,7 +245,8 @@ enum PlayerNowPlayingPublicationPolicy {
             MPMediaItemPropertyArtist: player.nowPlayingArtist, MPNowPlayingInfoPropertyPlaybackRate: effectiveRate,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: max(player.playbackRate.rawValue, 0),
             MPNowPlayingInfoPropertyMediaType: PlayerSystemMediaPresentationPolicy.mediaType(
-                for: player.playbackContentMode, isInBackgroundWithoutPiP: isInBackgroundWithoutPiP).rawValue, ]
+                for: player.playbackContentMode, isInBackgroundWithoutPiP: isInBackgroundWithoutPiP,
+                usesBackgroundAudioDirectHandoff: usesBackgroundAudioDirectHandoff).rawValue, ]
         if player.isNowPlayingLiveStream {
             info[MPNowPlayingInfoPropertyIsLiveStream] = true
         } else if let duration {

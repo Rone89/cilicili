@@ -689,15 +689,19 @@ struct BiliPlayerViewRuntimeContextBuilder {
     private func handleAppear() {
         guard !viewModel.isTerminated, allowsPlaybackActivation else { return }
         let desiredPiP = isPictureInPictureEnabled
+        let desiredAutoInlinePiP = libraryStore.pictureInPictureEnabled
+        let desiredBackgroundPlayback = libraryStore.backgroundPlaybackEnabled
         let pipGeneration = viewModel.pictureInPicturePreferenceGeneration
         let desiredGravity = videoGravity
         let desiredRate = BiliPlaybackRate(rawValue: libraryStore.defaultPlaybackRate) ?? .x10
         visibilityActions.syncSecondaryControlsPresentation(configuration.isSecondaryControlsPresented)
         surfaceState.scheduleAppearance(for: viewModel, allowsActivation: configuration.allowsPlaybackActivation) {
             targetViewModel in
+            targetViewModel.setAutomaticPictureInPictureFromInlineAllowed(desiredAutoInlinePiP)
             if targetViewModel.pictureInPicturePreferenceGeneration == pipGeneration {
                 targetViewModel.setPictureInPictureEnabled(desiredPiP)
             }
+            targetViewModel.setBackgroundPlaybackEnabled(desiredBackgroundPlayback)
             targetViewModel.setVideoGravity(desiredGravity)
             targetViewModel.setPlaybackRate(desiredRate)
             if targetViewModel.wantsAutoplay { targetViewModel.play() }
@@ -717,8 +721,10 @@ struct BiliPlayerViewRuntimeContextBuilder {
         surfaceState.bind(viewModel: viewModel)
         startProgressReporter()
         guard !viewModel.isTerminated else { return }
+        viewModel.setAutomaticPictureInPictureFromInlineAllowed(libraryStore.pictureInPictureEnabled)
         viewModel.setPictureInPictureEnabled(isPictureInPictureEnabled)
         if !isPictureInPictureEnabled { viewModel.stopPictureInPictureIfNeeded() }
+        viewModel.setBackgroundPlaybackEnabled(libraryStore.backgroundPlaybackEnabled)
         viewModel.setVideoGravity(videoGravity)
     }
     private func handleScenePhaseChange(_ phase: ScenePhase, cameFromBackground: Bool) {

@@ -406,7 +406,7 @@ import UIKit
         }, completion: { _ in })
         let wasInBackground = isAppInBackgroundForNowPlaying
         setAppInBackgroundForNowPlaying(true)
-        if wasInBackground, !PlayerRemoteControlSession.shared.hasActiveSession {
+        if wasInBackground {
             syncRemotePlaybackControls(forceNowPlayingTimeUpdate: true)
         }
     }
@@ -516,6 +516,13 @@ import UIKit
         default: return (wantsAutoplay || isPlaying) ? .playing : .paused
         }
     }
+    var allowsAutoInlineSystemPictureInPicture: Bool {
+        playbackContentMode != .audioOnly && isPictureInPictureEnabled && allowsAutomaticPictureInPictureFromInline
+            && AVPictureInPictureController.isPictureInPictureSupported()
+    }
+    var usesBackgroundAudioDirectHandoffForNowPlaying: Bool {
+        continuesPlaybackInBackground && !allowsAutoInlineSystemPictureInPicture && !isPictureInPictureActive
+    }
     var shouldPublishNowPlayingMetadata: Bool {
         PlayerNowPlayingPublicationPolicy.shouldPublish(
             isActive: ActivePlaybackCoordinator.shared.isActive(self), wantsAutoplay: wantsAutoplay,
@@ -524,7 +531,9 @@ import UIKit
             backgroundPlaybackEnabled: isBackgroundPlaybackEnabled,
             isAppInBackground: isAppInBackgroundForNowPlaying,
             retainsPausedSessionInBackground: hasPublishedNowPlayingInCurrentBackgroundSession
-                && playbackPhase != .ended)
+                && playbackPhase != .ended,
+            allowsAutoInlinePictureInPicture: allowsAutoInlineSystemPictureInPicture,
+            isPictureInPictureActive: isPictureInPictureActive)
     }
     func setTrackNavigationAvailability(hasPrevious: Bool, hasNext: Bool) {
         guard canRequestPreviousTrack != hasPrevious || canRequestNextTrack != hasNext else { return }
@@ -536,7 +545,7 @@ import UIKit
         isBackgroundPlaybackEnabled = isEnabled
         engine.setBackgroundPlaybackEnabled(continuesPlaybackInBackground)
         if continuesPlaybackInBackground { prewarmNowPlayingArtworkIfNeeded() }
-        syncRemotePlaybackControls()
+        syncRemotePlaybackControls(forceNowPlayingTimeUpdate: true)
     }
     func setResumesPlaybackOnAppReturnEnabled(_ isEnabled: Bool) {
         resumesPlaybackOnAppReturnEnabled = isEnabled
