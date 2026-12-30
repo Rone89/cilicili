@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.2`（Build `1359`，领先 `origin/main` Build `1358` 未推送）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.2`（Build `1360`，领先 `origin/main` Build `1358` 未推送）
 - **最新已发布版本**：`2.3.2`（Build `1358`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.66 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`dbaebf9ecd7db78060bcd5dcc4bd4cc1be04b1dfb58bd91df0e8ac812346d6c3`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.2）
+
+### 完善视频简介标签：修复 4 项 P0 边界缺陷与 6 项 P1 交互/动画打磨（2026-12-30，2.3.2 Build 1360 · 本地 `main`）
+- **分支与基线**　在 `main`（功能提交 `ea17d75e`，接续 `56209910` / `8e84123b` Build `1359`）基于只读深审结果完成视频标签全链路 P0-1～P0-4 边界缺陷修复与 P1-1～P1-6 交互/动画/路由打磨，6 项构建配置同步递增至 `CURRENT_PROJECT_VERSION = 1360`、`MARKETING_VERSION = 2.3.2`，保持本地未推送。
+- **已实现**　① **模型与 API 容错**（`bili/Sources/Models/BiliModels.swift`、`bili/Sources/Services/BiliAPIClient+VideoPlayback.swift`）：`VideoTag` 构造与解码将空串/纯空白/`"0"` 的 `music_id` 统一归一化为 `nil`；`safeJumpHTTPURL` 支持将 `//...` 协议相对 URL 补全为 `https:...` 后严格校验 `http`/`https` 与非空 host（仍拦截 `//`、`///evil.com/path`、`bilibili://`、`javascript:`、`file://` 与非法 URL）；`fetchVideoTags(videoID:cid:)`（保留 `bvid:` 便捷重载）复用 `BiliVideoID.webViewIdentifierQueryItem(for:)` 支持 `bvid`/`av...`/纯数字 `aid`，并将返回语义改为 `[VideoTag]?`（仅 `code == 0` 返回去重数组含 `[]`，网络/风控/取消/解码失败返回 `nil` 以便重试）；② **视频详情页状态机与 PGC 门控**（`VideoDetailRelatedCollectionViewHost.swift`、`VideoDetailInteractionActions.swift`、`VideoDetailPlayerLifecycleAndOrder.swift`、`VideoDetailEpisodeAndPageSelection.swift`、`VideoDetailDetailCollectionCells.swift`、`VideoDetailView.swift`）：新增 `pendingDeferredSummarySnapshotRefresh` 并在 `flushDeferredInfoLayoutRefreshIfNeeded` 中优先补调 `refreshSnapshot(reloadAll: false)`，修复滚动中标签到达导致 `.expandedDescription` cell 失步；`selectPage`、`applySwitchedVideoContent` 与 `applyRelatedVideoInPlaceSwitch` 在 `tagsLoadIdentity == nil` 或身份切换时补调 `scheduleTagsLoadIfNeeded()`，对接 `[VideoTag]?` 在失败返回 `nil` 时清空 `tagsLoadIdentity`（保留旧有效数据）且修复 `waitForPlaybackStartupRelease` 返回 `nil` 但仍有效时的静默退出；`VideoDetailPgcCollapsedDescriptionObserverView` 将标签严格门控在 `effectiveIsDescriptionExpanded && hasTags` 并动态将 `hasTags` 纳入展开按钮判定，同时经 `onResolvedSeason` 接入 `scheduleTagsLoadIfNeeded(fromPgcSeason:)` 做 `"ep..."` 占位兜底；③ **原生渲染与交互打磨**（`VideoDetailInfoNativeCollectionViewCell.swift`）：`tagsFlowView` 与芯片首次从隐藏/空 `frame` 变为可见时用 `performWithoutAnimation` 预设目标 `frame` 消除 `(0,0,0,0)` 飞入缩放动画；`verticalPadding` 调至 `6pt`、`point(inside:)` 各向外扩 `4pt` 且不越容器、实现胶囊 `UITargetedPreview` 长按高亮/收起轮廓；测宽改用 `boundingRect` 并 `+ 1pt` 安全余量；④ **搜索页衔接优化**（`RootTabSupport.swift`、`SearchView.swift`、`SearchViewModel.swift`）：移除外层重复 `.navigationHistoryTitle`；`SearchViewModel.search(_:recordsHistory:)` 默认 `true`，标签初始直达传 `recordsHistory: false` 不污染搜索历史；`activeTitle` 与唯一 `.navigationHistoryTitle(activeTitle)` 随清空归位 `"搜索"` 及新搜索动态同步；⑤ **单元测试**（`biliTests/VideoTagsFeatureTests.swift`）：新增 `music_id` `"0"`/空白归一化、`//...` 协议相对 URL 补全与非法链接拦截、`verticalPadding == 6` 与 CJK/Emoji 安全余量测宽、以及 `SearchViewModel` `recordsHistory` 开关断言。
+- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing`（`** TEST BUILD SUCCEEDED **`，耗时 27s，**0 error**，全部 14 个改动文件 **0 新增 warning**；全工程既有非改动文件 warning 153 条）；`git diff --check` 通过；新增行 **0 处** `.toolbarVisibility(.hidden, for: .tabBar)` / `.toolbar(.hidden, for: .tabBar)`；6 处 `CURRENT_PROJECT_VERSION` 确认为 `1360`、`MARKETING_VERSION = 2.3.2`。
+- **待验证（模拟器单测与真机实测）**　遵循规范未切用 `iPhone Duo` 跑测，待在 `iPhone 18 Pro Max` 模拟器执行 `VideoTagsFeatureTests` 单测；真机 Build `1360` 待按需安装后在 `RCe2027` 实测滚动期标签到达、切分P/同季切 PGC、PGC 折叠展开门控、芯片长按胶囊预览、以及 `.bottomBarBackButton()` + `.searchable(placement: .automatic)` 视觉衔接。
 
 ### 新增视频标签功能（参考 PiliPlus，方案 A + 风格 1）（2026-12-30，2.3.2 Build 1359 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能提交 `8e84123b`，文档基线 `2a634d50`，接续 `0bf71763` / `v2.3.2` Build `1358`）按用户拍板的「方案 A（随简介展开区）+ 风格 1（iOS 原生 Capsule + `.tertiarySystemFill` 浅灰底 + 特殊标签主题色 SF Symbol）+ 一期搜索/安全外链」完成视频标签功能全链路实现、编译验收与真机安装；6 项构建配置保持 `CURRENT_PROJECT_VERSION = 1359`、`MARKETING_VERSION = 2.3.2`（纯真机安装不递增构建号），保持本地未推送。
