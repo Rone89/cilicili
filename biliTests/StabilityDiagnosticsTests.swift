@@ -99,7 +99,59 @@ final class StabilityDiagnosticsTests: XCTestCase {
             .probableForegroundWatchdogOrCrash)
     }
 
+    func testMonitoringDefaultsOffAndWritesNothingUntilEnabled() throws {
+        let suiteName = "StabilityDiagnosticsTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StabilityDiagnosticsTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let activeURL = tempDir.appendingPathComponent("active-session-v1.json")
+        let coordinator = StabilityDiagnosticsCoordinator(
+            storageDirectoryURL: tempDir,
+            userDefaults: defaults,
+            appVersion: "2.3.1",
+            buildNumber: "1354",
+            osVersion: "27.1",
+            deviceModel: "iPhone19,1",
+            isRunningXCTests: true)
+
+        XCTAssertFalse(coordinator.isMonitoringEnabled)
+        coordinator.startSynchronouslyForTesting()
+        coordinator.updateDisplayMode("Duo展开内屏 1024×768")
+        coordinator.updateActiveRoute("标签:首页")
+        coordinator.handleMemoryWarning()
+        coordinator.flushIOForTesting()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: activeURL.path))
+        let disabledSnapshot = coordinator.liveSnapshot(samplingNow: false)
+        XCTAssertFalse(disabledSnapshot.isMonitoringEnabled)
+        XCTAssertTrue(disabledSnapshot.breadcrumbs.isEmpty)
+        XCTAssertEqual(disabledSnapshot.memoryWarningCount, 0)
+        XCTAssertEqual(disabledSnapshot.displayMode, "Duo展开内屏 1024×768")
+
+        coordinator.setMonitoringEnabled(true)
+        coordinator.flushIOForTesting()
+        XCTAssertTrue(coordinator.isMonitoringEnabled)
+        XCTAssertTrue(defaults.bool(forKey: StabilityDiagnosticsCoordinator.monitoringEnabledDefaultsKey))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: activeURL.path))
+
+        coordinator.setMonitoringEnabled(false)
+        coordinator.flushIOForTesting()
+        XCTAssertFalse(coordinator.isMonitoringEnabled)
+        XCTAssertFalse(defaults.bool(forKey: StabilityDiagnosticsCoordinator.monitoringEnabledDefaultsKey))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: activeURL.path))
+    }
+
     func testCoordinatorArchivesUncleanForegroundSessionFormatsReportAndClearsHistory() throws {
+        let suiteName = "StabilityDiagnosticsTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.set(true, forKey: StabilityDiagnosticsCoordinator.monitoringEnabledDefaultsKey)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("StabilityDiagnosticsTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -108,7 +160,7 @@ final class StabilityDiagnosticsTests: XCTestCase {
         let previous = makeSession(
             sessionID: "duo-oom-session",
             appVersion: "2.3.1",
-            buildNumber: "1353",
+            buildNumber: "1354",
             peakFootprintMB: 980,
             minAvailableMB: 110,
             memoryWarningCount: 2,
@@ -121,8 +173,9 @@ final class StabilityDiagnosticsTests: XCTestCase {
 
         let coordinator = StabilityDiagnosticsCoordinator(
             storageDirectoryURL: tempDir,
+            userDefaults: defaults,
             appVersion: "2.3.1",
-            buildNumber: "1353",
+            buildNumber: "1354",
             osVersion: "27.1",
             deviceModel: "iPhone19,1",
             isRunningXCTests: true)
@@ -131,6 +184,7 @@ final class StabilityDiagnosticsTests: XCTestCase {
         coordinator.updateActiveRoute("标签:首页")
 
         let snapshot = coordinator.liveSnapshot(samplingNow: false)
+        XCTAssertTrue(snapshot.isMonitoringEnabled)
         XCTAssertEqual(snapshot.history.count, 1)
         XCTAssertEqual(snapshot.history.first?.id, "duo-oom-session")
         XCTAssertEqual(snapshot.history.first?.classification, .probableForegroundOOM)
@@ -140,6 +194,7 @@ final class StabilityDiagnosticsTests: XCTestCase {
 
         let reportText = StabilityDiagnosticsReportFormatter.formattedTextReport(snapshot: snapshot)
         XCTAssertTrue(reportText.contains("cilicili 闪退与内存水位诊断报告"))
+        XCTAssertTrue(reportText.contains("后台静默监控: 已开启"))
         XCTAssertTrue(reportText.contains("Duo展开内屏 1024×768"))
         XCTAssertTrue(reportText.contains("疑似前台内存 OOM"))
 
@@ -156,6 +211,7 @@ final class StabilityDiagnosticsTests: XCTestCase {
     func testMineSearchCatalogMatchesStabilityDiagnosticsKeywords() {
         XCTAssertTrue(MineSearchCatalog.search("闪退").contains { $0.id == "developer-diagnostics" })
         XCTAssertTrue(MineSearchCatalog.search("内存水位").contains { $0.id == "developer-diagnostics" })
+        XCTAssertTrue(MineSearchCatalog.search("后台静默监控").contains { $0.id == "developer-diagnostics" })
         XCTAssertTrue(MineSearchCatalog.search("Jetsam").contains { $0.id == "developer-diagnostics" })
     }
 }

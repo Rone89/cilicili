@@ -61,7 +61,7 @@ struct MineDeveloperDiagnosticsView: View {
                     MineStabilityDiagnosticsView(libraryStore: libraryStore).bottomBarBackButton()
                 } label: {
                     PlainSettingsNavigationRow(
-                        title: "闪退与内存水位诊断", subtitle: "前台异常退出归因、实时内存趋势与诊断导出")
+                        title: "闪退与内存水位诊断", subtitle: "默认关闭；开启后记录前台异常退出归因、内存趋势与诊断导出")
                 }.accessibilityIdentifier("mine.diagnostics.stabilityAndMemory")
             }
             Section("实验开关") {
@@ -1012,6 +1012,7 @@ struct MineStartupAccelerationDiagnosticsView: View {
 
 struct MineStabilityDiagnosticsView: View {
     let libraryStore: LibraryStore
+    @State private var monitoringEnabled = StabilityDiagnosticsCoordinator.shared.isMonitoringEnabled
     @State private var snapshot = StabilityDiagnosticsCoordinator.shared.liveSnapshot(samplingNow: true)
     @State private var exportFileURL: URL?
     @State private var copiedReport = false
@@ -1025,6 +1026,23 @@ struct MineStabilityDiagnosticsView: View {
 
     var body: some View {
         Form {
+            Section("监控开关") {
+                MineSettingsToggle(
+                    "后台静默监控",
+                    info: "默认关闭。开启后仅在前台每 10 秒采集轻量物理内存水位与脱敏操作轨迹，用于下次启动自动归因闪退或 OOM；关闭时不定时采样、不写入本地会话文件。",
+                    isOn: Binding(
+                        get: { monitoringEnabled },
+                        set: { enabled in
+                            monitoringEnabled = enabled
+                            StabilityDiagnosticsCoordinator.shared.setMonitoringEnabled(enabled)
+                            copiedReport = false
+                            didClearHistory = false
+                            reloadSnapshot()
+                        })
+                )
+                .accessibilityIdentifier("mine.diagnostics.stabilityMonitoringToggle")
+            }
+
             Section("操作") {
                 Button {
                     reloadSnapshot()
@@ -1064,18 +1082,19 @@ struct MineStabilityDiagnosticsView: View {
             }
 
             Section("当前会话实时状态") {
+                LabeledContent("后台静默监控", value: snapshot.isMonitoringEnabled ? "已开启" : "已关闭")
                 LabeledContent("应用版本", value: "v\(snapshot.appVersion) (\(snapshot.buildNumber))")
                 LabeledContent("设备与系统", value: "\(snapshot.deviceModel) · iOS \(snapshot.osVersion)")
                 LabeledContent("屏幕形态", value: snapshot.displayMode)
                 LabeledContent("当前页面", value: snapshot.activeRoute)
-                LabeledContent("本轮已运行", value: formatUptime(snapshot.uptimeSeconds))
+                LabeledContent("本轮已运行", value: snapshot.isMonitoringEnabled ? formatUptime(snapshot.uptimeSeconds) : "未开启")
                 LabeledContent(
                     "物理内存 / 峰值",
                     value: "\(formatMB(snapshot.currentFootprintMB)) / \(formatMB(snapshot.peakFootprintMB))")
                 LabeledContent(
                     "剩余可用 / 最低",
                     value: "\(formatMB(snapshot.currentAvailableMB)) / \(formatMB(snapshot.minAvailableMB))")
-                LabeledContent("内存告警次数", value: "\(snapshot.memoryWarningCount)")
+                LabeledContent("内存告警次数", value: snapshot.isMonitoringEnabled ? "\(snapshot.memoryWarningCount)" : "-")
                 LabeledContent(
                     "发热 / 低电量",
                     value: "\(snapshot.thermalState) / \(snapshot.lowPowerMode ? "低电量" : "正常")")
@@ -1106,7 +1125,11 @@ struct MineStabilityDiagnosticsView: View {
 
             Section("历史前台异常退出记录 (\(snapshot.history.count))") {
                 if snapshot.history.isEmpty {
-                    Text("暂无前台异常退出记录。仅在前台使用中意外闪退或被系统 Jetsam 强杀后，于下次启动自动归档；正常退后台、强杀重启或版本升级不计入。")
+                    Text(
+                        snapshot.isMonitoringEnabled
+                            ? "暂无前台异常退出记录。仅在前台使用中意外闪退或被系统 Jetsam 强杀后，于下次启动自动归档；正常退后台、强杀重启或版本升级不计入。"
+                            : "暂无前台异常退出记录。如需排查偶发闪退，请先开启上方「后台静默监控」后再正常使用。"
+                    )
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1187,6 +1210,7 @@ struct MineStabilityDiagnosticsView: View {
         }
         .mineSettingsFormChrome(title: "闪退与内存水位诊断", tint: libraryStore.appTintColor)
         .onAppear {
+            monitoringEnabled = StabilityDiagnosticsCoordinator.shared.isMonitoringEnabled
             copiedReport = false
             didClearHistory = false
             reloadSnapshot()
@@ -1194,6 +1218,7 @@ struct MineStabilityDiagnosticsView: View {
     }
 
     private func reloadSnapshot() {
+        monitoringEnabled = StabilityDiagnosticsCoordinator.shared.isMonitoringEnabled
         snapshot = StabilityDiagnosticsCoordinator.shared.liveSnapshot(samplingNow: true)
         exportFileURL = StabilityDiagnosticsCoordinator.shared.exportDiagnosticFileURL()
     }

@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1353`，`origin/main` 同步至 Build `1344` `7bb8920c`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1354`，`origin/main` 同步至 Build `1344` `7bb8920c`）
 - **最新已发布版本**：`2.3.1`（Build `1324`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.1
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
+
+### 为闪退与内存水位诊断新增默认关闭的「后台静默监控」开关（2026-12-30，2.3.1 Build 1354 · 本地 `main`）
+- **分支与基线**　在 `main`（接续 `f73c91bf` / Build `1353`）按用户要求为「闪退与内存水位诊断」新增默认关闭的「后台静默监控」开关，6 项构建配置同步递增至 `2.3.1`（Build `1354`），保持本地未推送。
+- **已实现**　① **核心默认关闭与零写盘控制**（`bili/Sources/Utilities/StabilityAndMemoryDiagnostics.swift`）：新增持久化键 `cc.bili.diagnostics.stabilityMonitoringEnabled.v1`（默认 `false`）与 `setMonitoringEnabled(_:)`；关闭时不启动前台 10 秒心跳定时器、不记录操作轨迹、不写 `active-session-v1.json`，关闭时主动清理活跃会话文件避免后续误归因，但保留已有历史异常退出记录并仍支持进入诊断页时即时读取当前内存水位；开启后立即重置本轮采样会话、落盘并启动前台心跳；② **诊断页开关与搜索索引**（`MineDeveloperDiagnosticsViews.swift`、`MineView.swift`）：在「我的 → 开发者诊断 → 闪退与内存水位诊断」顶部新增「监控开关 → 后台静默监控」（`mine.diagnostics.stabilityMonitoringToggle`），并在实时状态区与导出文本报告中同步展示开关状态、更新入口副标题与空态引导文案，同时在「我的」搜索索引补充 `后台静默监控`；③ **单元测试**（`biliTests/StabilityDiagnosticsTests.swift`）：新增 `testMonitoringDefaultsOffAndWritesNothingUntilEnabled`，验证默认关闭零写盘、开启写盘与持久化、关闭自动清理活跃文件，并补齐搜索词与报告文本断言。
+- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，全部 4 个改动源码与测试文件 **0 错误 / 0 新增告警**），`git diff --check` 通过。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器未跑单测；待安装到真机 `RCe2027` 实测默认关闭、手动开启与关闭切换表现。
 
 ### 新增「闪退与内存水位诊断」模块（方案 A：支持一键复制与导出诊断文件）（2026-12-30，2.3.1 Build 1353 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能提交 `dfdff6e9`，接续 `bf703cb2` / Build `1352`）针对 iPhone Duo 用户反馈使用 2–3 分钟闪退的排查需求，新增轻量零副作用「闪退与内存水位诊断」功能（方案 A，不挂载底层 POSIX 信号拦截器，不影响系统 `.ips` 与 MetricKit）并完成真机安装，6 项构建配置为 `2.3.1`（Build `1353`，纯真机安装不递增构建号），保持本地未推送。

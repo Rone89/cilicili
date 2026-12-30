@@ -102,6 +102,7 @@ nonisolated struct StabilityTerminationReport: Codable, Equatable, Sendable, Ide
 }
 
 nonisolated struct StabilityLiveSnapshot: Equatable, Sendable {
+    let isMonitoringEnabled: Bool
     let appVersion: String
     let buildNumber: String
     let osVersion: String
@@ -242,6 +243,7 @@ nonisolated enum StabilityDiagnosticsReportFormatter {
         let iso = makeISOFormatter()
         var lines: [String] = [
             "cilicili 闪退与内存水位诊断报告",
+            "后台静默监控: \(snapshot.isMonitoringEnabled ? "已开启" : "已关闭")",
             "版本: v\(snapshot.appVersion) (\(snapshot.buildNumber))",
             "设备: \(snapshot.deviceModel) · iOS \(snapshot.osVersion)",
             "屏幕形态: \(snapshot.displayMode)",
@@ -340,6 +342,7 @@ nonisolated enum StabilityDiagnosticsReportFormatter {
 nonisolated final class StabilityDiagnosticsCoordinator: @unchecked Sendable {
     static let shared = StabilityDiagnosticsCoordinator()
 
+    static let monitoringEnabledDefaultsKey = "cc.bili.diagnostics.stabilityMonitoringEnabled.v1"
     static let heartbeatIntervalSeconds: TimeInterval = 10.0
     static let maxTrendSampleCount = 30
     static let maxBreadcrumbCount = 25
@@ -347,6 +350,7 @@ nonisolated final class StabilityDiagnosticsCoordinator: @unchecked Sendable {
 
     private struct RuntimeState {
         var isStarted = false
+        var isMonitoringEnabled: Bool
         var session: StabilitySessionState
         var history: [StabilityTerminationReport] = []
     }
@@ -354,6 +358,7 @@ nonisolated final class StabilityDiagnosticsCoordinator: @unchecked Sendable {
     private let storageDirectoryURL: URL
     private let activeSessionFileURL: URL
     private let historyFileURL: URL
+    private let userDefaults: UserDefaults
     private let ioQueue = DispatchQueue(label: "cc.bili.stability-diagnostics.io", qos: .utility)
     private let stateLock: OSAllocatedUnfairLock<RuntimeState>
     private let timerLock = OSAllocatedUnfairLock<DispatchSourceTimer?>(initialState: nil)
@@ -361,6 +366,7 @@ nonisolated final class StabilityDiagnosticsCoordinator: @unchecked Sendable {
 
     init(
         storageDirectoryURL: URL? = nil,
+        userDefaults: UserDefaults = .standard,
         appVersion: String? = nil,
         buildNumber: String? = nil,
         osVersion: String? = nil,
@@ -375,8 +381,10 @@ nonisolated final class StabilityDiagnosticsCoordinator: @unchecked Sendable {
         self.storageDirectoryURL = resolvedDir
         self.activeSessionFileURL = resolvedDir.appendingPathComponent("active-session-v1.json")
         self.historyFileURL = resolvedDir.appendingPathComponent("history-v1.json")
+        self.userDefaults = userDefaults
         self.isRunningXCTests = isRunningXCTests
 
+        let initialMonitoringEnabled = userDefaults.bool(forKey: Self.monitoringEnabledDefaultsKey)
         let resolvedVersion =
             appVersion ?? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "-"
         let resolvedBuild = buildNumber ?? (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "-"
@@ -405,41 +413,122 @@ nonisolated final class StabilityDiagnosticsCoordinator: @unchecked Sendable {
             startedAt: now,
             lastHeartbeatAt: now,
             uptimeSeconds: 0,
-            appState: "foreground",
-            isCleanExit: false,
+            appState: initialMonitoringEnabled ? "foreground" : "disabled",
+            isCleanExit: !initialMonitoringEnabled,
             peakFootprintMB: initialFootprint,
             minAvailableMB: initialAvailable,
             memoryWarningCount: 0,
             lastDisplayMode: "初始化中",
             lastActiveRoute: "启动",
             latestMemory: initialSample,
-            recentMemoryTrend: [initialSample],
-            breadcrumbs: [
-                StabilityBreadcrumb(timestamp: now, uptimeSeconds: 0, category: "lifecycle", message: "App 启动")
-            ])
+            recentMemoryTrend: initialMonitoringEnabled ? [initialSample] : [],
+            breadcrumbs: initialMonitoringEnabled
+                ? [StabilityBreadcrumb(timestamp: now, uptimeSeconds: 0, category: "lifecycle", message: "App 启动")]
+                : [])
 
-        self.stateLock = OSAllocatedUnfairLock(initialState: RuntimeState(session: initialSession))
+        self.stateLock = OSAllocatedUnfairLock(
+            initialState: RuntimeState(isMonitoringEnabled: initialMonitoringEnabled, session: initialSession))
+    }
+
+    var isMonitoringEnabled: Bool {
+        stateLock.withLock { $0.isMonitoringEnabled }
+    }
+
+    func setMonitoringEnabled(_ enabled: Bool) {
+        userDefaults.set(enabled, forKey: Self.monitoringEnabledDefaultsKey)
+        let now = Date()
+        let footprint = StabilityProcessMemoryReader.currentFootprintMB()
+        let available = StabilityProcessMemoryReader.availableMemoryMB()
+        let thermal = StabilityProcessMemoryReader.thermalStateLabel()
+        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+
+        let transition: (didChange: Bool, activeSessionToPersist: StabilitySessionState?) = stateLock.withLock { state in
+            guard state.isMonitoringEnabled != enabled else { return (false, nil) }
+            state.isMonitoringEnabled = enabled
+            if enabled {
+                let sample = StabilityMemorySample(
+                    timestamp: now,
+                    uptimeSeconds: 0,
+                    footprintMB: footprint,
+                    availableMB: available,
+                    thermalState: thermal,
+                    lowPowerMode: lowPower,
+                    displayMode: state.session.lastDisplayMode,
+                    activeRoute: state.session.lastActiveRoute)
+                state.session = StabilitySessionState(
+                    sessionID: UUID().uuidString,
+                    appVersion: state.session.appVersion,
+                    buildNumber: state.session.buildNumber,
+                    osVersion: state.session.osVersion,
+                    deviceModel: state.session.deviceModel,
+                    startedAt: now,
+                    lastHeartbeatAt: now,
+                    uptimeSeconds: 0,
+                    appState: "foreground",
+                    isCleanExit: false,
+                    peakFootprintMB: footprint,
+                    minAvailableMB: available,
+                    memoryWarningCount: 0,
+                    lastDisplayMode: state.session.lastDisplayMode,
+                    lastActiveRoute: state.session.lastActiveRoute,
+                    latestMemory: sample,
+                    recentMemoryTrend: [sample],
+                    breadcrumbs: [
+                        StabilityBreadcrumb(
+                            timestamp: now, uptimeSeconds: 0, category: "lifecycle", message: "开启后台静默监控")
+                    ])
+                return (true, state.session)
+            } else {
+                state.session.appState = "disabled"
+                state.session.isCleanExit = true
+                state.session.recentMemoryTrend.removeAll()
+                state.session.breadcrumbs.removeAll()
+                return (true, nil)
+            }
+        }
+        guard transition.didChange else { return }
+
+        if enabled {
+            if let snapshot = transition.activeSessionToPersist {
+                ioQueue.async { [self] in
+                    persistActiveSessionOnIOQueue(snapshot)
+                }
+            }
+            if !isRunningXCTests {
+                startHeartbeatTimer()
+            }
+        } else {
+            stopHeartbeatTimer()
+            ioQueue.async { [self] in
+                removeActiveSessionFileOnIOQueue()
+            }
+        }
     }
 
     func start() {
-        let shouldStart = stateLock.withLock { state -> Bool in
-            guard !state.isStarted else { return false }
+        let startResult: (shouldStart: Bool, monitoringEnabled: Bool) = stateLock.withLock { state in
+            guard !state.isStarted else { return (false, state.isMonitoringEnabled) }
             state.isStarted = true
-            return true
+            return (true, state.isMonitoringEnabled)
         }
-        guard shouldStart else { return }
+        guard startResult.shouldStart else { return }
 
         ioQueue.async { [self] in
             loadPreviousSessionAndArchiveIfNeededOnIOQueue()
-            persistActiveSessionOnIOQueue(snapshotActiveSession())
+            if isMonitoringEnabled {
+                persistActiveSessionOnIOQueue(snapshotActiveSession())
+            } else {
+                removeActiveSessionFileOnIOQueue()
+            }
         }
-        if !isRunningXCTests {
+        if startResult.monitoringEnabled && !isRunningXCTests {
             startHeartbeatTimer()
         }
     }
 
     func handleDidEnterBackground() {
         stopHeartbeatTimer()
+        guard isMonitoringEnabled else { return }
         let snapshot = mutateSessionAndSample(
             appState: "background",
             isCleanExit: nil,
@@ -451,6 +540,7 @@ nonisolated final class StabilityDiagnosticsCoordinator: @unchecked Sendable {
     }
 
     func handleWillEnterForeground() {
+        guard isMonitoringEnabled else { return }
         let snapshot = mutateSessionAndSample(
             appState: "foreground",
             isCleanExit: false,
@@ -466,6 +556,7 @@ nonisolated final class StabilityDiagnosticsCoordinator: @unchecked Sendable {
 
     func handleWillTerminate() {
         stopHeartbeatTimer()
+        guard isMonitoringEnabled else { return }
         let snapshot = mutateSessionAndSample(
             appState: "terminatedCleanly",
             isCleanExit: true,
@@ -477,6 +568,7 @@ nonisolated final class StabilityDiagnosticsCoordinator: @unchecked Sendable {
     }
 
     func handleMemoryWarning() {
+        guard isMonitoringEnabled else { return }
         let footprint = StabilityProcessMemoryReader.currentFootprintMB()
         let available = StabilityProcessMemoryReader.availableMemoryMB()
         let snapshot = stateLock.withLock { state -> StabilitySessionState in
@@ -512,14 +604,14 @@ nonisolated final class StabilityDiagnosticsCoordinator: @unchecked Sendable {
     func updateDisplayMode(_ displayMode: String) {
         let trimmed = displayMode.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let changed = stateLock.withLock { state -> Bool in
+        let shouldPersist = stateLock.withLock { state -> Bool in
             guard state.session.lastDisplayMode != trimmed else { return false }
-            let now = Date()
             state.session.lastDisplayMode = trimmed
-            appendBreadcrumbLocked(category: "display", message: "形态切换 → \(trimmed)", now: now, to: &state.session)
+            guard state.isMonitoringEnabled else { return false }
+            appendBreadcrumbLocked(category: "display", message: "形态切换 → \(trimmed)", now: Date(), to: &state.session)
             return true
         }
-        if changed {
+        if shouldPersist {
             let snapshot = snapshotActiveSession()
             ioQueue.async { [self] in persistActiveSessionOnIOQueue(snapshot) }
         }
@@ -530,9 +622,9 @@ nonisolated final class StabilityDiagnosticsCoordinator: @unchecked Sendable {
         guard !trimmed.isEmpty else { return }
         stateLock.withLock { state in
             guard state.session.lastActiveRoute != trimmed else { return }
-            let now = Date()
             state.session.lastActiveRoute = trimmed
-            appendBreadcrumbLocked(category: "route", message: "进入 \(trimmed)", now: now, to: &state.session)
+            guard state.isMonitoringEnabled else { return }
+            appendBreadcrumbLocked(category: "route", message: "进入 \(trimmed)", now: Date(), to: &state.session)
         }
     }
 
@@ -540,6 +632,7 @@ nonisolated final class StabilityDiagnosticsCoordinator: @unchecked Sendable {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         stateLock.withLock { state in
+            guard state.isMonitoringEnabled else { return }
             appendBreadcrumbLocked(category: category, message: trimmed, now: Date(), to: &state.session)
         }
     }
@@ -552,6 +645,7 @@ nonisolated final class StabilityDiagnosticsCoordinator: @unchecked Sendable {
         return stateLock.withLock { state in
             let s = state.session
             return StabilityLiveSnapshot(
+                isMonitoringEnabled: state.isMonitoringEnabled,
                 appVersion: s.appVersion,
                 buildNumber: s.buildNumber,
                 osVersion: s.osVersion,
@@ -605,8 +699,16 @@ nonisolated final class StabilityDiagnosticsCoordinator: @unchecked Sendable {
         stateLock.withLock { $0.isStarted = true }
         ioQueue.sync { [self] in
             loadPreviousSessionAndArchiveIfNeededOnIOQueue()
-            persistActiveSessionOnIOQueue(snapshotActiveSession())
+            if isMonitoringEnabled {
+                persistActiveSessionOnIOQueue(snapshotActiveSession())
+            } else {
+                removeActiveSessionFileOnIOQueue()
+            }
         }
+    }
+
+    func flushIOForTesting() {
+        ioQueue.sync {}
     }
 
     private func startHeartbeatTimer() {
@@ -617,7 +719,7 @@ nonisolated final class StabilityDiagnosticsCoordinator: @unchecked Sendable {
             repeating: Self.heartbeatIntervalSeconds,
             leeway: .seconds(1))
         timer.setEventHandler { [weak self] in
-            guard let self else { return }
+            guard let self, self.isMonitoringEnabled else { return }
             let snapshot = self.mutateSessionAndSample(
                 appState: nil, isCleanExit: nil, breadcrumbCategory: nil, breadcrumbMessage: nil, appendsToTrend: true)
             self.persistActiveSessionOnIOQueue(snapshot)
@@ -756,6 +858,10 @@ nonisolated final class StabilityDiagnosticsCoordinator: @unchecked Sendable {
         guard let data = try? encoder.encode(session) else { return }
         try? FileManager.default.createDirectory(at: storageDirectoryURL, withIntermediateDirectories: true)
         try? data.write(to: activeSessionFileURL, options: .atomic)
+    }
+
+    private func removeActiveSessionFileOnIOQueue() {
+        try? FileManager.default.removeItem(at: activeSessionFileURL)
     }
 
     private func persistHistoryOnIOQueue(_ history: [StabilityTerminationReport]) {
