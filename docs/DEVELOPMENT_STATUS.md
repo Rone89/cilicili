@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前版本 `2.3.2`（Build `1358`，`origin/main` 已同步）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.2`（Build `1359`，领先 `origin/main` Build `1358` 未推送）
 - **最新已发布版本**：`2.3.2`（Build `1358`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.66 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`dbaebf9ecd7db78060bcd5dcc4bd4cc1be04b1dfb58bd91df0e8ac812346d6c3`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.2）
+
+### 新增视频标签功能（参考 PiliPlus，方案 A + 风格 1）（2026-12-30，2.3.2 Build 1359 · 本地 `main`）
+- **分支与基线**　在 `main`（功能提交 `8e84123b`，接续 `0bf71763` / `v2.3.2` Build `1358`）按用户拍板的「方案 A（随简介展开区）+ 风格 1（iOS 原生 Capsule + `.tertiarySystemFill` 浅灰底 + 特殊标签主题色 SF Symbol）+ 一期搜索/安全外链」完成视频标签功能全链路实现与编译验收；6 项构建配置同步递增至 `CURRENT_PROJECT_VERSION = 1359`（保持 `MARKETING_VERSION = 2.3.2`），保持本地未推送。
+- **已实现**　① **模型与独立并发 API**（`bili/Sources/Models/BiliModels.swift`、`bili/Sources/Services/BiliAPIClient+VideoPlayback.swift`）：新增 `VideoTagKind`（`.common` / `.topic` / `.bgm`）与 `VideoTag`（兼容 `tag_id` Int/String、`displayTitle` 剥离 `.bgm` `"发现"` 前缀与回退、`copyableTitle` 纯净文案、`safeJumpHTTPURL` 仅放行显式 `http`/`https` 且非空 host）；新增 `fetchVideoTags(bvid:cid:)` 调用 `GET /x/web-interface/view/detail/tag`（无 `aid`、无 WBI、失败静默返回 `[]`、保序去重），不改动 `fetchVideoDetail` 或 `VideoPreloadCenter` 起播主链路；② **搜索关键词推栈路由**（`bili/Sources/Features/Search/SearchView.swift`、`bili/Sources/App/RootTabSupport.swift`、`bili/Sources/App/EnvironmentActions.swift`、`bili/Sources/App/RootTabView.swift`）：新增 `SearchKeywordRoute`、`SearchKeywordDestinationView`（独立 `SearchViewModelHolder` 自动触发搜索、带 `.navigationHistoryTitle` 且未触碰 `.tabBar` 隐藏修饰符）及 `RootRoutingActionRegistry.openSearchKeyword` / `EnvironmentValues.openSearchKeywordAction`；③ **视频详情页原生流式标签与交互**（`VideoDetailViewModel.swift`、`VideoDetailInteractionActions.swift`、`VideoDetailPlayerLifecycleAndOrder.swift`、`VideoDetailEpisodeAndPageSelection.swift`、`VideoDetailInfoAndActionStrip.swift`、`VideoDetailInfoNativeCollectionViewCell.swift`、`VideoDetailDetailCollectionCells.swift`、`VideoDetailRelatedCollectionViewHost.swift`、`VideoDetailView.swift`、`UIKitShell/VideoDetailSplitColumnPanes.swift`）：独立异步拉取（UGC 按 `bvid`、PGC 按 `seasonID`，切视频取消防串台、同 `bvid` 切分 P 不重拉），`VideoDetailInfoPresentation.hasExpandedContent` 纳入 `!visibleTags.isEmpty`，新增纯函数测高器 `VideoDetailTagsFlowLayoutCalculator` 与可复用原生 `UIButton` 芯片池（`.tertiarySystemFill`/`.secondarySystemFill`、连续胶囊、`music.note`/`number`/`arrow.up.right` 图标、宽度钳位 `<= contentWidth`、语义化 VoiceOver、防误触 `hitTest` 间隙拦截、拖拽/减速期延后刷新、`UIContextMenuInteraction` 复制纯净文案/搜索/浏览器打开），并同步补齐 `VideoDetailPgcSeasonInfoBlock` 简介底部 SwiftUI `VideoTagsFlowLayout` 渲染；④ **设置项与备份/搜索索引**（`LibraryStore+Keys.swift`、`LibraryStore+PlaybackOverlaysAndDetail.swift`、`LibraryStore+Persistence.swift`、`SettingsBackupService.swift`、`MineSettingsViews.swift`、`MineView.swift`）：在「我的 → 详情与评论 → 视频详情页」新增默认开启的「显示视频标签」（`cc.bili.videoDetail.showsTags.v1`，自动纳入 `SettingsBackupService` 备份）及 `VideoDetailRuntimeSettingsSnapshot.showsVideoDetailTags` 与设置搜索关键词；⑤ **单元测试**（新增 `biliTests/VideoTagsFeatureTests.swift`，同步更新 `biliTests/P0ViewUpdateAndEnvironmentActionTests.swift`）：覆盖 `VideoTag` 解码/分类/前缀清洗/URL 安全守卫、`VideoDetailTagsFlowLayoutCalculator` 零高度/换行/钳位/Dynamic Type、`hasExpandedContent`、设置持久化/备份/快照/搜索索引及 `SearchKeywordRoute` 与稳定动作句柄断言。
+- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`BUILD_EXIT=0` · `** TEST BUILD SUCCEEDED **`，全部 25 个改动/新增文件本次改动行 **0 错误 / 0 新增告警**，仅 1 条既有未改动代码 `VideoDetailInfoAndActionStrip.swift:1916` 的 iOS 26 `Text +` deprecation 告警）；`git diff --check` 通过；新增行 **0 处** `.toolbarVisibility(.hidden, for: .tabBar)` / `.toolbar(.hidden, for: .tabBar)`；6 处 `CURRENT_PROJECT_VERSION` 确认为 `1359`、`MARKETING_VERSION = 2.3.2`。
+- **待验证（真机与模拟器实测）**　本机当前仅存在 `iPhone Duo`（遵循规范未切用 Duo 跑测），无 `iPhone 18 Pro Max` 模拟器未执行 `test-without-building`；待在 `iPhone 18 Pro Max` 模拟器跑通新增与回归单测，并安装真机 `RCe2027` 实测浅/深色、折叠/默认展开、标签间隙防误触、长按复制与搜索推栈/返回历史表现。
 
 ### 发布 `v2.3.2`（Build 1358）并推送至 GitHub `main` 与 Release（2026-12-30）
 - **分支、标签与 Release**：`main` 发版提交 `28940949`（标签 `v2.3.2`，累计合入 `v2.3.1` 以来 Build `1325`–`1358` 共 81 次提交），已推送至 `origin/main` 并发布 GitHub Release https://github.com/Rone89/cilicili/releases/tag/v2.3.2。
