@@ -1351,6 +1351,30 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
         let isAudio = request.path.contains("/media/audio/")
         var sourceURLs = await HLSSourcePreferenceCache.shared.preferredURLs(
             for: canonicalURLs, networkClass: networkClass)
+        let parallelPlan: HLSParallelChunkPlan? =
+            !isAudio
+            ? HLSParallelChunkPolicy.plan(
+                range: range, sourceURLCount: sourceURLs.count, trackBitrateBps: trackBitrateBps,
+                paceState: HLSTransferPaceMeter.shared.snapshot(), snapshot: transferSnapshot,
+                environment: environment, isAudio: false)
+            : nil
+        if let parallelPlan {
+            if request.path.contains("/segment-0.m4s") {
+                startupStreamingPrefetchSlot.cancelIfUnclaimed()
+            }
+            #if DEBUG
+                RecoveryRangeTaskContext.current?.record(
+                    "rangeTaskUnreserved",
+                    fields: ["transport": "parallelRange", "pieces": String(parallelPlan.pieces.count)])
+            #endif
+            try await streamParallelRange(
+                range, plan: parallelPlan, canonicalURLs: canonicalURLs, sourceURLs: sourceURLs,
+                environment: environment, transferSnapshot: transferSnapshot, primaryURL: primaryURL,
+                contentType: contentType, transform: transform, request: request, headers: headers,
+                totalLength: totalLength, servedRange: servedRange, connectionID: connectionID, to: connection,
+                trailingData: trailingData, recoveryRequestID: recoveryRequestID)
+            return
+        }
         if !isAudio, request.path.contains("/segment-0.m4s"),
             let prefetched = startupStreamingPrefetchSlot.claim(range: range, canonicalURLs: canonicalURLs)
         {
@@ -1382,25 +1406,6 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
                     sourceURLs = alternateCandidates + [prefetched.sourceURL]
                 }
             }
-        }
-        if !isAudio,
-            let parallelPlan = HLSParallelChunkPolicy.plan(
-                range: range, sourceURLCount: sourceURLs.count, trackBitrateBps: trackBitrateBps,
-                paceState: HLSTransferPaceMeter.shared.snapshot(), snapshot: transferSnapshot,
-                environment: environment, isAudio: false)
-        {
-            #if DEBUG
-                RecoveryRangeTaskContext.current?.record(
-                    "rangeTaskUnreserved",
-                    fields: ["transport": "parallelRange", "pieces": String(parallelPlan.pieces.count)])
-            #endif
-            try await streamParallelRange(
-                range, plan: parallelPlan, canonicalURLs: canonicalURLs, sourceURLs: sourceURLs,
-                environment: environment, transferSnapshot: transferSnapshot, primaryURL: primaryURL,
-                contentType: contentType, transform: transform, request: request, headers: headers,
-                totalLength: totalLength, servedRange: servedRange, connectionID: connectionID, to: connection,
-                trailingData: trailingData, recoveryRequestID: recoveryRequestID)
-            return
         }
         let shouldHedge = Self.shouldHedgeStartupRange(
             path: request.path, sourceURLCount: canonicalURLs.count, environment: environment,

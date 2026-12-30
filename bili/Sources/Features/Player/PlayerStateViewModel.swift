@@ -100,7 +100,7 @@ import UIKit
         var debugManualPauseStartedAt: Double?
     #endif
     let metricsID: String
-    let metricsStartTime = CACurrentMediaTime()
+    private(set) var metricsStartTime = CACurrentMediaTime()
     let streamSource: PlayerStreamSource
     var surfaceHostWindowScene: UIWindowScene? { surfaceView?.window?.windowScene }
     let durationHint: TimeInterval?
@@ -1331,6 +1331,9 @@ import UIKit
                             self.playbackPhase = .waitingForFirstFrame
                             self.loadingProgressStore.setLoadingProgress(max(self.loadingProgress, 0.78))
                             self.engine.setTemporaryAudioSuppressed(self.surfaceView == nil)
+                            PlayerMetricsLog.record(
+                                .playRequested, metricsID: self.metricsID, title: self.title,
+                                message: self.elapsedMessage())
                             self.engine.play()
                             self.engine.setPlaybackRate(self.playbackRate.rawValue)
                             self.refreshPlaybackState()
@@ -1421,6 +1424,7 @@ import UIKit
     /// Promotes a standby pre-decoded player to the active foreground video and restores audio/playback cleanly.
     func promoteFromStandbyPrewarm(shouldAutoplay: Bool, playbackRate: BiliPlaybackRate) {
         guard !isTerminated else { return }
+        metricsStartTime = CACurrentMediaTime()
         isStandbyPrewarm = false
         engine.setStandbyPrewarmMode(false)
         setPlaybackRate(playbackRate)
@@ -1445,7 +1449,9 @@ import UIKit
                     isPlaying = true
                     playbackPhase = .waitingForFirstFrame
                     loadingProgressStore.setLoadingProgress(max(loadingProgress, 0.78))
-                    engine.setTemporaryAudioSuppressed(false)
+                    engine.setTemporaryAudioSuppressed(true)
+                    PlayerMetricsLog.record(
+                        .playRequested, metricsID: metricsID, title: title, message: elapsedMessage())
                     engine.play()
                     engine.setPlaybackRate(playbackRate.rawValue)
                     refreshPlaybackState()

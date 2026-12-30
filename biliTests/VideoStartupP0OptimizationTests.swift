@@ -1143,17 +1143,21 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
     }
 
     func testStandbyPromotionPreservesLargeBufferOnlyWhenPreparedAndReadyOrBuffered() {
-        // Promoted mid-prepare (no item yet) or cold (not ready & <0.5s buffered) must drop back to fast 0.06s startup buffer.
+        // Promoted mid-prepare (no item yet) or cold (not ready or <0.5s buffered, even if AVPlayerItem
+        // already reported readyToPlay from init/sidx alone) must drop back to fast 0.06s startup buffer.
         XCTAssertFalse(
             AVPlayerHLSBridgeEngine.preservesStandbyBufferOnPromotion(
                 hasPreparedItem: false, isItemReady: false, bufferedAheadSeconds: 0))
         XCTAssertFalse(
             AVPlayerHLSBridgeEngine.preservesStandbyBufferOnPromotion(
                 hasPreparedItem: true, isItemReady: false, bufferedAheadSeconds: 0.2))
-        // Promoted after standby preroll reached readyToPlay or >=0.5s buffered preserves the 2.0s cushion.
-        XCTAssertTrue(
+        XCTAssertFalse(
             AVPlayerHLSBridgeEngine.preservesStandbyBufferOnPromotion(
                 hasPreparedItem: true, isItemReady: true, bufferedAheadSeconds: 0))
+        // Only when standby actually buffered >=0.5s of media ahead does promotion preserve the 2.0s cushion.
+        XCTAssertTrue(
+            AVPlayerHLSBridgeEngine.preservesStandbyBufferOnPromotion(
+                hasPreparedItem: true, isItemReady: true, bufferedAheadSeconds: 0.8))
         XCTAssertTrue(
             AVPlayerHLSBridgeEngine.preservesStandbyBufferOnPromotion(
                 hasPreparedItem: true, isItemReady: false, bufferedAheadSeconds: 0.8))

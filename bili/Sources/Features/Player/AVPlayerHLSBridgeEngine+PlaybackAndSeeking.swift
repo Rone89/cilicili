@@ -31,8 +31,21 @@ extension AVPlayerHLSBridgeEngine {
             }
         }
         shouldPrerollPausedRecoveryAfterSeek = false
+        let alreadyPlayingForeground =
+            wantsPlayback && !isAwaitingAudioSessionActivation && !audioSession.isDeactivating
+            && item.status == .readyToPlay && (player.rate > 0 || player.timeControlStatus == .playing)
+            && !measuresResumeCommand
         wantsPlayback = true
         hasObservedActivePlaybackForCurrentIntent = player.rate > 0 || player.timeControlStatus == .playing
+        if alreadyPlayingForeground {
+            applyTargetAudioState()
+            if abs(player.rate - currentRate) > 0.001 { player.rate = currentRate }
+            let currentTime = displayTime(fromPlayerTime: player.currentTime().seconds)
+            onLoadingProgressChange?(0.98)
+            publishPlaybackState(.playing)
+            reportFirstFrameIfPossible(currentTime: currentTime)
+            return
+        }
         configureAudioSession()
         audioSessionFinishedAt = CACurrentMediaTime()
         applyTargetAudioState()

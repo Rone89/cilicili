@@ -719,6 +719,17 @@ struct LocalHLSBridge: Sendable {
         else { return }
         let canonicalURLs = ([primaryVideo.sourceURL] + primaryVideo.fallbackSourceURLs).removingDuplicates()
         guard let primaryURL = canonicalURLs.first else { return }
+        if HLSParallelChunkPolicy.plan(
+            range: firstVideo.range,
+            sourceURLCount: canonicalURLs.count,
+            trackBitrateBps: primaryVideo.bandwidth,
+            paceState: HLSTransferPaceMeter.shared.snapshot(),
+            snapshot: server.playbackTransferSnapshot(),
+            environment: environment,
+            isAudio: false
+        ) != nil {
+            return
+        }
         if await VideoRangeCache.shared.data(url: primaryURL, range: firstVideo.range) != nil {
             return
         }

@@ -202,6 +202,10 @@ import UIKit
         private var deferredPrepareTask: Task<Void, Never>?
         private var preparedRowsConfigKey: String = ""
         private var preloadTask: Task<Void, Never>?
+        private var pendingHighlightPrewarmTask: Task<Void, Never>?
+        private var triggeredHighlightPrewarmBVID: String?
+        private var selectedVideoBVIDDuringHighlight: String?
+        private static let highlightPrewarmDebounceNanoseconds: UInt64 = 45_000_000
         private let suppressionScopeID = UUID()
         private var lastScrollPhase: ScrollPhase = .idle
         private let videoLifetime: VideoDetailRelatedVideoLifetime
@@ -955,6 +959,10 @@ import UIKit
             cancelAllPrefetchTasks()
             preloadTask?.cancel()
             preloadTask = nil
+            pendingHighlightPrewarmTask?.cancel()
+            pendingHighlightPrewarmTask = nil
+            triggeredHighlightPrewarmBVID = nil
+            selectedVideoBVIDDuringHighlight = nil
             let scope = suppressionScopeID
             Task { await RemoteImageLoadSuppressionGate.shared.setSuppressed(false, for: scope) }
             collectionView?.onLayout = nil
@@ -977,6 +985,10 @@ import UIKit
             orderedRelatedIDs.removeAll()
             preloadTask?.cancel()
             preloadTask = nil
+            pendingHighlightPrewarmTask?.cancel()
+            pendingHighlightPrewarmTask = nil
+            triggeredHighlightPrewarmBVID = nil
+            selectedVideoBVIDDuringHighlight = nil
             measuredSummaryHeights.removeAll()
             refreshScheduled = false
             summaryHeightUpdateScheduled = false
@@ -1552,18 +1564,40 @@ import UIKit
 
         func collectionView(_ collectionView: UICollectionView, didHighlightItemAt indexPath: IndexPath) {
             guard let video = relatedVideo(at: indexPath) else { return }
-            props.cellEnvironment.prewarmVideoRoute?(video)
+            selectedVideoBVIDDuringHighlight = nil
+            pendingHighlightPrewarmTask?.cancel()
+            triggeredHighlightPrewarmBVID = nil
+            pendingHighlightPrewarmTask = Task { @MainActor [weak self, weak collectionView] in
+                try? await Task.sleep(nanoseconds: Self.highlightPrewarmDebounceNanoseconds)
+                guard let self, !Task.isCancelled else { return }
+                if let collectionView, collectionView.isDragging || collectionView.isDecelerating { return }
+                self.pendingHighlightPrewarmTask = nil
+                self.triggeredHighlightPrewarmBVID = video.bvid
+                self.props.cellEnvironment.prewarmVideoRoute?(video)
+            }
         }
 
         func collectionView(_ collectionView: UICollectionView, didUnhighlightItemAt indexPath: IndexPath) {
+            pendingHighlightPrewarmTask?.cancel()
+            pendingHighlightPrewarmTask = nil
             guard let video = relatedVideo(at: indexPath) else { return }
-            VideoPlaybackStandbyPool.shared.scheduleAbandonedPressCleanup(forBVID: video.bvid)
+            if selectedVideoBVIDDuringHighlight != video.bvid, triggeredHighlightPrewarmBVID == video.bvid {
+                triggeredHighlightPrewarmBVID = nil
+                VideoPlaybackStandbyPool.shared.scheduleAbandonedPressCleanup(forBVID: video.bvid)
+            }
         }
 
         func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
             collectionView.deselectItem(at: indexPath, animated: false)
             guard let video = relatedVideo(at: indexPath) else { return }
             guard props.cellEnvironment.shouldAllowVideoRouteTap?() ?? true else { return }
+            selectedVideoBVIDDuringHighlight = video.bvid
+            pendingHighlightPrewarmTask?.cancel()
+            pendingHighlightPrewarmTask = nil
+            if triggeredHighlightPrewarmBVID != video.bvid {
+                triggeredHighlightPrewarmBVID = video.bvid
+                props.cellEnvironment.prewarmVideoRoute?(video)
+            }
             props.cellEnvironment.markRelatedVideoNavigation?(video)
             props.cellEnvironment.openVideo?(video)
         }
@@ -1748,6 +1782,13 @@ import UIKit
         }
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            pendingHighlightPrewarmTask?.cancel()
+            pendingHighlightPrewarmTask = nil
+            if let activeBVID = triggeredHighlightPrewarmBVID {
+                triggeredHighlightPrewarmBVID = nil
+                VideoPlaybackStandbyPool.shared.scheduleAbandonedPressCleanup(
+                    forBVID: activeBVID, graceNanoseconds: 0)
+            }
             hasUserScrolled = true
             if props.context.usesSheetChrome {
                 containerView?.sheetChrome.handleInnerWillBeginDragging(scrollView)

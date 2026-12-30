@@ -1276,6 +1276,11 @@ enum HLSRemoteRangeStreamer {
                 watchdogState: watchdogState,
                 stallTimeout: stallTimeout,
                 checkIntervalNanoseconds: stallCheckIntervalNanoseconds,
+                slowdownContext: allURLs.count > 1
+                    ? WatchdogSlowdownContext(
+                        rangeLength: pieceRange.length, legStartedAt: legStart,
+                        snapshot: transferSnapshot, environment: environment, paceMeter: paceMeter)
+                    : nil,
                 onTrigger: { legStream.cancel() })
 
             let attemptResult: Result<Data, Error> = await withTaskCancellationHandler {

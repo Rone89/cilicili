@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1347`，`origin/main` 同步至 Build `1344` `7bb8920c`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1348`，`origin/main` 同步至 Build `1344` `7bb8920c`）
 - **最新已发布版本**：`2.3.1`（Build `1324`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.1
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
+
+### 优化高码率起播 P90 长尾、Standby 提升缓冲与滑屏误预热（2026-12-30，2.3.1 Build 1348 · 本地 `main`）
+- **分支与基线**　在 `main`（接续 `9f662315` / Build `1347`）针对真机起播汇总中「播放器首帧 P90=4297ms、最慢 9523ms、命中缓存与预解码池仍出现 2.7–9.5s 首帧及 166–188ms `准→放` 缝隙、滑屏回收 16/28」问题完成方案 A 全面优化，6 项构建配置递进至 `2.3.1`（Build `1348`），保持本地未推送。
+- **已实现**　① **大首片并行分块优先级与慢速 CDN 起播切源**（`LocalHLSBridge.swift`、`LocalHLSProxyServer.swift`、`HLSPlaybackTransferScheduler.swift`、`HLSRemoteRangeStreaming.swift`）：对符合 `HLSParallelChunkPolicy` 的大体积首片（`>= 1.5 MiB` 多 CDN），建桥期不再启动单源 `startupStreamingPrefetch`，代理侧在 `streamRemoteByteRange` 中优先走 `streamParallelRange` 并清理未认领单源预取，防止单源流式预取截胡并行分块；为 `HLSTransferPaceMeter.shouldSwitchForMidStreamSlowdown` 新增起播截止时间判据（Wi-Fi 预计剩余 `> 2.0s` 且速率 `< 1 MB/s`、蜂窝预计剩余 `> 2.5s` 且速率 `< 768 KB/s` 时切源）并为 `fetchSingleParallelPiece` 接入 slowdown watchdog，避免 300–600 KB/s 限速节点锁死整片 `segment-0.m4s`；② **Standby 提升缓冲、挂起 `preroll` 与统计口径修复**（`AVPlayerHLSBridgeEngine+FrameSamplingAndBuffering.swift`、`AVPlayerHLSBridgeEngine+PlaybackAndSeeking.swift`、`PlayerStateViewModel.swift`）：`preservesStandbyBufferOnPromotion` 改为仅在实际已缓冲 `>= 0.5s` 时保留 `2.0s` 前向缓冲（不再仅因 `readyToPlay` 误保 `2.0s`），退出 standby 时调用 `player.cancelPendingPrerolls()`；`play()` 对已处于前景播放态的二次调用短路避免重复 `configureAudioSession` 与 `playImmediately`；`promoteFromStandbyPrewarm` 重置 `metricsStartTime`、在 `surfaceView == nil` 时保持临时静音直到首帧出现，并补齐 `.playRequested` 打点消除虚假的 `166–188ms` `准→放` 缝隙；③ **降低滑屏误触触发预解码**（`HomeFeedNativeCollectionViewHost.swift`、`VideoDetailRelatedCollectionViewHost.swift`）：在 `didHighlightItemAt` 引入 `45ms` 短防抖，`didSelectItemAt` 立即补发，开始拖拽 `scrollViewWillBeginDragging` 时立即取消待发任务并以 `0ms` 宽限回收已触发的按压预解码；④ **回归单测**（`HLSPlaybackTransferSchedulerTests.swift`、`VideoStartupP0OptimizationTests.swift`）：新增起播限速切源（Wi-Fi / 蜂窝 / 快速不误切）断言并同步更新 `preservesStandbyBufferOnPromotion` 边界测试。
+- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，全部 12 个改动文件本次改动行 **0 错误 / 0 新增告警**），`git diff --check` 通过。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器（遵循规范未切用 `iPhone Duo`）未跑单测；真机 `RCe2027` 当前仍为 Build `1347`，待按需安装 Build `1348` 实测高码率 `q112/q116` 起播 P90、Standby 命中体验与滑屏回收率。
 
 ### 修复视频详情页 UP 主粉丝数加载前后昵称纵向位移（2026-12-30，2.3.1 Build 1347 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能提交 `da7c5861`，接续 `ccf7f183` / Build `1346`）修复视频播放页未加载完粉丝数时作者昵称下方缺失等高占位导致的最终位移问题并完成真机安装，6 项构建配置为 `2.3.1`（Build `1347`，纯真机安装不递增构建号），保持本地未推送。

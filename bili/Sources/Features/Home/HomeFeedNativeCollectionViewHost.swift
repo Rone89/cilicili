@@ -169,6 +169,9 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
     private var prefetchTask: Task<Void, Never>?
     private var lastLoadMoreCursorKey: String?
     private var selectedVideoIDDuringHighlight: String?
+    private var pendingHighlightPrewarmTask: Task<Void, Never>?
+    private var triggeredHighlightPrewarmBVID: String?
+    private static let highlightPrewarmDebounceNanoseconds: UInt64 = 45_000_000
 
     private var viewModelCancellables: Set<AnyCancellable> = []
 
@@ -204,6 +207,7 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
         refreshTask?.cancel()
         prefetchTask?.cancel()
         fastScrollResumeTask?.cancel()
+        pendingHighlightPrewarmTask?.cancel()
         let scopeID = suppressionScopeID
         Task { await RemoteImageLoadSuppressionGate.shared.setSuppressed(false, for: scopeID) }
     }
@@ -945,7 +949,17 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
         case .video(let id):
             if let cellModel = cellLookup[id] {
                 selectedVideoIDDuringHighlight = nil
-                props.actions.onVideoPress(cellModel.video)
+                pendingHighlightPrewarmTask?.cancel()
+                triggeredHighlightPrewarmBVID = nil
+                let video = cellModel.video
+                pendingHighlightPrewarmTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: Self.highlightPrewarmDebounceNanoseconds)
+                    guard let self, !Task.isCancelled else { return }
+                    guard !self.collectionView.isDragging, !self.collectionView.isDecelerating else { return }
+                    self.pendingHighlightPrewarmTask = nil
+                    self.triggeredHighlightPrewarmBVID = video.bvid
+                    self.props.actions.onVideoPress(video)
+                }
             }
             if let cell = collectionView.cellForItem(at: indexPath) as? HomeFeedPressHighlightableCell {
                 cell.setPressedVisual(true, reduceMotion: props.style.reduceMotion)
@@ -966,7 +980,12 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
             if let cell = collectionView.cellForItem(at: indexPath) as? HomeFeedPressHighlightableCell {
                 cell.setPressedVisual(false, reduceMotion: props.style.reduceMotion)
             }
-            if selectedVideoIDDuringHighlight != id, let cellModel = cellLookup[id] {
+            pendingHighlightPrewarmTask?.cancel()
+            pendingHighlightPrewarmTask = nil
+            if selectedVideoIDDuringHighlight != id, let cellModel = cellLookup[id],
+                triggeredHighlightPrewarmBVID == cellModel.video.bvid
+            {
+                triggeredHighlightPrewarmBVID = nil
                 VideoPlaybackStandbyPool.shared.scheduleAbandonedPressCleanup(forBVID: cellModel.video.bvid)
             }
         case .lastSeenMarker:
@@ -985,6 +1004,12 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
         case .video(let id):
             guard let cellModel = cellLookup[id] else { return }
             selectedVideoIDDuringHighlight = id
+            pendingHighlightPrewarmTask?.cancel()
+            pendingHighlightPrewarmTask = nil
+            if triggeredHighlightPrewarmBVID != cellModel.video.bvid {
+                triggeredHighlightPrewarmBVID = cellModel.video.bvid
+                props.actions.onVideoPress(cellModel.video)
+            }
             (props.actions.onVideoSelect ?? props.actions.onVideoTap)(cellModel.video)
         case .lastSeenMarker:
             Haptics.light()
@@ -1184,6 +1209,13 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        pendingHighlightPrewarmTask?.cancel()
+        pendingHighlightPrewarmTask = nil
+        if let activeBVID = triggeredHighlightPrewarmBVID {
+            triggeredHighlightPrewarmBVID = nil
+            VideoPlaybackStandbyPool.shared.scheduleAbandonedPressCleanup(
+                forBVID: activeBVID, graceNanoseconds: 0)
+        }
         lastScrollY = scrollView.contentOffset.y
         lastScrollTime = CACurrentMediaTime()
         if isFastScrollSuppressed {

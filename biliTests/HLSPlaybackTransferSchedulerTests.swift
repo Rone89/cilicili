@@ -255,6 +255,23 @@ final class HLSPlaybackTransferSchedulerTests: XCTestCase {
                 receivedBytes: 90 * 1024, totalBytes: 2 * 1024 * 1024, elapsedSeconds: 0.4,
                 snapshot: startupSnap, hasAlternateSource: true, environment: wifiEnv))
 
+        // Even without a prior speed baseline, a throttled CDN trickling a large startup segment
+        // (~400 KB/s on a 3 MiB segment => >6s remaining) must switch once past minimumElapsed.
+        XCTAssertTrue(
+            meter.shouldSwitchForMidStreamSlowdown(
+                receivedBytes: 420 * 1024, totalBytes: 3 * 1024 * 1024, elapsedSeconds: 1.05,
+                snapshot: startupSnap, hasAlternateSource: true, environment: wifiEnv))
+        // A healthy fast startup transfer (~1.6 MB/s, <1.5s remaining) must NOT switch needlessly.
+        XCTAssertFalse(
+            meter.shouldSwitchForMidStreamSlowdown(
+                receivedBytes: 1_600 * 1024, totalBytes: 3 * 1024 * 1024, elapsedSeconds: 1.05,
+                snapshot: startupSnap, hasAlternateSource: true, environment: wifiEnv))
+        // Cellular startup throttling (~450 KB/s on 3 MiB => ~5.5s remaining) switches past 1.5s.
+        XCTAssertTrue(
+            meter.shouldSwitchForMidStreamSlowdown(
+                receivedBytes: 680 * 1024, totalBytes: 3 * 1024 * 1024, elapsedSeconds: 1.55,
+                snapshot: startupSnap, hasAlternateSource: true, environment: cellularEnv))
+
         // Cold-start 1.5 MiB segment splits with a 128 KiB urgent head piece across multi-CDN Wi-Fi.
         let oneAndHalfMiB = HTTPByteRange(start: 0, endInclusive: 1_536 * 1024 - 1)
         let startupPlan = HLSParallelChunkPolicy.plan(

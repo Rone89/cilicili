@@ -111,6 +111,10 @@ nonisolated final class HLSTransferPaceMeter: @unchecked Sendable {
     static let deadlineHedgeSlackSeconds: Double = 1.5
     static let slowdownPaceRatio: Double = 0.45
     static let unmeasuredSlowdownFloorBytesPerSecond: Double = 256 * 1024
+    static let startupWifiProjectedRemainingLimitSeconds: TimeInterval = 2.0
+    static let startupWifiSlowdownCeilingBytesPerSecond: Double = 1_024 * 1024
+    static let startupCellularProjectedRemainingLimitSeconds: TimeInterval = 2.5
+    static let startupCellularSlowdownCeilingBytesPerSecond: Double = 768 * 1024
 
     private let stateLock = OSAllocatedUnfairLock(initialState: State())
 
@@ -279,6 +283,20 @@ nonisolated final class HLSTransferPaceMeter: @unchecked Sendable {
         // If current stream will comfortably finish ahead of playback deadline, never switch.
         if deadline.isFinite && projectedRemainingSeconds <= max(deadline - Self.deadlineHedgeSlackSeconds, 0.25) {
             return false
+        }
+
+        if snapshot.isStartupPending {
+            let projectedLimit =
+                environment.networkClass == .cellular
+                ? Self.startupCellularProjectedRemainingLimitSeconds
+                : Self.startupWifiProjectedRemainingLimitSeconds
+            let rateCeiling =
+                environment.networkClass == .cellular
+                ? Self.startupCellularSlowdownCeilingBytesPerSecond
+                : Self.startupWifiSlowdownCeilingBytesPerSecond
+            if projectedRemainingSeconds > projectedLimit && currentRate < rateCeiling {
+                return true
+            }
         }
 
         if baselineRate > 0 {
