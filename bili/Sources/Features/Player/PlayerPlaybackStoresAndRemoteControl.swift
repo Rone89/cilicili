@@ -2,6 +2,7 @@ import AVFoundation
 import Combine
 import Foundation
 import MediaPlayer
+import OSLog
 import UIKit
 
 struct PlaybackTransitionSnapshot {
@@ -107,6 +108,67 @@ enum PlayerSystemMediaPresentationPolicy {
     }
 }
 
+nonisolated enum PlayerAppIdentitySignaturePolicy: Sendable {
+    static func parseProvisioningApplicationIdentifier(from data: Data) -> String? {
+        guard let startRange = data.range(of: Data("<plist".utf8)),
+            let endRange = data.range(of: Data("</plist>".utf8), in: startRange.lowerBound..<data.endIndex)
+        else {
+            return nil
+        }
+        let plistData = Data(data[startRange.lowerBound..<endRange.upperBound])
+        guard
+            let plist = try? PropertyListSerialization.propertyList(
+                from: plistData, options: [], format: nil
+            ) as? [String: Any],
+            let entitlements = plist["Entitlements"] as? [String: Any],
+            let appID = entitlements["application-identifier"] as? String
+        else {
+            return nil
+        }
+        let trimmed = appID.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    static func isBundleIdentifierMatchingProvisioningAppIdentifier(
+        bundleIdentifier: String?,
+        provisioningApplicationIdentifier: String?
+    ) -> Bool {
+        let bundleID = bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let provisioningAppID = provisioningApplicationIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !bundleID.isEmpty, !provisioningAppID.isEmpty else { return true }
+        guard let dotIndex = provisioningAppID.firstIndex(of: ".") else { return true }
+        let profileAppID = String(provisioningAppID[provisioningAppID.index(after: dotIndex)...])
+        guard !profileAppID.isEmpty else { return true }
+        if profileAppID == "*" { return true }
+        if profileAppID.hasSuffix(".*") {
+            return bundleID.hasPrefix(String(profileAppID.dropLast(1)))
+        }
+        return bundleID == profileAppID
+    }
+
+    static let allowsForegroundNowPlayingPrepublication: Bool = {
+        let bundleID = Bundle.main.bundleIdentifier
+        let provisioningAppID: String? = {
+            guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+                let data = try? Data(contentsOf: url)
+            else {
+                return nil
+            }
+            return parseProvisioningApplicationIdentifier(from: data)
+        }()
+        let matches = isBundleIdentifierMatchingProvisioningAppIdentifier(
+            bundleIdentifier: bundleID,
+            provisioningApplicationIdentifier: provisioningAppID
+        )
+        if !matches {
+            PlayerMetricsLog.logger.info(
+                "nowPlaying foreground prepublication disabled due to provisioning mismatch bundleID=\(bundleID ?? "nil", privacy: .public) provisioningAppID=\(provisioningAppID ?? "nil", privacy: .public)"
+            )
+        }
+        return matches
+    }()
+}
+
 enum PlayerNowPlayingPublicationPolicy {
     static func shouldPublish(
         isActive: Bool, wantsAutoplay: Bool, isPlaying: Bool, isTerminated: Bool, hasPlaybackFailure: Bool,
@@ -114,7 +176,8 @@ enum PlayerNowPlayingPublicationPolicy {
         backgroundPlaybackEnabled: Bool = false, isAppInBackground: Bool = false,
         retainsPausedSessionInBackground: Bool = false,
         allowsAutoInlinePictureInPicture: Bool = false,
-        isPictureInPictureActive: Bool = false
+        isPictureInPictureActive: Bool = false,
+        allowsForegroundPrepublication: Bool = PlayerAppIdentitySignaturePolicy.allowsForegroundNowPlayingPrepublication
     ) -> Bool {
         guard PlayerSystemMediaPresentationPolicy.publishesNowPlayingInfo else { return false }
         guard PlayerSystemMediaPresentationPolicy.continuesPlaybackInBackground(
@@ -127,7 +190,10 @@ enum PlayerNowPlayingPublicationPolicy {
         if isAppInBackground {
             return wantsAutoplay || isPlaying || retainsPausedSessionInBackground
         }
-        return !allowsAutoInlinePictureInPicture && !isPictureInPictureActive && (wantsAutoplay || isPlaying)
+        guard allowsForegroundPrepublication && !allowsAutoInlinePictureInPicture && !isPictureInPictureActive else {
+            return false
+        }
+        return wantsAutoplay || isPlaying
     }
 }
 

@@ -165,6 +165,7 @@ import UIKit
     var audioSessionCancellables = Set<AnyCancellable>()
     var appLifecycleCancellables = Set<AnyCancellable>()
     var isAppInBackgroundForNowPlaying = false
+    var allowsForegroundNowPlayingPrepublication: Bool = PlayerAppIdentitySignaturePolicy.allowsForegroundNowPlayingPrepublication
     var hasPublishedNowPlayingInCurrentBackgroundSession = false
     var airPlayRouteCancellable: AnyCancellable?
     var airPlayDirectSwitchTask: Task<String?, Never>?
@@ -521,7 +522,9 @@ import UIKit
             && AVPictureInPictureController.isPictureInPictureSupported()
     }
     var usesBackgroundAudioDirectHandoffForNowPlaying: Bool {
-        continuesPlaybackInBackground && !allowsAutoInlineSystemPictureInPicture && !isPictureInPictureActive
+        continuesPlaybackInBackground && !isPictureInPictureActive
+            && (isAppInBackgroundForNowPlaying
+                || (allowsForegroundNowPlayingPrepublication && !allowsAutoInlineSystemPictureInPicture))
     }
     var shouldPublishNowPlayingMetadata: Bool {
         PlayerNowPlayingPublicationPolicy.shouldPublish(
@@ -533,7 +536,8 @@ import UIKit
             retainsPausedSessionInBackground: hasPublishedNowPlayingInCurrentBackgroundSession
                 && playbackPhase != .ended,
             allowsAutoInlinePictureInPicture: allowsAutoInlineSystemPictureInPicture,
-            isPictureInPictureActive: isPictureInPictureActive)
+            isPictureInPictureActive: isPictureInPictureActive,
+            allowsForegroundPrepublication: allowsForegroundNowPlayingPrepublication)
     }
     func setTrackNavigationAvailability(hasPrevious: Bool, hasNext: Bool) {
         guard canRequestPreviousTrack != hasPrevious || canRequestNextTrack != hasNext else { return }

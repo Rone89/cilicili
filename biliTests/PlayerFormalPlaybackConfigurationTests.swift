@@ -726,6 +726,142 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             XCTAssertEqual(MPNowPlayingInfoCenter.default().playbackState, .stopped)
         }
     }
+    func testAppIdentitySignaturePolicyMatchesAndDetectsExplicitResignMismatch() {
+        XCTAssertTrue(
+            PlayerAppIdentitySignaturePolicy.isBundleIdentifierMatchingProvisioningAppIdentifier(
+                bundleIdentifier: "nsk-1695.v-team.cn",
+                provisioningApplicationIdentifier: "G933USCY46.nsk-1695.v-team.cn"))
+        XCTAssertTrue(
+            PlayerAppIdentitySignaturePolicy.isBundleIdentifierMatchingProvisioningAppIdentifier(
+                bundleIdentifier: "com.rayc.cilicili",
+                provisioningApplicationIdentifier: "G933USCY46.*"))
+        XCTAssertTrue(
+            PlayerAppIdentitySignaturePolicy.isBundleIdentifierMatchingProvisioningAppIdentifier(
+                bundleIdentifier: "com.rayc.cilicili",
+                provisioningApplicationIdentifier: "G933USCY46.com.rayc.*"))
+        XCTAssertFalse(
+            PlayerAppIdentitySignaturePolicy.isBundleIdentifierMatchingProvisioningAppIdentifier(
+                bundleIdentifier: "com.other.app",
+                provisioningApplicationIdentifier: "G933USCY46.com.rayc.*"))
+        XCTAssertTrue(
+            PlayerAppIdentitySignaturePolicy.isBundleIdentifierMatchingProvisioningAppIdentifier(
+                bundleIdentifier: "com.rayc.cilicili",
+                provisioningApplicationIdentifier: nil))
+        XCTAssertFalse(
+            PlayerAppIdentitySignaturePolicy.isBundleIdentifierMatchingProvisioningAppIdentifier(
+                bundleIdentifier: "nsk-1695.v-team.cn",
+                provisioningApplicationIdentifier: "G933USCY46.app.bamboo2779.brussels691"))
+
+        let plistXML = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+            <dict>
+                <key>Entitlements</key>
+                <dict>
+                    <key>application-identifier</key>
+                    <string>G933USCY46.app.bamboo2779.brussels691</string>
+                </dict>
+            </dict>
+            </plist>
+            """
+        let prefix = Data([0x30, 0x82, 0x01, 0x20, 0x06, 0x09, 0x00, 0xFF])
+        let suffix = Data([0xA0, 0x82, 0x00, 0x40, 0xDE, 0xAD, 0xBE, 0xEF])
+        let cmsMockData = prefix + Data(plistXML.utf8) + suffix
+        XCTAssertEqual(
+            PlayerAppIdentitySignaturePolicy.parseProvisioningApplicationIdentifier(from: cmsMockData),
+            "G933USCY46.app.bamboo2779.brussels691")
+
+        XCTAssertNil(PlayerAppIdentitySignaturePolicy.parseProvisioningApplicationIdentifier(from: Data()))
+        XCTAssertNil(
+            PlayerAppIdentitySignaturePolicy.parseProvisioningApplicationIdentifier(
+                from: Data("not a provisioning profile".utf8)))
+        let emptyAppIDPlist = Data(
+            "<plist version=\"1.0\"><dict><key>Entitlements</key><dict><key>application-identifier</key><string>   </string></dict></dict></plist>"
+                .utf8)
+        XCTAssertNil(
+            PlayerAppIdentitySignaturePolicy.parseProvisioningApplicationIdentifier(from: emptyAppIDPlist))
+        let missingEntitlementsPlist = Data(
+            "<plist version=\"1.0\"><dict><key>TeamName</key><string>Example</string></dict></plist>".utf8)
+        XCTAssertNil(
+            PlayerAppIdentitySignaturePolicy.parseProvisioningApplicationIdentifier(from: missingEntitlementsPlist))
+    }
+    @MainActor func testMismatchedResignSignatureDefersNowPlayingUntilBackgroundAndClearsOnForeground() {
+        XCTAssertFalse(
+            PlayerNowPlayingPublicationPolicy.shouldPublish(
+                isActive: true, wantsAutoplay: true, isPlaying: true, isTerminated: false, hasPlaybackFailure: false,
+                playbackContentMode: .video, isLiveStream: false, backgroundPlaybackEnabled: true,
+                isAppInBackground: false, allowsAutoInlinePictureInPicture: false, isPictureInPictureActive: false,
+                allowsForegroundPrepublication: false))
+        XCTAssertTrue(
+            PlayerNowPlayingPublicationPolicy.shouldPublish(
+                isActive: true, wantsAutoplay: true, isPlaying: true, isTerminated: false, hasPlaybackFailure: false,
+                playbackContentMode: .video, isLiveStream: false, backgroundPlaybackEnabled: true,
+                isAppInBackground: true, allowsAutoInlinePictureInPicture: false, isPictureInPictureActive: false,
+                allowsForegroundPrepublication: false))
+
+        let coordinator = ActivePlaybackCoordinator.shared
+        coordinator.stopActivePlayback()
+        PlayerSystemMediaControls.clear()
+        defer {
+            coordinator.stopActivePlayback()
+            PlayerSystemMediaControls.clear()
+        }
+
+        let engine = PlayerLifecycleEngineSpy(isPlaying: true)
+        let player = PlayerStateViewModel(
+            videoURL: URL(string: "https://example.com/video.mp4"), audioURL: nil, title: "重签视频",
+            authorName: "UP主D", referer: "https://www.bilibili.com", durationHint: 120,
+            playbackContentMode: .video, engine: engine)
+        defer { player.stop() }
+        player.allowsForegroundNowPlayingPrepublication = false
+        coordinator.activate(player)
+        player.setAppInBackgroundForNowPlaying(false)
+        player.setPictureInPictureEnabled(false)
+        player.setBackgroundPlaybackEnabled(true)
+        player.setPlaybackIntent(true)
+        engine.onPlaybackStateChange?(.playing)
+
+        // Foreground must stay completely silent under mismatched explicit resign signature.
+        XCTAssertFalse(player.usesBackgroundAudioDirectHandoffForNowPlaying)
+        XCTAssertFalse(PlayerSystemMediaControls.hasActiveNowPlayingSession)
+        XCTAssertFalse(PlayerSystemMediaControls.hasRegisteredRemoteCommands)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+
+        // Resigning active immediately publishes .audio Now Playing and registers remote commands.
+        player.prepareForAppResignActiveNowPlaying()
+        XCTAssertTrue(player.isAppInBackgroundForNowPlaying)
+        XCTAssertTrue(player.usesBackgroundAudioDirectHandoffForNowPlaying)
+        XCTAssertTrue(PlayerSystemMediaControls.hasActiveNowPlayingSession)
+        XCTAssertTrue(PlayerSystemMediaControls.hasRegisteredRemoteCommands)
+        XCTAssertEqual(MPNowPlayingInfoCenter.default().playbackState, .playing)
+        XCTAssertEqual(
+            MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPNowPlayingInfoPropertyMediaType] as? UInt,
+            MPNowPlayingInfoMediaType.audio.rawValue)
+
+        // Returning to foreground via recoverPlaybackAfterTransientInactive immediately clears Now Playing & commands.
+        player.recoverPlaybackAfterTransientInactive()
+        XCTAssertFalse(player.isAppInBackgroundForNowPlaying)
+        XCTAssertFalse(player.usesBackgroundAudioDirectHandoffForNowPlaying)
+        XCTAssertFalse(PlayerSystemMediaControls.hasActiveNowPlayingSession)
+        XCTAssertFalse(PlayerSystemMediaControls.hasRegisteredRemoteCommands)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+        XCTAssertEqual(MPNowPlayingInfoCenter.default().playbackState, .stopped)
+
+        // Direct background/foreground toggle follows the same defer-and-clear contract.
+        player.setAppInBackgroundForNowPlaying(true)
+        XCTAssertTrue(PlayerSystemMediaControls.hasActiveNowPlayingSession)
+        XCTAssertTrue(PlayerSystemMediaControls.hasRegisteredRemoteCommands)
+        XCTAssertEqual(
+            MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPNowPlayingInfoPropertyMediaType] as? UInt,
+            MPNowPlayingInfoMediaType.audio.rawValue)
+
+        player.setAppInBackgroundForNowPlaying(false)
+        XCTAssertFalse(PlayerSystemMediaControls.hasActiveNowPlayingSession)
+        XCTAssertFalse(PlayerSystemMediaControls.hasRegisteredRemoteCommands)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+        XCTAssertEqual(MPNowPlayingInfoCenter.default().playbackState, .stopped)
+    }
     @MainActor func testPrepareForAppResignActiveStaysSilentWhenDisabledPausedOrFullscreen() {
         let coordinator = ActivePlaybackCoordinator.shared
         coordinator.stopActivePlayback()
