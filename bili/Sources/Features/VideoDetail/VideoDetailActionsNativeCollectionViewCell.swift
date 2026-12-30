@@ -1614,6 +1614,7 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
 
         let usesGlass = shouldUseLiquidGlass(usesPlain: usesPlain)
         if #available(iOS 26.0, *), usesGlass {
+            button.configurationUpdateHandler = nil
             var config = UIButton.Configuration.glass()
             config.image = image
             config.baseForegroundColor = isSelected ? appTintColor : .label
@@ -1621,6 +1622,7 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
             config.contentInsets = .zero
             button.configuration = config
         } else if isSelected {
+            button.configurationUpdateHandler = nil
             var config = UIButton.Configuration.tinted()
             config.image = image
             config.baseForegroundColor = appTintColor
@@ -1629,12 +1631,19 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
             config.contentInsets = .zero
             button.configuration = config
         } else {
-            var config = UIButton.Configuration.gray()
+            var config = UIButton.Configuration.plain()
             config.image = image
             config.baseForegroundColor = usesPlain ? .secondaryLabel : .label
             config.cornerStyle = .capsule
             config.contentInsets = .zero
+            config.background.backgroundColor = .tertiarySystemFill
             button.configuration = config
+            button.configurationUpdateHandler = { btn in
+                guard var updated = btn.configuration else { return }
+                updated.background.backgroundColor =
+                    btn.isHighlighted ? .secondarySystemFill : .tertiarySystemFill
+                btn.configuration = updated
+            }
         }
     }
 
