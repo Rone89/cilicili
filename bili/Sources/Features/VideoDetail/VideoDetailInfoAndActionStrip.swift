@@ -2029,13 +2029,16 @@ struct VideoDetailHistoryBackMenu: View {
         if controller.entries.isEmpty {
             Button(action: performBack) { iconLabel }
         } else {
-            Button(action: performBack) { iconLabel }
-                .contextMenu {
-                    ForEach(controller.entries) { entry in
-                        Button(entry.title) { history.pop(to: entry) }.accessibilityIdentifier(
-                            "video.detail.history.depth.\(entry.depth)")
-                    }
+            Menu {
+                ForEach(controller.entries) { entry in
+                    Button(entry.title) { history.pop(to: entry) }.accessibilityIdentifier(
+                        "video.detail.history.depth.\(entry.depth)")
                 }
+            } label: {
+                iconLabel
+            } primaryAction: {
+                performBack()
+            }
         }
     }
     var body: some View {
