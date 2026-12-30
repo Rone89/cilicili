@@ -29,7 +29,7 @@ Opening the project directly in Xcode remains supported and keeps using Xcode's 
 
 For XcodeBuildMCP, first resolve the same path with `python3 Scripts/build-cache.py path`, then set the session's `derivedDataPath` default to that value. XcodeBuildMCP adds `-derivedDataPath` itself; adding it again in `extraArgs` makes `xcodebuild` fail with a duplicate-option error. Do not overlap two XcodeBuildMCP builds that use the shared path; use a temporary managed command-line build when parallel compilation is necessary.
 
-For simulator development and validation, use the existing local **iPhone 18 Pro Max, iOS 27.0** simulator. Do not create, clone, boot, or switch to another simulator unless the user explicitly asks for it.
+For simulator development and validation, use the existing local **iPhone Duo, iOS 27.1** simulator (UDID `04780036-FD65-4893-BEC1-1401DD821C06`). Do not create or clone any simulator (or switch to another simulator) unless the user explicitly asks for it.
 
 GitHub Actions runners are disposable. CI jobs use the same managed wrapper and runner-local DerivedData, without uploading it or sharing it between concurrent jobs. Cloud toolchain selection, checks and artifacts are documented in [cloud development checks](cloud-development.md).
 
