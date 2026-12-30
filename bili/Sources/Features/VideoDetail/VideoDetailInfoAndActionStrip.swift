@@ -229,24 +229,24 @@ nonisolated enum VideoDetailCoinAccessibilityPolicy {
 nonisolated enum VideoDetailActionStripPalette {
     static func foregroundStyle(
         isSelected: Bool,
-        usesPlain: Bool,
+        usesPlain _: Bool,
         appTintColor: Color
     ) -> AnyShapeStyle {
         if isSelected {
             return AnyShapeStyle(appTintColor)
         }
-        return usesPlain ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
+        return AnyShapeStyle(.primary)
     }
 
     static func buttonTintColor(
         isSelected: Bool,
-        usesPlain: Bool,
+        usesPlain _: Bool,
         appTintColor: Color
     ) -> Color {
         if isSelected {
             return appTintColor
         }
-        return usesPlain ? .secondary : .primary
+        return .primary
     }
 
     static func plainBackgroundColor(
@@ -257,8 +257,7 @@ nonisolated enum VideoDetailActionStripPalette {
         if isSelected {
             return appTintColor.opacity(colorScheme == .dark ? 0.22 : 0.14)
         }
-        return Color(red: 120.0 / 255.0, green: 120.0 / 255.0, blue: 128.0 / 255.0)
-            .opacity(colorScheme == .dark ? 0.24 : 0.12)
+        return Color(uiColor: .tertiarySystemFill)
     }
 
     static func glassTintColor(
@@ -317,10 +316,26 @@ extension View {
     }
 }
 
+private struct VideoDetailPlainGrayCircleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(width: VideoDetailActionStrip.Metrics.rowHeight, height: VideoDetailActionStrip.Metrics.rowHeight)
+            .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+            .opacity(configuration.isPressed ? 0.65 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
 extension View {
-    @ViewBuilder fileprivate func actionStripButtonAppearance(usesPlainStyle: Bool, tint: Color? = nil) -> some View {
+    @ViewBuilder fileprivate func actionStripButtonAppearance(
+        usesPlainStyle: Bool, isSelected: Bool = false, tint: Color? = nil
+    ) -> some View {
         if usesPlainStyle {
-            buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.regular).tint(tint ?? .secondary)
+            if isSelected {
+                buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.regular).tint(tint ?? .primary)
+            } else {
+                buttonStyle(VideoDetailPlainGrayCircleButtonStyle()).tint(.primary)
+            }
         } else {
             buttonBorderShape(.circle).controlSize(.regular).biliGlassButtonStyle().tint(tint ?? .primary)
         }
@@ -558,7 +573,7 @@ private struct VideoDetailMoreMenuChromeModifier: ViewModifier {
             content.buttonStyle(.plain)
         } else {
             content.actionStripButtonAppearance(
-                usesPlainStyle: usesPlainStyle, tint: usesPlainStyle ? .secondary : .primary)
+                usesPlainStyle: usesPlainStyle, isSelected: false, tint: .primary)
         }
     }
 }
@@ -990,10 +1005,10 @@ struct VideoDetailActionStrip: View, Equatable {
                 Button(action: onOpenDanmakuComposer) {
                     Image("DanmakuCompose")
                         .font(.system(size: Metrics.iconSize, weight: .semibold))
-                        .foregroundStyle(usesPlain ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                        .foregroundStyle(AnyShapeStyle(.primary))
                         .frame(width: Metrics.actionLabelSide, height: Metrics.actionLabelSide)
                 }
-                .actionStripButtonAppearance(usesPlainStyle: usesPlain, tint: usesPlain ? .secondary : .primary)
+                .actionStripButtonAppearance(usesPlainStyle: usesPlain, isSelected: false, tint: .primary)
                 .contentShape(Rectangle())
                 .frame(width: buttonSide, height: buttonSide)
                 .accessibilityLabel("发弹幕")
@@ -1271,7 +1286,7 @@ struct VideoDetailActionStrip: View, Equatable {
             actionStripIconLabel(systemImage: icon, foregroundStyle: foregroundStyle)
                 .biliBounceSymbolEffect(value: isSelected, reduceMotion: reduceMotion)
         }
-        .actionStripButtonAppearance(usesPlainStyle: usesPlain, tint: tint).contentShape(
+        .actionStripButtonAppearance(usesPlainStyle: usesPlain, isSelected: isSelected, tint: tint).contentShape(
             Rectangle()
         ).disabled(disabled).allowsHitTesting(!blocksTouches).opacity(disabled ? 0.52 : 1)
         .accessibilityLabel(title)

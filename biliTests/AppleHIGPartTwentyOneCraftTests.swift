@@ -64,7 +64,11 @@ final class AppleHIGPartTwentyOneCraftTests: XCTestCase {
             "液态玻璃按钮未选中态必须显式绑定中性 .primary，防止继承根视图粉色主题 tint")
         XCTAssertEqual(
             VideoDetailActionStripPalette.buttonTintColor(isSelected: false, usesPlain: true, appTintColor: pink),
-            Color.secondary)
+            Color.primary,
+            "普通样式未选中态对齐 App Store .gray() 按钮：浅灰底配主色 .primary 图标")
+        XCTAssertEqual(
+            VideoDetailActionStripPalette.plainBackgroundColor(isSelected: false, colorScheme: .light, appTintColor: pink),
+            Color(uiColor: .tertiarySystemFill))
         XCTAssertEqual(
             VideoDetailActionStripPalette.buttonTintColor(isSelected: true, usesPlain: false, appTintColor: pink),
             pink)

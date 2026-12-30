@@ -1620,12 +1620,18 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
             config.cornerStyle = .capsule
             config.contentInsets = .zero
             button.configuration = config
-        } else {
+        } else if isSelected {
             var config = UIButton.Configuration.tinted()
-            let tint: UIColor = isSelected ? appTintColor : (usesPlain ? .secondaryLabel : .label)
             config.image = image
-            config.baseForegroundColor = tint
-            config.baseBackgroundColor = tint
+            config.baseForegroundColor = appTintColor
+            config.baseBackgroundColor = appTintColor
+            config.cornerStyle = .capsule
+            config.contentInsets = .zero
+            button.configuration = config
+        } else {
+            var config = UIButton.Configuration.gray()
+            config.image = image
+            config.baseForegroundColor = .label
             config.cornerStyle = .capsule
             config.contentInsets = .zero
             button.configuration = config
