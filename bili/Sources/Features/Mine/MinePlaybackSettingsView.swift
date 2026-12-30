@@ -139,6 +139,13 @@ struct MinePlaybackSettingsView: View {
                 set: { libraryStore.setCellularPreferredVideoQuality($0) }
             )
             .accessibilityIdentifier("mine.settings.playback.videoCellularQuality")
+            MineSettingsToggle(
+                "免登录 1080P",
+                info: "未登录状态下自动附加试看参数以获取 1080P 画质；关闭后按 B 站默认游客清晰度加载。",
+                get: { libraryStore.anonymous1080PEnabled },
+                set: { libraryStore.setAnonymous1080PEnabled($0) }
+            )
+            .accessibilityIdentifier("mine.settings.playback.anonymous1080P")
             liveQualityPicker(
                 "直播默认画质", network: .wifi, get: { libraryStore.preferredLiveQuality },
                 set: { libraryStore.setPreferredLiveQuality($0) }

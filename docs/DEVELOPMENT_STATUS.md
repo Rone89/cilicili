@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1351`，`origin/main` 同步至 Build `1344` `7bb8920c`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1352`，`origin/main` 同步至 Build `1344` `7bb8920c`）
 - **最新已发布版本**：`2.3.1`（Build `1324`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.1
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
+
+### 新增「免登录 1080P」开关与全链路取流联动（2026-12-30，2.3.1 Build 1352 · 本地 `main`）
+- **分支与基线**　在 `main`（接续 `1d019162` / Build `1351`）实现对齐 PiliPlus 的「免登录 1080P」开关与全链路取流画质联动，6 项构建配置递进至 `2.3.1`（Build `1352`），保持本地未推送。
+- **已实现**　① **设置持久化与缓存隔离**（`LibraryStore+Keys.swift`、`LibraryStore+Playback.swift`、`LibraryStore+Persistence.swift`、`LibraryStore.swift`、`PlayURLCache.swift`、`AppDependencies.swift`）：新增 `anonymous1080PEnabled`（键 `cc.bili.playback.anonymous1080PEnabled.v1`，默认 `true`，自动纳入 `SettingsBackupService` 备份前缀），同步进 `ThreadSafeRequestSettings` 与 `PlayURLCacheLoginScope`；开关变更时自动清理 `PlayURLCache`、`VideoPreloadCenter`、`VideoPlaybackStandbyPool` 并重置取流授权状态，即时生效无旧缓存串用；② **全链路 `try_look` 与未登录画质收口**（`BiliAPIClient.swift`、`BiliAPIClient+VideoPlayback.swift`、`BiliAPIClient+PlaybackURLCore.swift`、`BiliAPIClient+PlaybackStartup.swift`）：新增 `shouldUseTryLook(isLoggedIn:anonymous1080PEnabled:)` 与 `effectivePlaybackRequestedQuality(requestedQuality:isLoggedIn:anonymous1080PEnabled:)`，覆盖 PiliPlus-style WBI、标准 WBI、Legacy 与 PGC 全部取流路径——未登录开启时附带 `try_look=1` 并将请求目标封顶 `qn=80`（避免默认请求 `112/120` 触发无效降级重拉），关闭时去掉 `try_look` 并收口至游客上限 `qn=64`；③ **播放设置入口与搜索索引**（`MinePlaybackSettingsView.swift`、`MineView.swift`）：在「播放设置 → 画质与解码」新增「免登录 1080P」开关并接入设置搜索关键词；④ **回归单测**（`biliTests/VideoDefaultQualitySelectionTests.swift`）：补齐 `shouldUseTryLook`、`effectivePlaybackRequestedQuality`、`PlayURLCacheLoginScope` 隔离及 `LibraryStore` 默认开启与持久化往返断言。
+- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，全部改动文件 **0 错误 / 0 新增告警**），`git diff --check` 通过。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器未跑单测；待按需安装至真机 `RCe2027` 或 `iPhone Duo` 模拟器，在未登录状态下分别切换开关开/关实测 1080P 与游客清晰度切换效果。
 
 ### 精确对齐原生普通操作按钮底色至 App Store `tertiarySystemFill`（`#EEEEEF`）（2026-12-30，2.3.1 Build 1351 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能提交 `2b9d8571`，接续 `efed452d` / Build `1350`）根据真机并排像素对比（App Store「获取」`#EEEEEF` `tertiarySystemFill` 12% 灰 vs iOS 26/27 `UIButton.Configuration.gray()` 默认 `#E9E9EA` `secondarySystemFill` 16% 灰），将原生普通样式圆按钮底色显式绑定为 `.tertiarySystemFill` 并完成真机安装，6 项构建配置为 `2.3.1`（Build `1351`，纯真机安装不递增构建号），保持本地未推送。

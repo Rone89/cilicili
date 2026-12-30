@@ -210,6 +210,8 @@ extension LibraryStore {
         updateValue(s, \.cellularPreferredVideoQuality,
             readVideoQuality(Self.cellularPreferredVideoQualityKey, default: Self.defaultCellularPreferredVideoQuality),
             notifyObjectWillChange: n)
+        updateValue(s, \.anonymous1080PEnabled, readBool(Self.anonymous1080PEnabledKey, default: true),
+            subject: s.anonymous1080PEnabledSubject, notifyObjectWillChange: n)
         updateValue(s, \.preferredLiveQuality,
             readLiveQuality(Self.preferredLiveQualityKey, default: Self.defaultPreferredLiveQuality),
             notifyObjectWillChange: n)

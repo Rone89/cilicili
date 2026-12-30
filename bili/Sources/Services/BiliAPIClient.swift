@@ -520,6 +520,7 @@ nonisolated final class BiliAPIClient: @unchecked Sendable {
         let playbackStreamSourcePreference: PlaybackStreamSourcePreference
         let homeRecommendFeedSourcePreference: HomeRecommendFeedSourcePreference
         let guestModeEnabled: Bool
+        let anonymous1080PEnabled: Bool
         let playbackCredentialVersion: Int
         let isAccountPurposeEnabled: Bool
         let effectivePreferredVideoQuality: Int?
@@ -539,7 +540,8 @@ nonisolated final class BiliAPIClient: @unchecked Sendable {
             preferredVideoQuality: preferred, cellularPreferredVideoQuality: cellular,
             playbackStreamSourcePreference: settings.playbackStreamSourcePreference,
             homeRecommendFeedSourcePreference: settings.homeRecommendFeedSourcePreference,
-            guestModeEnabled: settings.guestModeEnabled, playbackCredentialVersion: account.version,
+            guestModeEnabled: settings.guestModeEnabled, anonymous1080PEnabled: settings.anonymous1080PEnabled,
+            playbackCredentialVersion: account.version,
             isAccountPurposeEnabled: account.isPurposeEnabled,
             effectivePreferredVideoQuality: LibraryStore.effectivePreferredVideoQuality(
                 preferred: preferred, cellular: cellular, networkClass: PlaybackEnvironment.current.networkClass),
@@ -753,6 +755,7 @@ nonisolated extension BiliAPIClient {
             appAccessKey: s.appAccessKey, effectivePreferredVideoQuality: s.effectivePreferredVideoQuality,
             playbackStreamSourcePreference: s.playbackStreamSourcePreference, isLoggedIn: s.isLoggedIn,
             currentUserMID: s.currentUserMID, guestModeEnabled: s.guestModeEnabled,
+            anonymous1080PEnabled: s.anonymous1080PEnabled,
             playbackCredentialVersion: s.playbackCredentialVersion, isAccountPurposeEnabled: s.isAccountPurposeEnabled)
     }
     func videoContentRequestContext() async -> VideoContentRequestContext {

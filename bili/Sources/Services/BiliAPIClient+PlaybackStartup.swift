@@ -65,15 +65,19 @@ extension BiliAPIClient {
         requestLease: StartupPlayURLRequestLease? = nil, requestSource: StartupPlayURLRequestSource = .preload
     ) async throws -> PlayURLData {
         let snapshot = requestSnapshot(purpose: .playback)
-        let requestedQuality =
+        let rawRequestedQuality =
             (preferredQuality ?? snapshot.effectivePreferredVideoQuality) ?? LibraryStore.defaultPreferredVideoQuality
+        let requestedQuality = Self.effectivePlaybackRequestedQuality(
+            requestedQuality: rawRequestedQuality, isLoggedIn: snapshot.isLoggedIn,
+            anonymous1080PEnabled: snapshot.anonymous1080PEnabled)
         let key = PlayURLCacheKey(
             bvid: bvid, cid: cid, requestedQuality: requestedQuality, audioLanguage: "default", fnval: "4048",
             fnver: "0", platform: Self.playURLCachePlatform(
                 snapshot.playbackStreamSourcePreference.cachePlatform, requestedQuality: requestedQuality,
                 isStartup: true))
         let scope = PlayURLCacheLoginScope(isLoggedIn: snapshot.isLoggedIn, userMID: snapshot.currentUserMID,
-            guestModeEnabled: snapshot.guestModeEnabled, credentialVersion: snapshot.playbackCredentialVersion)
+            guestModeEnabled: snapshot.guestModeEnabled, credentialVersion: snapshot.playbackCredentialVersion,
+            anonymous1080PEnabled: snapshot.anonymous1080PEnabled)
         if let cached = await playURLCache.value(for: key, scope: scope, requiredQuality: requestedQuality,
             allowsVerifiedLowerQualityFallback: PiliPlusStylePlayURLSelectionExperiment.stored()) {
             PlayerMetricsLog.logger.info(
@@ -94,9 +98,12 @@ extension BiliAPIClient {
     private func fetchStartupPlayURLUncached(bvid: String, cid: Int, page: Int? = nil, preferredQuality: Int? = nil,
         requestLease: StartupPlayURLRequestLease?, requestSource: StartupPlayURLRequestSource,
         fallbackDeadlineExperimentEnabled: Bool) async throws -> PlayURLData {
-        let storedPreferredQuality = requestSnapshot().effectivePreferredVideoQuality
-        let requestedQuality =
-            (preferredQuality ?? storedPreferredQuality) ?? LibraryStore.defaultPreferredVideoQuality
+        let snapshot = requestSnapshot(purpose: .playback)
+        let rawRequestedQuality =
+            (preferredQuality ?? snapshot.effectivePreferredVideoQuality) ?? LibraryStore.defaultPreferredVideoQuality
+        let requestedQuality = Self.effectivePlaybackRequestedQuality(
+            requestedQuality: rawRequestedQuality, isLoggedIn: snapshot.isLoggedIn,
+            anonymous1080PEnabled: snapshot.anonymous1080PEnabled)
         let requestStart = CACurrentMediaTime()
         var bestStartupData: PlayURLData?
         let raceStart = CACurrentMediaTime()
@@ -228,30 +235,38 @@ extension BiliAPIClient {
         let stageStart = CACurrentMediaTime()
         let referer = "https://www.bilibili.com/video/\(bvid)"
         let snapshot = requestSnapshot(purpose: .playback)
-        let requestedQuality = preferredQuality ?? snapshot.effectivePreferredVideoQuality ?? 112
+        let rawRequestedQuality = preferredQuality ?? snapshot.effectivePreferredVideoQuality ?? 112
+        let requestedQuality = Self.effectivePlaybackRequestedQuality(
+            requestedQuality: rawRequestedQuality, isLoggedIn: snapshot.isLoggedIn,
+            anonymous1080PEnabled: snapshot.anonymous1080PEnabled)
+        let primaryTryLook = Self.shouldUseTryLook(
+            isLoggedIn: snapshot.isLoggedIn, anonymous1080PEnabled: snapshot.anonymous1080PEnabled)
+        let anonymousTryLook = snapshot.anonymous1080PEnabled
         let streamSource = snapshot.playbackStreamSourcePreference
         let authCookie = snapshot.cookieHeader
         let anonCookie = snapshot.anonymousCookieHeader
         let primaryOrder = PlayURLCodecPreference.primaryPlaybackOrder(requestedQuality: requestedQuality)
         func runStage(_ stage: String, keys: WBIKeys, cookie: String, modePrefix: String,
-            codecs: [PlayURLCodecPreference]) async throws -> PlayURLData {
+            codecs: [PlayURLCodecPreference], tryLook: Bool) async throws -> PlayURLData {
             let data = try await fetchWBIPlayURLWithCodecFallbacks(
                 bvid: bvid, cid: cid, requestedQuality: requestedQuality, keys: keys, referer: referer,
-                cookieHeader: cookie, stagePrefix: stage, cookieModePrefix: "\(modePrefix)-\(streamSource.cachePlatform)",
+                cookieHeader: cookie, stagePrefix: stage,
+                cookieModePrefix: "\(modePrefix)-\(streamSource.cachePlatform)-tl\(tryLook ? 1 : 0)",
                 credentialVersion: snapshot.playbackCredentialVersion, streamSource: streamSource,
-                priority: URLSessionTask.highPriority, codecPreferences: codecs)
+                priority: URLSessionTask.highPriority, codecPreferences: codecs, tryLook: tryLook)
             logPlayURLStage(stage, bvid: bvid, cid: cid, start: stageStart, data: data)
             return data
         }
         var lastError: Error?
         do {
             return try await runStage(
-                "startupWBI", keys: keys, cookie: authCookie, modePrefix: "auth-wbi-cached", codecs: primaryOrder)
+                "startupWBI", keys: keys, cookie: authCookie, modePrefix: "auth-wbi-cached", codecs: primaryOrder,
+                tryLook: primaryTryLook)
         } catch { lastError = error }
         if let error = lastError, shouldRetryWBIAnonymously(after: error) {
             do {
                 return try await runStage("startupWBIAnonymous", keys: keys, cookie: anonCookie,
-                    modePrefix: "anon-wbi-cached", codecs: primaryOrder)
+                    modePrefix: "anon-wbi-cached", codecs: primaryOrder, tryLook: anonymousTryLook)
             } catch { lastError = error }
         }
         guard let error = lastError, shouldRefreshWBIKeys(after: error) else {
@@ -260,19 +275,21 @@ extension BiliAPIClient {
         let refreshedKeys = try await refreshPlaybackSigningKeys()
         do {
             return try await runStage("startupWBIRefreshed", keys: refreshedKeys, cookie: authCookie,
-                modePrefix: "auth-wbi-refreshed", codecs: primaryOrder)
+                modePrefix: "auth-wbi-refreshed", codecs: primaryOrder, tryLook: primaryTryLook)
         } catch { lastError = error }
         if let error = lastError, shouldRetryWBIAnonymously(after: error) || Self.isRiskControlSigningError(error) {
             do {
                 return try await runStage("startupWBIRefreshedAnonymous", keys: refreshedKeys, cookie: anonCookie,
-                    modePrefix: "anon-wbi-refreshed", codecs: primaryOrder)
+                    modePrefix: "anon-wbi-refreshed", codecs: primaryOrder, tryLook: anonymousTryLook)
             } catch { lastError = error }
         }
         if let error = lastError, shouldTryExtendedPlayURLCodecFallback(after: error) {
+            let usesAnonymous = !anonCookie.isEmpty
             return try await runStage("startupWBIExtended", keys: refreshedKeys,
-                cookie: anonCookie.isEmpty ? authCookie : anonCookie,
-                modePrefix: anonCookie.isEmpty ? "auth-wbi-extended" : "anon-wbi-extended",
-                codecs: PlayURLCodecPreference.extendedPlaybackOrder(requestedQuality: requestedQuality))
+                cookie: usesAnonymous ? anonCookie : authCookie,
+                modePrefix: usesAnonymous ? "anon-wbi-extended" : "auth-wbi-extended",
+                codecs: PlayURLCodecPreference.extendedPlaybackOrder(requestedQuality: requestedQuality),
+                tryLook: usesAnonymous ? anonymousTryLook : primaryTryLook)
         }
         throw lastError ?? BiliAPIError.emptyPlayURL
     }
@@ -676,7 +693,9 @@ extension BiliAPIClient {
         do {
             let requestTask = Task<BiliResponse<PlayURLData>, Error>(priority: .userInitiated) { [self] in
                 let query = Self.piliPlusStylePlayURLQuery(
-                    bvid: bvid, cid: cid, qn: queryQuality, tryLook: !context.isLoggedIn)
+                    bvid: bvid, cid: cid, qn: queryQuality,
+                    tryLook: Self.shouldUseTryLook(
+                        isLoggedIn: context.isLoggedIn, anonymous1080PEnabled: context.anonymous1080PEnabled))
                 return try await get(
                     base: baseURL, path: "/x/player/wbi/playurl", query: WBISigner.sign(query, keys: keys),
                     referer: "https://www.bilibili.com/video/\(BiliVideoID.canonicalPlayableID(bvid))",

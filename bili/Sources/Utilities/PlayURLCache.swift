@@ -11,11 +11,16 @@ nonisolated struct PlayURLCacheLoginScope: Hashable, Sendable {
     let userMID: Int?
     let guestModeEnabled: Bool
     let credentialVersion: Int
-    init(isLoggedIn: Bool, userMID: Int?, guestModeEnabled: Bool, credentialVersion: Int = 0) {
+    let anonymous1080PEnabled: Bool
+    init(
+        isLoggedIn: Bool, userMID: Int?, guestModeEnabled: Bool, credentialVersion: Int = 0,
+        anonymous1080PEnabled: Bool = true
+    ) {
         self.isLoggedIn = isLoggedIn
         self.userMID = userMID
         self.guestModeEnabled = guestModeEnabled
         self.credentialVersion = credentialVersion
+        self.anonymous1080PEnabled = anonymous1080PEnabled
     }
 }
 

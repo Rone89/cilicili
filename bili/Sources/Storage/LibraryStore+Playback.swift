@@ -7,6 +7,7 @@ import Observation
     var playbackHistorySyncThresholdSeconds = LibraryStore.defaultPlaybackHistorySyncThresholdSeconds
     var preferredVideoQuality: Int? = LibraryStore.defaultPreferredVideoQuality
     var cellularPreferredVideoQuality: Int? = LibraryStore.defaultCellularPreferredVideoQuality
+    var anonymous1080PEnabled = true
     var preferredLiveQuality: Int? = LibraryStore.defaultPreferredLiveQuality
     var cellularPreferredLiveQuality: Int? = LibraryStore.defaultCellularPreferredLiveQuality
     var playbackStreamSourcePreference: PlaybackStreamSourcePreference =
@@ -29,6 +30,7 @@ import Observation
 
     @ObservationIgnored let playbackStreamSourcePreferenceSubject =
         CurrentValueSubject<PlaybackStreamSourcePreference, Never>(LibraryStore.defaultPlaybackStreamSourcePreference)
+    @ObservationIgnored let anonymous1080PEnabledSubject = CurrentValueSubject<Bool, Never>(true)
     @ObservationIgnored let playerThreeZoneVerticalGestureEnabledSubject = CurrentValueSubject<Bool, Never>(false)
     @ObservationIgnored let playerPinchFullscreenGestureEnabledSubject = CurrentValueSubject<Bool, Never>(false)
     @ObservationIgnored let portraitNativeSwipeBackEnabledSubject = CurrentValueSubject<Bool, Never>(true)
@@ -117,6 +119,11 @@ extension LibraryStore {
         let normalized = Self.normalizedVideoQuality(quality)
         updateValue(playbackState, \.cellularPreferredVideoQuality, normalized, syncsRequestSettings: true)
         userDefaults.set(normalized ?? 0, forKey: Self.cellularPreferredVideoQualityKey)
+    }
+    func setAnonymous1080PEnabled(_ isEnabled: Bool) {
+        store(
+            playbackState, \.anonymous1080PEnabled, isEnabled, key: Self.anonymous1080PEnabledKey,
+            subject: playbackState.anonymous1080PEnabledSubject, syncsRequestSettings: true)
     }
     func setPreferredLiveQuality(_ quality: Int?) {
         let normalized = Self.normalizedLiveQuality(quality)

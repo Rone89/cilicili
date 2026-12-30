@@ -119,6 +119,56 @@ final class VideoDefaultQualitySelectionTests: H264PlaybackTestCase {
             bvid: "BVtest", cid: 123, qn: 116, streamSource: .web, tryLook: true)
         XCTAssertEqual(query["try_look"], "1")
     }
+    func testAnonymous1080PPolicyControlsTryLookAndQualityCeiling() {
+        XCTAssertTrue(BiliAPIClient.shouldUseTryLook(isLoggedIn: false, anonymous1080PEnabled: true))
+        XCTAssertFalse(BiliAPIClient.shouldUseTryLook(isLoggedIn: false, anonymous1080PEnabled: false))
+        XCTAssertFalse(BiliAPIClient.shouldUseTryLook(isLoggedIn: true, anonymous1080PEnabled: true))
+        XCTAssertFalse(BiliAPIClient.shouldUseTryLook(isLoggedIn: true, anonymous1080PEnabled: false))
+
+        XCTAssertEqual(
+            BiliAPIClient.effectivePlaybackRequestedQuality(
+                requestedQuality: 120, isLoggedIn: false, anonymous1080PEnabled: true), 80)
+        XCTAssertEqual(
+            BiliAPIClient.effectivePlaybackRequestedQuality(
+                requestedQuality: 64, isLoggedIn: false, anonymous1080PEnabled: true), 64)
+        XCTAssertEqual(
+            BiliAPIClient.effectivePlaybackRequestedQuality(
+                requestedQuality: 112, isLoggedIn: false, anonymous1080PEnabled: false), 64)
+        XCTAssertEqual(
+            BiliAPIClient.effectivePlaybackRequestedQuality(
+                requestedQuality: 32, isLoggedIn: false, anonymous1080PEnabled: false), 32)
+        XCTAssertEqual(
+            BiliAPIClient.effectivePlaybackRequestedQuality(
+                requestedQuality: 120, isLoggedIn: true, anonymous1080PEnabled: false), 120)
+
+        let enabledScope = PlayURLCacheLoginScope(
+            isLoggedIn: false, userMID: nil, guestModeEnabled: false, credentialVersion: 1,
+            anonymous1080PEnabled: true)
+        let disabledScope = PlayURLCacheLoginScope(
+            isLoggedIn: false, userMID: nil, guestModeEnabled: false, credentialVersion: 1,
+            anonymous1080PEnabled: false)
+        XCTAssertNotEqual(enabledScope, disabledScope)
+    }
+    @MainActor func testLibraryStoreAnonymous1080PDefaultsEnabledAndPersists() {
+        let suiteName = "cc.bili.tests.anonymous1080P.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("Unable to create isolated UserDefaults suite")
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = LibraryStore(userDefaults: defaults)
+        XCTAssertTrue(store.anonymous1080PEnabled)
+        XCTAssertTrue(store.threadSafeRequestSettings().anonymous1080PEnabled)
+
+        store.setAnonymous1080PEnabled(false)
+        XCTAssertFalse(store.anonymous1080PEnabled)
+        XCTAssertFalse(store.threadSafeRequestSettings().anonymous1080PEnabled)
+
+        let reloaded = LibraryStore(userDefaults: defaults)
+        XCTAssertFalse(reloaded.anonymous1080PEnabled)
+        XCTAssertFalse(reloaded.threadSafeRequestSettings().anonymous1080PEnabled)
+    }
     func testPiliPlusStyleDiagnosticReportsBaseQualityRequest() {
         let message = BiliAPIClient.piliPlusStylePlayURLDiagnosticMessage(
             result: "success", requestedQuality: 116, queryQuality: 80, selectedQuality: 112, requests: 1,

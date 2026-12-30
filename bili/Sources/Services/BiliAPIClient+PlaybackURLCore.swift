@@ -227,7 +227,8 @@ extension BiliAPIClient {
     func cachedPlayablePlayURLFallback(bvid: String, cid: Int) async -> PlayURLData? {
         let context = await playbackAPIRequestContext()
         let scope = PlayURLCacheLoginScope(isLoggedIn: context.isLoggedIn, userMID: context.currentUserMID,
-            guestModeEnabled: context.guestModeEnabled, credentialVersion: context.playbackCredentialVersion)
+            guestModeEnabled: context.guestModeEnabled, credentialVersion: context.playbackCredentialVersion,
+            anonymous1080PEnabled: context.anonymous1080PEnabled)
         guard let data = await playURLCache.playableFallback(bvid: bvid, cid: cid, platform: nil, scope: scope) else {
             return nil
         }
@@ -405,6 +406,16 @@ extension BiliAPIClient {
         }
         return data
     }
+    nonisolated static func shouldUseTryLook(isLoggedIn: Bool, anonymous1080PEnabled: Bool) -> Bool {
+        !isLoggedIn && anonymous1080PEnabled
+    }
+    nonisolated static func effectivePlaybackRequestedQuality(
+        requestedQuality: Int, isLoggedIn: Bool, anonymous1080PEnabled: Bool
+    ) -> Int {
+        guard !isLoggedIn else { return requestedQuality }
+        let ceiling = anonymous1080PEnabled ? 80 : 64
+        return min(requestedQuality, ceiling)
+    }
     nonisolated static func playURLQuery(bvid: String, cid: Int, qn: Int, streamSource: PlaybackStreamSourcePreference,
         codecPreference: PlayURLCodecPreference = .hevc, tryLook: Bool = true) -> [String: String] {
         let idParam = BiliVideoID.playURLIdentifierQueryItem(for: bvid)
@@ -442,7 +453,8 @@ extension BiliAPIClient {
     nonisolated func fetchLegacyPlayURLWithCodecFallbacks(
         bvid: String, cid: Int, requestedQuality: Int, referer: String, cookieHeader: String,
         streamSource: PlaybackStreamSourcePreference, priority: Float,
-        codecPreferences: [PlayURLCodecPreference]? = nil, allowsCodecFallbackAfterAnyError: Bool = false
+        codecPreferences: [PlayURLCodecPreference]? = nil, tryLook: Bool = true,
+        allowsCodecFallbackAfterAnyError: Bool = false
     ) async throws -> PlayURLData {
         let ordered = codecPreferences?.isEmpty == false
             ? codecPreferences! : PlayURLCodecPreference.extendedPlaybackOrder(requestedQuality: requestedQuality)
@@ -451,7 +463,7 @@ extension BiliAPIClient {
         for codecPreference in ordered {
             do {
                 let query = Self.playURLQuery(bvid: bvid, cid: cid, qn: requestedQuality, streamSource: streamSource,
-                    codecPreference: codecPreference)
+                    codecPreference: codecPreference, tryLook: tryLook)
                 let response: BiliResponse<PlayURLData> = try await get(
                     base: baseURL, path: "/x/player/playurl", query: query, referer: referer,
                     userAgent: userAgent(for: streamSource), cookieHeader: cookieHeader,
@@ -549,13 +561,17 @@ extension BiliAPIClient {
     func fetchPlayURL(bvid: String, cid: Int, qn: Int = 112, page: Int? = nil, preferredQuality: Int? = nil)
         async throws -> PlayURLData {
         let context = await playbackAPIRequestContext()
-        let requestedQuality = preferredQuality ?? context.effectivePreferredVideoQuality ?? qn
+        let rawRequestedQuality = preferredQuality ?? context.effectivePreferredVideoQuality ?? qn
+        let requestedQuality = Self.effectivePlaybackRequestedQuality(
+            requestedQuality: rawRequestedQuality, isLoggedIn: context.isLoggedIn,
+            anonymous1080PEnabled: context.anonymous1080PEnabled)
         let key = PlayURLCacheKey(
             bvid: bvid, cid: cid, requestedQuality: requestedQuality, audioLanguage: "default", fnval: "4048",
             fnver: "0", platform: Self.playURLCachePlatform(
                 context.playbackStreamSourcePreference.cachePlatform, requestedQuality: requestedQuality))
         let scope = PlayURLCacheLoginScope(isLoggedIn: context.isLoggedIn, userMID: context.currentUserMID,
-            guestModeEnabled: context.guestModeEnabled, credentialVersion: context.playbackCredentialVersion)
+            guestModeEnabled: context.guestModeEnabled, credentialVersion: context.playbackCredentialVersion,
+            anonymous1080PEnabled: context.anonymous1080PEnabled)
         if let cached = await cachedPlayURL(for: key, scope: scope, requiredQuality: requestedQuality) {
             PlayerMetricsLog.logger.info(
                 "playURLMemoryCacheHit bvid=\(bvid, privacy: .public) cid=\(cid, privacy: .public) qn=\(requestedQuality, privacy: .public)"
@@ -577,12 +593,18 @@ extension BiliAPIClient {
         let snapshot = requestSnapshot(purpose: .playback)
         let anonymousCookieHeader = snapshot.anonymousCookieHeader
         let playCookieHeader = snapshot.cookieHeader
-        let requestedQuality = preferredQuality ?? snapshot.effectivePreferredVideoQuality ?? qn
+        let rawRequestedQuality = preferredQuality ?? snapshot.effectivePreferredVideoQuality ?? qn
+        let requestedQuality = Self.effectivePlaybackRequestedQuality(
+            requestedQuality: rawRequestedQuality, isLoggedIn: snapshot.isLoggedIn,
+            anonymous1080PEnabled: snapshot.anonymous1080PEnabled)
+        let primaryTryLook = Self.shouldUseTryLook(
+            isLoggedIn: snapshot.isLoggedIn, anonymous1080PEnabled: snapshot.anonymous1080PEnabled)
+        let anonymousTryLook = snapshot.anonymous1080PEnabled
         let streamSource = snapshot.playbackStreamSourcePreference
         let initialCodecPreference =
             PlayURLCodecPreference.primaryPlaybackOrder(requestedQuality: requestedQuality).first ?? .hevc
         let query = Self.playURLQuery(bvid: bvid, cid: cid, qn: requestedQuality, streamSource: streamSource,
-            codecPreference: initialCodecPreference)
+            codecPreference: initialCodecPreference, tryLook: anonymousTryLook)
         var lastError: Error?
         var bestPlayableData: PlayURLData?
         logPlayURLStage("start", bvid: bvid, cid: cid, start: requestStart)
@@ -590,16 +612,16 @@ extension BiliAPIClient {
         do {
             let playable = try await runCachedPlayURLStage(
                 "wbiPrimary", bvid: bvid, cid: cid, qn: requestedQuality,
-                cookieMode: "auth-wbi-\(streamSource.cachePlatform)",
+                cookieMode: "auth-wbi-\(streamSource.cachePlatform)-tl\(primaryTryLook ? 1 : 0)",
                 credentialVersion: snapshot.playbackCredentialVersion, start: wbiStageStart
             ) { [self] in
                 let keys = try await fetchWBIKeys(priority: URLSessionTask.highPriority)
                 return try await fetchWBIPlayURLWithCodecFallbacks(
                     bvid: bvid, cid: cid, requestedQuality: requestedQuality, keys: keys, referer: referer,
                     cookieHeader: playCookieHeader, stagePrefix: "wbiPrimary",
-                    cookieModePrefix: "auth-wbi-\(streamSource.cachePlatform)",
+                    cookieModePrefix: "auth-wbi-\(streamSource.cachePlatform)-tl\(primaryTryLook ? 1 : 0)",
                     credentialVersion: snapshot.playbackCredentialVersion, streamSource: streamSource,
-                    priority: URLSessionTask.highPriority)
+                    priority: URLSessionTask.highPriority, tryLook: primaryTryLook)
             }
             logPlayURLStage("wbiPrimary", bvid: bvid, cid: cid, start: wbiStageStart, data: playable)
             if shouldAcceptPlayURLData(playable, requestedQuality: requestedQuality) {
@@ -615,15 +637,15 @@ extension BiliAPIClient {
                 do {
                     let playable = try await runCachedPlayURLStage(
                         "wbiPrimaryRefreshed", bvid: bvid, cid: cid, qn: requestedQuality,
-                        cookieMode: "auth-wbi-refreshed-\(streamSource.cachePlatform)",
+                        cookieMode: "auth-wbi-refreshed-\(streamSource.cachePlatform)-tl\(primaryTryLook ? 1 : 0)",
                         credentialVersion: snapshot.playbackCredentialVersion, start: refreshStageStart
                     ) { [self] in
                         try await fetchWBIPlayURLWithCodecFallbacks(
                             bvid: bvid, cid: cid, requestedQuality: requestedQuality, keys: refreshedKeys,
                             referer: referer, cookieHeader: playCookieHeader, stagePrefix: "wbiPrimaryRefreshed",
-                            cookieModePrefix: "auth-wbi-refreshed-\(streamSource.cachePlatform)",
+                            cookieModePrefix: "auth-wbi-refreshed-\(streamSource.cachePlatform)-tl\(primaryTryLook ? 1 : 0)",
                             credentialVersion: snapshot.playbackCredentialVersion, streamSource: streamSource,
-                            priority: URLSessionTask.highPriority)
+                            priority: URLSessionTask.highPriority, tryLook: primaryTryLook)
                     }
                     logPlayURLStage("wbiPrimaryRefreshed", bvid: bvid, cid: cid, start: refreshStageStart, data: playable)
                     if shouldAcceptPlayURLData(playable, requestedQuality: requestedQuality) {
@@ -643,7 +665,7 @@ extension BiliAPIClient {
         }
         if streamSource != .web {
             let webQualityProbeStart = CACurrentMediaTime()
-            let webMode = "auth-wbi-webQualityProbe-\(PlaybackStreamSourcePreference.web.cachePlatform)"
+            let webMode = "auth-wbi-webQualityProbe-\(PlaybackStreamSourcePreference.web.cachePlatform)-tl\(primaryTryLook ? 1 : 0)"
             do {
                 let playable = try await runCachedPlayURLStage(
                     "wbiWebQualityProbe", bvid: bvid, cid: cid, qn: requestedQuality, cookieMode: webMode,
@@ -654,7 +676,7 @@ extension BiliAPIClient {
                         bvid: bvid, cid: cid, requestedQuality: requestedQuality, keys: keys, referer: referer,
                         cookieHeader: playCookieHeader, stagePrefix: "wbiWebQualityProbe", cookieModePrefix: webMode,
                         credentialVersion: snapshot.playbackCredentialVersion, streamSource: .web,
-                        priority: URLSessionTask.highPriority)
+                        priority: URLSessionTask.highPriority, tryLook: primaryTryLook)
                 }
                 logPlayURLStage("wbiWebQualityProbe", bvid: bvid, cid: cid, start: webQualityProbeStart, data: playable)
                 if shouldAcceptPlayURLData(playable, requestedQuality: requestedQuality) {
@@ -672,12 +694,13 @@ extension BiliAPIClient {
         do {
             let playable = try await runCachedPlayURLStage(
                 "legacyPrimary", bvid: bvid, cid: cid, qn: requestedQuality,
-                cookieMode: "auth-legacy-\(streamSource.cachePlatform)",
+                cookieMode: "auth-legacy-\(streamSource.cachePlatform)-tl\(primaryTryLook ? 1 : 0)",
                 credentialVersion: snapshot.playbackCredentialVersion, start: legacyStageStart
             ) { [self] in
                 try await fetchLegacyPlayURLWithCodecFallbacks(
                     bvid: bvid, cid: cid, requestedQuality: requestedQuality, referer: referer,
-                    cookieHeader: playCookieHeader, streamSource: streamSource, priority: URLSessionTask.highPriority)
+                    cookieHeader: playCookieHeader, streamSource: streamSource, priority: URLSessionTask.highPriority,
+                    tryLook: primaryTryLook)
             }
             logPlayURLStage("legacyPrimary", bvid: bvid, cid: cid, start: legacyStageStart, data: playable)
             if shouldAcceptPlayURLData(playable, requestedQuality: requestedQuality) {
@@ -710,12 +733,12 @@ extension BiliAPIClient {
         do {
             let playableFallback = try await runCachedPlayURLStage(
                 "legacyAnonymousFallback", bvid: bvid, cid: cid, qn: requestedQuality,
-                cookieMode: "anon-legacy-\(streamSource.cachePlatform)",
+                cookieMode: "anon-legacy-\(streamSource.cachePlatform)-tl\(anonymousTryLook ? 1 : 0)",
                 credentialVersion: snapshot.playbackCredentialVersion, start: legacyAnonymousStageStart
             ) { [self] in
                 try await fetchLegacyPlayURLWithCodecFallbacks(bvid: bvid, cid: cid,
                     requestedQuality: requestedQuality, referer: referer, cookieHeader: anonymousCookieHeader,
-                    streamSource: streamSource, priority: URLSessionTask.highPriority)
+                    streamSource: streamSource, priority: URLSessionTask.highPriority, tryLook: anonymousTryLook)
             }
             logPlayURLStage("legacyAnonymousFallback", bvid: bvid, cid: cid, start: legacyAnonymousStageStart,
                 data: playableFallback)

@@ -14,6 +14,7 @@ extension LibraryStore {
     static let playbackHistorySyncThresholdSecondsKey = "cc.bili.playback.historySyncThresholdSeconds.v1"
     static let preferredVideoQualityKey = "cc.bili.playback.preferredVideoQuality.v1"
     static let cellularPreferredVideoQualityKey = "cc.bili.playback.cellularPreferredVideoQuality.v1"
+    static let anonymous1080PEnabledKey = "cc.bili.playback.anonymous1080PEnabled.v1"
     static let preferredLiveQualityKey = "cc.bili.playback.preferredLiveQuality.v1"
     static let cellularPreferredLiveQualityKey = "cc.bili.playback.cellularPreferredLiveQuality.v1"
     static let playbackStreamSourcePreferenceKey = "cc.bili.playback.streamSourcePreference.v1"

@@ -250,6 +250,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     nonisolated struct ThreadSafeRequestSettings: Sendable {
         var preferredVideoQuality: Int? = LibraryStore.defaultPreferredVideoQuality
         var cellularPreferredVideoQuality: Int? = LibraryStore.defaultCellularPreferredVideoQuality
+        var anonymous1080PEnabled = true
         var preferredLiveQuality: Int? = LibraryStore.defaultPreferredLiveQuality
         var cellularPreferredLiveQuality: Int? = LibraryStore.defaultCellularPreferredLiveQuality
         var playbackStreamSourcePreference: PlaybackStreamSourcePreference =
@@ -288,6 +289,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @TrackedPublished private(set) var homeRecommendFeedSourcePreference: HomeRecommendFeedSourcePreference
     @TrackedPublished private(set) var showsHotSearches: Bool
     @TrackedPublished private(set) var playbackStreamSourcePreference: PlaybackStreamSourcePreference
+    @TrackedPublished private(set) var anonymous1080PEnabled: Bool
     @TrackedPublished private(set) var playerThreeZoneVerticalGestureEnabled: Bool
     @TrackedPublished private(set) var playerPinchFullscreenGestureEnabled: Bool
     @TrackedPublished private(set) var portraitNativeSwipeBackEnabled: Bool
@@ -363,6 +365,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
             navigation, \.showsHotSearches, subject: navigation.showsHotSearchesSubject)
         self._playbackStreamSourcePreference = TrackedPublished(
             playback, \.playbackStreamSourcePreference, subject: playback.playbackStreamSourcePreferenceSubject)
+        self._anonymous1080PEnabled = TrackedPublished(
+            playback, \.anonymous1080PEnabled, subject: playback.anonymous1080PEnabledSubject)
         self._playerThreeZoneVerticalGestureEnabled = TrackedPublished(
             playback, \.playerThreeZoneVerticalGestureEnabled,
             subject: playback.playerThreeZoneVerticalGestureEnabledSubject)
@@ -449,6 +453,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         let next = ThreadSafeRequestSettings(
             preferredVideoQuality: playbackState.preferredVideoQuality,
             cellularPreferredVideoQuality: playbackState.cellularPreferredVideoQuality,
+            anonymous1080PEnabled: playbackState.anonymous1080PEnabled,
             preferredLiveQuality: playbackState.preferredLiveQuality,
             cellularPreferredLiveQuality: playbackState.cellularPreferredLiveQuality,
             playbackStreamSourcePreference: playbackState.playbackStreamSourcePreference,

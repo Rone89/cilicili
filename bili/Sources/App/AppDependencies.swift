@@ -67,6 +67,14 @@ import UIKit
                 await VideoPreloadCenter.shared.clearPlayURLCache()
             }
         }.store(in: &sessionCancellables)
+        libraryStore.$anonymous1080PEnabled.removeDuplicates().dropFirst().sink { [weak self] _ in
+            VideoPlaybackStandbyPool.shared.clear(reason: "anonymous1080PChanged")
+            Task {
+                await PlayURLCache.shared.clearMemoryCache()
+                await VideoPreloadCenter.shared.clearPlayURLCache()
+                await self?.api.resetPlaybackAuthorizationState()
+            }
+        }.store(in: &sessionCancellables)
         NotificationCenter.default.publisher(for: .biliPlaybackNetworkClassDidChange).sink { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.playbackNetworkRefreshCoordinator.submit { [weak self] in

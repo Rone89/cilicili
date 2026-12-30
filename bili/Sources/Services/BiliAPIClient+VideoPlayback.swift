@@ -16,6 +16,7 @@ nonisolated struct PlaybackAPIRequestContext: Sendable {
     let isLoggedIn: Bool
     let currentUserMID: Int?
     let guestModeEnabled: Bool
+    let anonymous1080PEnabled: Bool
     let playbackCredentialVersion: Int
     let isAccountPurposeEnabled: Bool
 }
@@ -314,7 +315,12 @@ extension BiliAPIClient {
     nonisolated func fetchPgcPlayURL(bvid: String, cid: Int, seasonID: Int?, epID: Int?, qn: Int = 112,
         preferredQuality: Int? = nil) async throws -> PlayURLData {
         let context = await playbackAPIRequestContext()
-        let requestedQuality = preferredQuality ?? context.effectivePreferredVideoQuality ?? qn
+        let rawRequestedQuality = preferredQuality ?? context.effectivePreferredVideoQuality ?? qn
+        let requestedQuality = Self.effectivePlaybackRequestedQuality(
+            requestedQuality: rawRequestedQuality, isLoggedIn: context.isLoggedIn,
+            anonymous1080PEnabled: context.anonymous1080PEnabled)
+        let tryLook = Self.shouldUseTryLook(
+            isLoggedIn: context.isLoggedIn, anonymous1080PEnabled: context.anonymous1080PEnabled)
         let streamSource = context.playbackStreamSourcePreference
         var keys = try await fetchWBIKeys(priority: URLSessionTask.highPriority)
         let referer =
@@ -334,7 +340,8 @@ extension BiliAPIClient {
                 do {
                     var query = ["cid": String(cid), "qn": String(requestedQuality), "fnval": "4048", "fnver": "0",
                         "fourk": "1", "platform": streamSource.playURLPlatform, "high_quality": "1", "otype": "json",
-                        "try_look": "1", "gaia_source": "pre-load", "isGaiaAvoided": "true", "web_location": "1315873"]
+                        "gaia_source": "pre-load", "isGaiaAvoided": "true", "web_location": "1315873"]
+                    if tryLook { query["try_look"] = "1" }
                     if bvid.hasPrefix("BV") { query["bvid"] = bvid }
                     if let seasonID { query["season_id"] = String(seasonID) }
                     if let epID { query["ep_id"] = String(epID) }
