@@ -5,9 +5,9 @@ import SwiftUI
 import UIKit
 
 enum VideoDetailTheme {
-    static let background = Color(.systemGroupedBackground)
-    static let surface = Color(.secondarySystemGroupedBackground)
-    static let secondarySurface = Color(.tertiarySystemGroupedBackground)
+    static let background = Color(.systemBackground)
+    static let surface = Color(.secondarySystemBackground)
+    static let secondarySurface = Color(.secondarySystemBackground)
 }
 
 nonisolated enum VideoDetailSkeletonStyle {

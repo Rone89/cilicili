@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1345`，`origin/main` 同步至 Build `1344` `7bb8920c`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1346`，`origin/main` 同步至 Build `1344` `7bb8920c`）
 - **最新已发布版本**：`2.3.1`（Build `1324`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.1
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
+
+### 视频详情页切入 Apple HIG 标准内容纯白底体系（方案 A）（2026-12-30，2.3.1 Build 1346 · 本地 `main`）
+- **分支与基线**　在 `main`（接续 `b038738b` / Build `1345`）按用户选定的方案 A 将视频详情页 `VideoDetailTheme` 切换至标准内容纯白底体系，6 项构建配置同步递进至 `2.3.1`（Build `1346`），保持本地未推送。
+- **已实现**　调整 `bili/Sources/Features/VideoDetail/VideoDetailView.swift` 中的 `VideoDetailTheme`：`background` 由 `systemGroupedBackground` 改为 `systemBackground`（浅色纯白 / 深色纯黑），`surface` 与 `secondarySurface` 统一为 `secondarySystemBackground`（浅色浅灰 `#F2F2F7` / 深色 `#1C1C1E`），使视频详情页简介区、评论区与动态详情/专栏页完全统一、左右滑切页无缝衔接，同时解决评论区楼中楼预览块在浅色模式下与底色同色的问题。
+- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，改动源码文件 **0 告警 / 0 错误**），`git diff --check` 通过。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器未跑单测；真机 `RCe2027` 当前为 Build `1344`，待按需安装 Build `1346` 实测视频详情页浅/深色观感与简介↔评论左右滑过渡。
 
 ### 拉齐纯白底页面通用状态卡 HIG 表面语义层级（2026-12-30，2.3.1 Build 1345 · 本地 `main`）
 - **分支与基线**　在 `main`（接续 `origin/main` `7bb8920c` / Build `1344`）按 Apple HIG `color.md` 双底色体系规范完成全应用页面底色核查并拉齐 `BiliContentStateSurface` 在纯白底页面上的表面色层级，6 项构建配置同步递进至 `2.3.1`（Build `1345`），保持本地未推送。
