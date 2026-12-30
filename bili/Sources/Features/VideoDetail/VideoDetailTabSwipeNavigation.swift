@@ -1571,7 +1571,8 @@ private struct VideoDetailScrollingTabPage<Content: View>: View {
                 \.videoDetailCommentsTrailingInset, commentsTrailingInset ?? standardHorizontalInset
             ).scrollPosition($position)
                 .contentMargins(.bottom, bottomInset, for: .scrollContent).scrollIndicators(.hidden)
-                .nativeTopScrollEdgeEffect().onScrollGeometryChange(for: CGFloat.self) { geometry in
+                .scrollEdgeEffectStyle(.soft, for: .top).nativeTopScrollEdgeEffect()
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
                     guard onScrollOffsetChange != nil else { return 0 }
                     let raw = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
                     return (raw * 2).rounded() / 2

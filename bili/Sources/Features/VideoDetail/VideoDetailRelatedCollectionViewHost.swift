@@ -257,7 +257,7 @@ import UIKit
             view.selfSizingInvalidation = .enabled
             view.enforcesVerticalPanPolicy = props.context.usesSheetChrome
             if props.context.showsTopEdgeEffect {
-                view.topEdgeEffect.style = .automatic
+                view.topEdgeEffect.style = .soft
                 view.topEdgeEffect.isHidden = false
             }
             view.accessibilityIdentifier = "video.detail.collection"

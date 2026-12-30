@@ -5,22 +5,38 @@ import XCTest
 @testable import bili
 
 final class AppleHIGPartTwentyOneCraftTests: XCTestCase {
-    func testTopScrollEdgePolicyUsesAutomaticRootAndSoftSheetWithMatchingBarBackground() {
+    @MainActor func testTopScrollEdgePolicyUsesAutomaticRootAndSoftPushedAndSheetWithMatchingBarBackground() {
         XCTAssertFalse(
-            TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: false),
-            "Root and pushed full-screen pages should use `.automatic` top scroll edge"
+            TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: false, isPresented: false),
+            "Root tabs should use `.automatic` top scroll edge"
         )
         XCTAssertTrue(
-            TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: false),
-            "Root and pushed full-screen pages should keep `.toolbarBackground(.hidden, for: .navigationBar)`"
+            TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: false, isPresented: false),
+            "Root tabs should keep `.toolbarBackground(.hidden, for: .navigationBar)`"
         )
         XCTAssertTrue(
-            TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: true),
-            "Modal sheet containers should retain `.soft` top scroll edge blur"
+            TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: false, isPresented: true),
+            "Pushed secondary pages should use `.soft` top scroll edge blur"
         )
         XCTAssertFalse(
-            TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: true),
-            "Modal sheet containers should keep `.automatic` navigation bar background (Scheme C)"
+            TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: false, isPresented: true),
+            "Pushed secondary pages should keep `.automatic` navigation bar background for `.soft` edge"
+        )
+        XCTAssertTrue(
+            TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: true, isPresented: false),
+            "Embedded sheet containers should retain `.soft` top scroll edge blur"
+        )
+        XCTAssertFalse(
+            TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: true, isPresented: false),
+            "Embedded sheet containers should keep `.automatic` navigation bar background (Scheme C)"
+        )
+        XCTAssertTrue(
+            TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: true, isPresented: true),
+            "Presented modal sheet containers should retain `.soft` top scroll edge blur"
+        )
+        XCTAssertFalse(
+            TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: true, isPresented: true),
+            "Presented modal sheet containers should keep `.automatic` navigation bar background (Scheme C)"
         )
     }
 

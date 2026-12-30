@@ -13,7 +13,7 @@ import UIKit
         scrollView.showsVerticalScrollIndicator = true
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.contentInsetAdjustmentBehavior = .never
-        scrollView.topEdgeEffect.style = .automatic
+        scrollView.topEdgeEffect.style = .soft
         scrollView.topEdgeEffect.isHidden = false
         let hostedView = context.coordinator.hostingController.view!
         hostedView.backgroundColor = .clear

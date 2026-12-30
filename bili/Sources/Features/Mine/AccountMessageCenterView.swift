@@ -110,7 +110,7 @@ struct AccountMessageCenterView: View {
                 titleState.update(
                     scrollSum: sample.sum, insetsTop: sample.insetsTop, tracksRefreshInsetInflation: false)
             }
-            .toolbarBackground(.hidden, for: .navigationBar)
+            .nativeTopNavigationChrome()
             .toolbarVisibility(.visible, for: .navigationBar)
             .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: !isRootTabContent)
             .rootFloatingFeedTitle(

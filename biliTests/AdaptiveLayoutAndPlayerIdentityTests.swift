@@ -1550,20 +1550,31 @@ import XCTest
             DynamicGridCardMetrics.metadataRowHeight(for: .accessibility2),
             DynamicGridCardMetrics.metadataRowHeight(for: .large))
     }
-    func testTopScrollEdgePolicyUsesAutomaticOnRootAndSoftOnSheetWhileKeepingRootBarHidden() {
+    func testTopScrollEdgePolicyUsesAutomaticOnRootAndSoftOnPushedAndSheetPages() {
         XCTAssertFalse(
-            TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: false),
-            "Root and pushed full-screen pages should use `.automatic` top scroll edge")
+            TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: false, isPresented: false),
+            "Root tabs should use `.automatic` top scroll edge")
         XCTAssertTrue(
-            TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: false),
-            "Root and pushed full-screen pages must keep `.toolbarBackground(.hidden, for: .navigationBar)`")
+            TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: false, isPresented: false),
+            "Root tabs must keep `.toolbarBackground(.hidden, for: .navigationBar)`")
         XCTAssertTrue(
-            TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: true),
-            "Modal sheets and embedded sheet containers must keep system `.soft` top progressive blur")
+            TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: false, isPresented: true),
+            "Pushed secondary pages should use system `.soft` top scroll edge")
         XCTAssertFalse(
-            TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: true),
-            "Modal sheets keep automatic navigation bar background (Scheme C)"
-        )
+            TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: false, isPresented: true),
+            "Pushed secondary pages keep automatic navigation bar background for `.soft` edge")
+        XCTAssertTrue(
+            TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: true, isPresented: false),
+            "Embedded sheet containers must keep system `.soft` top progressive blur")
+        XCTAssertFalse(
+            TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: true, isPresented: false),
+            "Embedded sheet containers keep automatic navigation bar background (Scheme C)")
+        XCTAssertTrue(
+            TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: true, isPresented: true),
+            "Presented modal sheets must keep system `.soft` top progressive blur")
+        XCTAssertFalse(
+            TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: true, isPresented: true),
+            "Presented modal sheets keep automatic navigation bar background (Scheme C)")
     }
     func testVideoDetailSplitCommentsChromePolicyClearsHomeIndicatorAndCompactsNarrowPlaceholder() {
         XCTAssertEqual(VideoDetailSplitCommentsChromePolicy.toolbarBottomPadding(bottomSafeArea: 0), 16)

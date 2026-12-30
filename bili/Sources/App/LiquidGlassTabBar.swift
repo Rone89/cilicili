@@ -1,11 +1,20 @@
 import SwiftUI
 
 enum TopScrollEdgePolicy {
-    static func usesSoftTopScrollEdge(inSheetContainer prefersSoftTopScrollEdgeEffect: Bool) -> Bool {
-        prefersSoftTopScrollEdgeEffect
+    static func usesSoftTopScrollEdge(
+        inSheetContainer prefersSoftTopScrollEdgeEffect: Bool,
+        isPresented: Bool = false
+    ) -> Bool {
+        prefersSoftTopScrollEdgeEffect || isPresented
     }
-    static func hidesNavigationBarBackground(inSheetContainer prefersSoftTopScrollEdgeEffect: Bool) -> Bool {
-        !prefersSoftTopScrollEdgeEffect
+    static func hidesNavigationBarBackground(
+        inSheetContainer prefersSoftTopScrollEdgeEffect: Bool,
+        isPresented: Bool = false
+    ) -> Bool {
+        !usesSoftTopScrollEdge(
+            inSheetContainer: prefersSoftTopScrollEdgeEffect,
+            isPresented: isPresented
+        )
     }
 }
 
@@ -35,7 +44,9 @@ extension View {
     @ViewBuilder func rootFloatingTabBarContentPadding(extra: CGFloat = 0) -> some View {
         safeAreaPadding(.bottom, RootFloatingTabBarMetrics.contentBottomPadding + extra)
     }
-    @ViewBuilder func nativeTopNavigationChrome() -> some View { toolbarBackground(.hidden, for: .navigationBar) }
+    @ViewBuilder func nativeTopNavigationChrome() -> some View {
+        modifier(NativeTopNavigationChromeModifier())
+    }
     @ViewBuilder func rootNavigationTitle(_ title: String) -> some View { rootNavigationTitle(title) { EmptyView() } }
     @ViewBuilder func rootNavigationTitle<Accessory: View>(
         _ title: String, accessoryUsesFullWidth: Bool = false, @ViewBuilder accessory: @escaping () -> Accessory
@@ -94,6 +105,20 @@ extension View {
         } else {
             foregroundStyle(.white)
         }
+    }
+}
+
+private struct NativeTopNavigationChromeModifier: ViewModifier {
+    @Environment(\.isPresented) private var isPresented
+    @Environment(\.prefersSoftTopScrollEdgeEffect) private var prefersSoftTopScrollEdgeEffect
+    func body(content: Content) -> some View {
+        content.toolbarBackground(
+            TopScrollEdgePolicy.hidesNavigationBarBackground(
+                inSheetContainer: prefersSoftTopScrollEdgeEffect,
+                isPresented: isPresented
+            ) ? .hidden : .automatic,
+            for: .navigationBar
+        )
     }
 }
 
@@ -195,11 +220,15 @@ struct TopScrollEdgeEffect: ViewModifier {
     private final class ScrollState { var exceedsHideDistance = false }
     @ViewBuilder func body(content: Content) -> some View {
         let styled = content.scrollEdgeEffectStyle(
-            TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: prefersSoftTopScrollEdgeEffect)
-                ? .soft : .automatic, for: .top
+            TopScrollEdgePolicy.usesSoftTopScrollEdge(
+                inSheetContainer: prefersSoftTopScrollEdgeEffect,
+                isPresented: isPresented
+            ) ? .soft : .automatic, for: .top
         ).toolbarBackground(
-            TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: prefersSoftTopScrollEdgeEffect)
-                ? .hidden : .automatic, for: .navigationBar
+            TopScrollEdgePolicy.hidesNavigationBarBackground(
+                inSheetContainer: prefersSoftTopScrollEdgeEffect,
+                isPresented: isPresented
+            ) ? .hidden : .automatic, for: .navigationBar
         ).nativeBottomScrollEdgeBlur()
         if hidesRootNavigationTitle {
             styled.onScrollGeometryChange(for: Bool.self) {

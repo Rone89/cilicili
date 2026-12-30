@@ -823,9 +823,8 @@ struct AccountPrivateMessageConversationView: View {
                 if abs(size.width - conversationSize.width) > 0.5 || abs(size.height - conversationSize.height) > 0.5 {
                     conversationSize = size
                 }
-            }.navigationTitle(session.actor.name).toolbarTitleDisplayMode(.inline).toolbarBackground(
-                .hidden, for: .navigationBar
-            ).nativeTopScrollEdgeEffect().toolbar {
+            }.navigationTitle(session.actor.name).toolbarTitleDisplayMode(.inline)
+                .nativeTopNavigationChrome().nativeTopScrollEdgeEffect().toolbar {
                 ToolbarItem(placement: .principal) { NativePrivateMessageHeader(actor: session.actor) }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
