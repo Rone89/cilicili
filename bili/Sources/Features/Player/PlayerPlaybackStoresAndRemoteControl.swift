@@ -90,6 +90,7 @@ private struct PlayerNowPlayingMetadataFingerprint: Equatable {
     let playbackState: MPNowPlayingPlaybackState
     let isLiveStream: Bool
     let playbackContentMode: PlayerPlaybackContentMode
+    let isInBackgroundWithoutPiP: Bool
 }
 
 enum PlayerSystemMediaPresentationPolicy {
@@ -97,8 +98,10 @@ enum PlayerSystemMediaPresentationPolicy {
     static func continuesPlaybackInBackground(
         playbackContentMode: PlayerPlaybackContentMode, isLiveStream: Bool, backgroundPlaybackEnabled: Bool
     ) -> Bool { playbackContentMode == .audioOnly || backgroundPlaybackEnabled }
-    static func mediaType(for contentMode: PlayerPlaybackContentMode) -> MPNowPlayingInfoMediaType {
-        contentMode == .audioOnly ? .audio : .video
+    static func mediaType(
+        for contentMode: PlayerPlaybackContentMode, isInBackgroundWithoutPiP: Bool = false
+    ) -> MPNowPlayingInfoMediaType {
+        (contentMode == .audioOnly || isInBackgroundWithoutPiP) ? .audio : .video
     }
 }
 
@@ -129,6 +132,9 @@ enum PlayerNowPlayingPublicationPolicy {
     private var currentArtworkURL: URL?
     private var currentArtwork: MPMediaItemArtwork?
     private var artworkTask: Task<Void, Never>?
+    private var prewarmedArtworkURL: URL?
+    private var prewarmedArtwork: MPMediaItemArtwork?
+    private var prewarmArtworkTask: Task<Void, Never>?
     private var lastMetadataFingerprint: PlayerNowPlayingMetadataFingerprint?
     private var isReceivingRemoteControlEvents = false
     private var lastNextTrackEnabled, lastPreviousTrackEnabled: Bool?
@@ -180,16 +186,38 @@ enum PlayerNowPlayingPublicationPolicy {
             isReceivingRemoteControlEvents = false
         }
     }
+    func prewarmArtworkIfNeeded(for artworkURL: URL?) {
+        guard let artworkURL else {
+            prewarmArtworkTask?.cancel()
+            prewarmArtworkTask = nil
+            prewarmedArtworkURL = nil
+            prewarmedArtwork = nil
+            return
+        }
+        if prewarmedArtworkURL == artworkURL, prewarmedArtwork != nil || prewarmArtworkTask != nil { return }
+        prewarmArtworkTask?.cancel()
+        prewarmedArtworkURL = artworkURL
+        prewarmedArtwork = nil
+        prewarmArtworkTask = Task { @MainActor [weak self] in
+            let image = await RemoteImageCache.shared.load(url: artworkURL, scale: 1, targetPixelSize: 720)
+            guard let self, !Task.isCancelled, self.prewarmedArtworkURL == artworkURL else { return }
+            self.prewarmArtworkTask = nil
+            guard let image else { return }
+            self.prewarmedArtwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        }
+    }
     private func publishNowPlayingMetadata(for player: PlayerStateViewModel, force: Bool = false) {
         let playerID = ObjectIdentifier(player)
         guard currentPlayerID == playerID else { return }
         let duration = player.displayDuration.flatMap { $0 > 0 ? $0 : nil }
         let playbackState = player.nowPlayingPlaybackState
+        let isInBackgroundWithoutPiP = player.isAppInBackgroundForNowPlaying && !player.isPictureInPictureActive
         let fingerprint = PlayerNowPlayingMetadataFingerprint(
             playerID: playerID, title: player.title, artist: player.nowPlayingArtist, artworkURL: player.artworkURL,
             durationSeconds: duration.map { Int($0.rounded()) },
             playbackRatePercent: Int((player.playbackRate.rawValue * 100).rounded()), playbackState: playbackState,
-            isLiveStream: player.isNowPlayingLiveStream, playbackContentMode: player.playbackContentMode)
+            isLiveStream: player.isNowPlayingLiveStream, playbackContentMode: player.playbackContentMode,
+            isInBackgroundWithoutPiP: isInBackgroundWithoutPiP)
         let commandCenter = MPRemoteCommandCenter.shared()
         let nextEnabled = player.canRequestNextTrack
         if lastNextTrackEnabled != nextEnabled {
@@ -209,7 +237,7 @@ enum PlayerNowPlayingPublicationPolicy {
             MPMediaItemPropertyArtist: player.nowPlayingArtist, MPNowPlayingInfoPropertyPlaybackRate: effectiveRate,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: max(player.playbackRate.rawValue, 0),
             MPNowPlayingInfoPropertyMediaType: PlayerSystemMediaPresentationPolicy.mediaType(
-                for: player.playbackContentMode).rawValue, ]
+                for: player.playbackContentMode, isInBackgroundWithoutPiP: isInBackgroundWithoutPiP).rawValue, ]
         if player.isNowPlayingLiveStream {
             info[MPNowPlayingInfoPropertyIsLiveStream] = true
         } else if let duration {
@@ -230,14 +258,24 @@ enum PlayerNowPlayingPublicationPolicy {
             return }
         guard currentArtworkURL != artworkURL else { return }
         currentArtworkURL = artworkURL
-        currentArtwork = nil
         artworkTask?.cancel()
+        if prewarmedArtworkURL == artworkURL, let prewarmedArtwork {
+            currentArtwork = prewarmedArtwork
+            artworkTask = nil
+            return
+        }
+        currentArtwork = nil
         let playerID = ObjectIdentifier(player)
         artworkTask = Task { @MainActor [weak self, weak player] in
             let image = await RemoteImageCache.shared.load(url: artworkURL, scale: 1, targetPixelSize: 720)
-            guard let self, let player, !Task.isCancelled, self.currentPlayerID == playerID,
-                self.currentArtworkURL == artworkURL, let image else { return }
-            self.currentArtwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            guard let self, !Task.isCancelled, let image else { return }
+            let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            if self.prewarmedArtworkURL == nil || self.prewarmedArtworkURL == artworkURL {
+                self.prewarmedArtworkURL = artworkURL
+                self.prewarmedArtwork = artwork
+            }
+            guard let player, self.currentPlayerID == playerID, self.currentArtworkURL == artworkURL else { return }
+            self.currentArtwork = artwork
             self.publishNowPlayingMetadata(for: player, force: true)
         }
     }

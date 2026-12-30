@@ -519,6 +519,12 @@ extension AVPlayerHLSBridgeEngine {
         }
     }
     func handlePausedTimeControlStatus(itemStatus: AVPlayerItem.Status?) {
+        if wantsPlayback, isWithinBackgroundSurfaceSuspendGrace, itemStatus == .readyToPlay {
+            PlayerMetricsLog.logger.info("avPlayerBackgroundSurfaceSuspend ignoring transient pause")
+            beginPlayback()
+            publishPlaybackState(.buffering)
+            return
+        }
         if Self.shouldTreatExternalPauseAsPausedIntent(
             wantsPlayback: wantsPlayback, hasObservedActivePlayback: hasObservedActivePlaybackForCurrentIntent,
             isPerformingSeek: isPerformingSeek, isAwaitingAudioSessionActivation: isAwaitingAudioSessionActivation,

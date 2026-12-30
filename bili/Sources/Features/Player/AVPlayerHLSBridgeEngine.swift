@@ -94,6 +94,13 @@ import UIKit
     var isPictureInPictureEnabled = false
     var allowsAutomaticPictureInPictureFromInline = true
     var isVideoSurfaceSuspendedForBackgroundPlayback = false
+    var videoSurfaceSuspendedAt: CFTimeInterval?
+    var isWithinBackgroundSurfaceSuspendGrace: Bool {
+        guard isVideoSurfaceSuspendedForBackgroundPlayback, let suspendedAt = videoSurfaceSuspendedAt else {
+            return false
+        }
+        return CACurrentMediaTime() - suspendedAt < 0.5
+    }
 
     var isCurrentVideoSurfaceHealthyForDisplay: Bool {
         guard !isStopped, !isVideoSurfaceSuspendedForBackgroundPlayback else { return false }

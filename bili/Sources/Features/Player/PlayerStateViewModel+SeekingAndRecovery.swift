@@ -41,6 +41,7 @@ extension PlayerStateViewModel {
         wantsAutoplay = true
         errorMessage = nil
         diagnosticsStore.setLastFailureReason(nil)
+        if continuesPlaybackInBackground { prewarmNowPlayingArtworkIfNeeded() }
         syncRemotePlaybackControls()
         let hasPlayableSource =
             playbackContentMode == .audioOnly ? streamSource.audioURL != nil : streamSource.videoURL != nil

@@ -82,6 +82,7 @@ extension AVPlayerHLSBridgeEngine {
     func resetActivePlaybackIntentState() {
         invalidateAudioSessionActivation()
         shouldPrerollPausedRecoveryAfterSeek = false
+        videoSurfaceSuspendedAt = nil
         wantsPlayback = false
         hasObservedActivePlaybackForCurrentIntent = false
         cancelTerminalStallWatchdog()

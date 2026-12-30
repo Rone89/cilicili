@@ -528,6 +528,178 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertFalse(PlayerSystemMediaControls.hasRegisteredRemoteCommands)
         XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
     }
+    @MainActor func testSystemMediaTypeReportsAudioInBackgroundWithoutPiP() {
+        XCTAssertEqual(
+            PlayerSystemMediaPresentationPolicy.mediaType(for: .video, isInBackgroundWithoutPiP: true), .audio)
+        XCTAssertEqual(
+            PlayerSystemMediaPresentationPolicy.mediaType(for: .video, isInBackgroundWithoutPiP: false), .video)
+        XCTAssertEqual(
+            PlayerSystemMediaPresentationPolicy.mediaType(for: .audioOnly, isInBackgroundWithoutPiP: false), .audio)
+        XCTAssertEqual(
+            PlayerSystemMediaPresentationPolicy.mediaType(for: .audioOnly, isInBackgroundWithoutPiP: true), .audio)
+    }
+    @MainActor func testPrepareForAppResignActivePublishesAudioNowPlayingAndClearsOnTransientReturn() {
+        let coordinator = ActivePlaybackCoordinator.shared
+        coordinator.stopActivePlayback()
+        PlayerSystemMediaControls.clear()
+        defer {
+            coordinator.stopActivePlayback()
+            PlayerSystemMediaControls.clear()
+        }
+
+        let engine = PlayerLifecycleEngineSpy(isPlaying: true)
+        let player = PlayerStateViewModel(
+            videoURL: URL(string: "https://example.com/video.mp4"), audioURL: nil, title: "后台视频",
+            authorName: "UP主C", referer: "https://www.bilibili.com", playbackContentMode: .video, engine: engine)
+        defer { player.stop() }
+        coordinator.activate(player)
+        player.setAppInBackgroundForNowPlaying(false)
+        player.setBackgroundPlaybackEnabled(true)
+        player.setPlaybackIntent(true)
+        engine.onPlaybackStateChange?(.playing)
+        XCTAssertFalse(PlayerSystemMediaControls.hasActiveNowPlayingSession)
+        XCTAssertFalse(PlayerSystemMediaControls.hasRegisteredRemoteCommands)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+
+        player.prepareForAppResignActiveNowPlaying()
+        XCTAssertTrue(PlayerSystemMediaControls.hasActiveNowPlayingSession)
+        XCTAssertTrue(PlayerSystemMediaControls.hasRegisteredRemoteCommands)
+        XCTAssertEqual(MPNowPlayingInfoCenter.default().playbackState, .playing)
+        XCTAssertEqual(
+            MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPNowPlayingInfoPropertyMediaType] as? UInt,
+            MPNowPlayingInfoMediaType.audio.rawValue)
+        XCTAssertEqual(
+            MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, "后台视频")
+
+        player.recoverPlaybackAfterTransientInactive()
+        XCTAssertFalse(PlayerSystemMediaControls.hasActiveNowPlayingSession)
+        XCTAssertFalse(PlayerSystemMediaControls.hasRegisteredRemoteCommands)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+        XCTAssertEqual(MPNowPlayingInfoCenter.default().playbackState, .stopped)
+    }
+    @MainActor func testPrepareForAppResignActiveStaysSilentWhenDisabledPausedOrFullscreen() {
+        let coordinator = ActivePlaybackCoordinator.shared
+        coordinator.stopActivePlayback()
+        PlayerSystemMediaControls.clear()
+        defer {
+            coordinator.stopActivePlayback()
+            PlayerSystemMediaControls.clear()
+        }
+
+        // Disabled background playback stays silent.
+        let disabledEngine = PlayerLifecycleEngineSpy(isPlaying: true)
+        let disabledPlayer = PlayerStateViewModel(
+            videoURL: URL(string: "https://example.com/video.mp4"), audioURL: nil, title: "未开后台",
+            referer: "https://www.bilibili.com", playbackContentMode: .video, engine: disabledEngine)
+        defer { disabledPlayer.stop() }
+        coordinator.activate(disabledPlayer)
+        disabledPlayer.setAppInBackgroundForNowPlaying(false)
+        disabledPlayer.setBackgroundPlaybackEnabled(false)
+        disabledPlayer.setPlaybackIntent(true)
+        disabledEngine.onPlaybackStateChange?(.playing)
+        disabledPlayer.prepareForAppResignActiveNowPlaying()
+        XCTAssertFalse(PlayerSystemMediaControls.hasActiveNowPlayingSession)
+        XCTAssertFalse(PlayerSystemMediaControls.hasRegisteredRemoteCommands)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+
+        // Paused playback stays silent even when background playback is enabled.
+        let pausedEngine = PlayerLifecycleEngineSpy(isPlaying: false)
+        let pausedPlayer = PlayerStateViewModel(
+            videoURL: URL(string: "https://example.com/video.mp4"), audioURL: nil, title: "暂停中",
+            referer: "https://www.bilibili.com", playbackContentMode: .video, engine: pausedEngine)
+        defer { pausedPlayer.stop() }
+        coordinator.activate(pausedPlayer)
+        pausedPlayer.setAppInBackgroundForNowPlaying(false)
+        pausedPlayer.setBackgroundPlaybackEnabled(true)
+        pausedPlayer.setPlaybackIntent(false)
+        pausedEngine.onPlaybackStateChange?(.paused)
+        pausedPlayer.prepareForAppResignActiveNowPlaying()
+        XCTAssertFalse(PlayerSystemMediaControls.hasActiveNowPlayingSession)
+        XCTAssertFalse(PlayerSystemMediaControls.hasRegisteredRemoteCommands)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+
+        // Native fullscreen presentation stays silent even when background playback is enabled and playing.
+        let fullscreenEngine = PlayerLifecycleEngineSpy(isPlaying: true)
+        let fullscreenPlayer = PlayerStateViewModel(
+            videoURL: URL(string: "https://example.com/video.mp4"), audioURL: nil, title: "全屏中",
+            referer: "https://www.bilibili.com", playbackContentMode: .video, engine: fullscreenEngine)
+        defer { fullscreenPlayer.stop() }
+        coordinator.activate(fullscreenPlayer)
+        fullscreenPlayer.setAppInBackgroundForNowPlaying(false)
+        fullscreenPlayer.setBackgroundPlaybackEnabled(true)
+        fullscreenPlayer.setPlaybackIntent(true)
+        fullscreenEngine.onPlaybackStateChange?(.playing)
+        fullscreenPlayer.isNativeFullScreenPresented = true
+        fullscreenPlayer.prepareForAppResignActiveNowPlaying()
+        XCTAssertFalse(PlayerSystemMediaControls.hasActiveNowPlayingSession)
+        XCTAssertFalse(PlayerSystemMediaControls.hasRegisteredRemoteCommands)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+    }
+    @MainActor func testBackgroundEnabledVideoRespondsToAudioSessionInterruptionAndReset() async {
+        let coordinator = ActivePlaybackCoordinator.shared
+        coordinator.stopActivePlayback()
+        PlayerSystemMediaControls.clear()
+        defer {
+            coordinator.stopActivePlayback()
+            PlayerSystemMediaControls.clear()
+        }
+
+        // Video without background playback ignores AVAudioSession interruptions.
+        let disabledEngine = PlayerLifecycleEngineSpy(isPlaying: true)
+        let disabledPlayer = PlayerStateViewModel(
+            videoURL: URL(string: "https://example.com/video.mp4"), audioURL: nil, title: "普通前台视频",
+            referer: "https://www.bilibili.com", playbackContentMode: .video, engine: disabledEngine)
+        defer { disabledPlayer.stop() }
+        coordinator.activate(disabledPlayer)
+        disabledPlayer.setBackgroundPlaybackEnabled(false)
+        disabledPlayer.setPlaybackIntent(true)
+        disabledEngine.onPlaybackStateChange?(.playing)
+        NotificationCenter.default.post(
+            name: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(),
+            userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue])
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        await Task.yield()
+        XCTAssertEqual(disabledEngine.pauseCallCount, 0)
+
+        // Active video with background playback pauses on interruption began and resumes on shouldResume ended.
+        let bgEngine = PlayerLifecycleEngineSpy(isPlaying: false)
+        let bgPlayer = PlayerStateViewModel(
+            videoURL: URL(string: "https://example.com/video.mp4"), audioURL: nil, title: "后台视频中断恢复",
+            referer: "https://www.bilibili.com", playbackContentMode: .video, engine: bgEngine)
+        let bgSurface = VideoSurfaceContainerView()
+        bgPlayer.attachSurface(bgSurface, prefersNativePlaybackControls: false)
+        defer { bgPlayer.stop() }
+        bgPlayer.setBackgroundPlaybackEnabled(true)
+        bgPlayer.play()
+        XCTAssertTrue(bgPlayer.wantsAutoplay)
+        NotificationCenter.default.post(
+            name: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(),
+            userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue])
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        await Task.yield()
+        XCTAssertGreaterThanOrEqual(bgEngine.pauseCallCount, 1)
+        XCTAssertFalse(bgPlayer.wantsAutoplay)
+
+        NotificationCenter.default.post(
+            name: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(),
+            userInfo: [
+                AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue,
+                AVAudioSessionInterruptionOptionKey: AVAudioSession.InterruptionOptions.shouldResume.rawValue,
+            ])
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        await Task.yield()
+        XCTAssertTrue(bgPlayer.wantsAutoplay)
+        XCTAssertGreaterThanOrEqual(bgEngine.playCallCount, 1)
+
+        // mediaServicesWereResetNotification also re-prepares active background-enabled video playback.
+        let preparesBeforeReset = bgEngine.prepareCallCount
+        NotificationCenter.default.post(
+            name: AVAudioSession.mediaServicesWereResetNotification, object: AVAudioSession.sharedInstance())
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        await Task.yield()
+        XCTAssertEqual(bgEngine.prepareCallCount, preparesBeforeReset + 1)
+        XCTAssertTrue(bgPlayer.wantsAutoplay)
+    }
     @MainActor func testNowPlayingMetadataUsesVideoAuthorWhenAvailable() {
         let player = PlayerStateViewModel(
             videoURL: nil, audioURL: nil, title: "播放标题", authorName: "  投稿作者  ", referer: "https://www.bilibili.com")

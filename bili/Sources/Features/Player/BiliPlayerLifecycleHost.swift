@@ -740,6 +740,8 @@ struct BiliPlayerViewRuntimeContextBuilder {
             }
         case .inactive:
             speedBoostActions.end(reason: .systemInterrupted)
+            viewModel.setBackgroundPlaybackEnabled(libraryStore.backgroundPlaybackEnabled)
+            viewModel.prepareForAppResignActiveNowPlaying()
         case .background:
             speedBoostActions.end(reason: .background)
             viewModel.setBackgroundPlaybackEnabled(libraryStore.backgroundPlaybackEnabled)

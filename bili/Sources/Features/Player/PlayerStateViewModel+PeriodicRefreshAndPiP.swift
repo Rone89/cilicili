@@ -31,6 +31,7 @@ extension PlayerStateViewModel {
 
     func recoverPlaybackAfterTransientInactive() {
         guard !isTerminated, ActivePlaybackCoordinator.shared.isActive(self) else { return }
+        setAppInBackgroundForNowPlaying(false)
         if timeObserver == nil { startTimeObserver() }
         if engine.isVideoSurfaceSuspendedForBackgroundPlayback {
             engine.restoreVideoSurfaceAfterBackgroundPlayback()
@@ -111,6 +112,11 @@ extension PlayerStateViewModel {
                 isPictureInPictureEnabled && allowsAutomaticPictureInPictureFromInline
                 && AVPictureInPictureController.isPictureInPictureSupported()
             if !allowsAutoInlineSystemPictureInPicture { engine.suspendVideoSurfaceForBackgroundPlayback() }
+            if wantsAutoplay, errorMessage == nil, !isUserSeeking, engine.hasMedia, !playbackSnapshot().isPlaying {
+                PlayerMetricsLog.logger.info("pauseForAppBackground resuming paused background player")
+                engine.play()
+                engine.setPlaybackRate(playbackRate.rawValue)
+            }
             let now = CACurrentMediaTime()
             if now - lastBackgroundPlaybackNowPlayingSyncAt > 0.2 {
                 lastBackgroundPlaybackNowPlayingSyncAt = now

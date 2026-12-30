@@ -2,6 +2,7 @@ import AVFoundation
 import AVKit
 import Combine
 import Foundation
+import OSLog
 import QuartzCore
 import UIKit
 
@@ -188,7 +189,13 @@ struct PlaybackSessionSnapshot: Equatable {
             try session.setCategory(.playback, mode: .moviePlayback, options: [])
             try session.setActive(true)
             return true
-        } catch { return false }
+        } catch {
+            let nsError = error as NSError
+            PlayerMetricsLog.logger.error(
+                "audioSession activate failed domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
+            )
+            return false
+        }
     }
     init(deactivate: @escaping @Sendable () -> Bool = PlaybackAudioSession.defaultDeactivate,
         activate: @escaping @MainActor () -> Bool = { PlaybackAudioSession.defaultActivate() }) {
