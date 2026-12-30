@@ -17,11 +17,11 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
 
-### 视频详情页普通样式操作按钮对齐 App Store 同款 `.gray()` 风格（2026-12-30，2.3.1 Build 1349 · 本地 `main`）
-- **分支与基线**　在 `main`（接续 `0d1c6e28` / Build `1348`）按用户确认的方案 1 将视频详情页普通样式操作按钮（点赞/投币/收藏/转发/更多及宽屏弹幕按钮）对齐 App Store 原生 `.gray()` 浅灰底 + `.label` 主色图标，6 项构建配置递进至 `2.3.1`（Build `1349`），保持本地未推送。
+### 视频详情页普通样式操作按钮对齐 App Store 同款 `.gray()` 风格（2026-12-30，2.3.1 Build 1349 · 本地 `main`，已安装真机）
+- **分支与基线**　在 `main`（功能提交 `0f6a283c`，接续 `0d1c6e28` / Build `1348`）按用户确认的方案 1 将视频详情页普通样式操作按钮（点赞/投币/收藏/转发/更多及宽屏弹幕按钮）对齐 App Store 原生 `.gray()` 浅灰底 + `.label` 主色图标并完成真机安装，6 项构建配置为 `2.3.1`（Build `1349`，纯真机安装不递增构建号），保持本地未推送。
 - **已实现**　① **原生 UIKit 按钮**（`bili/Sources/Features/VideoDetail/VideoDetailActionsNativeCollectionViewCell.swift`）：`configureCircleButton` 未选中普通样式由 `UIButton.Configuration.tinted()` + `.secondaryLabel`（实测浅色 `#EAEAEA` 发暗灰底 + `#818185` 淡灰图标）切换为系统原生 `UIButton.Configuration.gray()` + `baseForegroundColor = .label`（纯白底上像素精确对齐 App Store `Get` 按钮 `#EEEEEF` `tertiarySystemFill` 浅灰底与高对比主色图标），已选中态保持 `.tinted()` + `appTintColor`；② **SwiftUI 回退样式**（`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`）：更新 `VideoDetailActionStripPalette` 未选中态前景为 `.primary`、背景为 `Color(uiColor: .tertiarySystemFill)`，并新增 `VideoDetailPlainGrayCircleButtonStyle` 与原生 UIKit 保持完全一致；③ **回归单测**（`biliTests/AppleHIGPartTwentyOneCraftTests.swift`）：同步更新 `VideoDetailActionStripPalette.buttonTintColor` 与 `plainBackgroundColor` 断言。
-- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，改动行 **0 错误 / 0 新增告警**），`git diff --check` 通过。
-- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器未跑单测；真机 `RCe2027` 当前为 Build `1348`，待按需安装 Build `1349` 实测浅/深色模式下视频详情页普通样式按钮视觉与选中切换效果。
+- **已验证（编译与真机安装）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing`（`** TEST BUILD SUCCEEDED **`，改动行 **0 错误 / 0 新增告警**）与真机 arm64 Release 无签构建（`** BUILD SUCCEEDED **`）均通过，`git diff --check` 通过；产物经 `SKIP_BUILD=1 BUNDLE_ID=nsk-1695.v-team.cn DEVICE_UDID=00008160-001C311028434036 ./Scripts/install_device.sh` 重签校验、无线原位安装并成功拉起于 `RCe2027`（`nsk-1695.v-team.cn` `2.3.1 (1349)`，签名二进制 SHA-256 `87d8eff815be996d7423bf738bf8a6d124536614a1fa67e0be0bf245be648c8f`）。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器未跑单测；待在真机 `RCe2027` 上实测 Build `1349` 浅/深色模式下视频详情页普通样式按钮视觉与选中切换效果。
 
 ### 优化高码率起播 P90 长尾、Standby 提升缓冲与滑屏误预热（2026-12-30，2.3.1 Build 1348 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能提交 `1b41de14`，接续 `9f662315` / Build `1347`）针对真机起播汇总中「播放器首帧 P90=4297ms、最慢 9523ms、命中缓存与预解码池仍出现 2.7–9.5s 首帧及 166–188ms `准→放` 缝隙、滑屏回收 16/28」问题完成方案 A 全面优化并完成真机安装，6 项构建配置为 `2.3.1`（Build `1348`，纯真机安装不递增构建号），保持本地未推送。
