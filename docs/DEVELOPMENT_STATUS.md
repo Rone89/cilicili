@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1346`，`origin/main` 同步至 Build `1344` `7bb8920c`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1347`，`origin/main` 同步至 Build `1344` `7bb8920c`）
 - **最新已发布版本**：`2.3.1`（Build `1324`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.1
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
+
+### 修复视频详情页 UP 主粉丝数加载前后昵称纵向位移（2026-12-30，2.3.1 Build 1347 · 本地 `main`）
+- **分支与基线**　在 `main`（接续 `ccf7f183` / Build `1346`）修复视频播放页未加载完粉丝数时作者昵称下方缺失等高占位导致的最终位移问题，6 项构建配置同步递进至 `2.3.1`（Build `1347`），保持本地未推送。
+- **已实现**　① 在 `bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift` 保留 `displayOwnerFanSubtitle` 原有占位过滤契约，新增 `VideoDetailActionStripModel.reservesOwnerFanSubtitleSpace`，并在 SwiftUI 作者栏为未就绪粉丝行渲染等高（`.caption` 行高）圆角骨架占位条（`54×10pt`，`.tertiarySystemFill`，`accessibilityHidden`）；② 在 `bili/Sources/Features/VideoDetail/VideoDetailActionsNativeCollectionViewCell.swift` 将 `hasSubtitle` 与文本栈高度 `textStackH` 统一绑定 `reservesOwnerFanSubtitleSpace` 并新增原生 `wideOwnerSubtitlePlaceholderView`，使粉丝数到达前后 UP 主昵称纵向坐标与行高完全一致、零跳动；③ 在 `biliTests/VideoDetailOwnerMenuTests.swift` 补齐 `reservesOwnerFanSubtitleSpace` 断言。
+- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，改动文件 **0 告警 / 0 错误**），`git diff --check` 通过。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器未跑单测；真机 `RCe2027` 当前为 Build `1346`，待按需安装 Build `1347` 实测进页加载期间 UP 主昵称零位移效果。
 
 ### 视频详情页切入 Apple HIG 标准内容纯白底体系（方案 A）（2026-12-30，2.3.1 Build 1346 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（功能提交 `76006b64`，接续 `b038738b` / Build `1345`）按用户选定的方案 A 将视频详情页 `VideoDetailTheme` 切换至标准内容纯白底体系并完成真机安装，6 项构建配置为 `2.3.1`（Build `1346`，纯真机安装不递增构建号），保持本地未推送。

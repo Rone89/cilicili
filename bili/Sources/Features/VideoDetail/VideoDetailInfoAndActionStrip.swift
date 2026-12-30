@@ -213,6 +213,10 @@ struct VideoDetailActionStripModel: Equatable {
         else { return nil }
         return raw
     }
+
+    var reservesOwnerFanSubtitleSpace: Bool {
+        isCoAuthored || (owner?.mid ?? 0) > 0 || displayOwnerFanSubtitle != nil
+    }
 }
 
 nonisolated enum VideoDetailCoinAccessibilityPolicy {
@@ -689,6 +693,18 @@ struct VideoDetailActionStrip: View, Equatable {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
+                        } else if model.reservesOwnerFanSubtitleSpace {
+                            Text("粉丝 0")
+                                .font(.caption)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .hidden()
+                                .overlay(alignment: .leading) {
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .fill(Color(.tertiarySystemFill))
+                                        .frame(width: 54, height: 10)
+                                }
+                                .accessibilityHidden(true)
                         }
                     }
                 }

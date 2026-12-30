@@ -128,6 +128,7 @@ import XCTest
             isFollowing: false, isLiked: false, isCoined: false, isFavorited: false, coinCount: 0,
             isMutatingLike: false, isMutatingCoin: false, isMutatingFavorite: false, isMutatingFollow: false)
         XCTAssertNil(placeholderModel.displayOwnerFanSubtitle)
+        XCTAssertTrue(placeholderModel.reservesOwnerFanSubtitleSpace)
 
         let populatedModel = VideoDetailActionStripModel(
             owner: VideoOwner(mid: 7, name: "测试UP", face: nil), ownerFanCountText: "128万粉丝",
@@ -135,5 +136,13 @@ import XCTest
             isFollowing: false, isLiked: false, isCoined: false, isFavorited: false, coinCount: 0,
             isMutatingLike: false, isMutatingCoin: false, isMutatingFavorite: false, isMutatingFollow: false)
         XCTAssertEqual(populatedModel.displayOwnerFanSubtitle, "128万粉丝")
+        XCTAssertTrue(populatedModel.reservesOwnerFanSubtitleSpace)
+
+        let ownerlessModel = VideoDetailActionStripModel(
+            owner: nil, ownerFanCountText: "粉丝 -",
+            canFavorite: true, shareURL: nil, shareSubject: "", shareMessage: "", contentWidth: 353,
+            isFollowing: false, isLiked: false, isCoined: false, isFavorited: false, coinCount: 0,
+            isMutatingLike: false, isMutatingCoin: false, isMutatingFavorite: false, isMutatingFollow: false)
+        XCTAssertFalse(ownerlessModel.reservesOwnerFanSubtitleSpace)
     }
 }
