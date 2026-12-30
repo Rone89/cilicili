@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1356`，`origin/main` 同步至 Build `1344` `7bb8920c`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.1`（Build `1357`，`origin/main` 同步至 Build `1344` `7bb8920c`）
 - **最新已发布版本**：`2.3.1`（Build `1324`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.1
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.07 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`eb728af48dd163c93280f192c9cba7cca1a49d3766bd757c653a6f39e81a78b5`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.1）
+
+### 修复设置页三级及以上页面无法长按返回键唤醒历史菜单（2026-12-30，2.3.1 Build 1357 · 本地 `main`）
+- **分支与基线**　在 `main`（接续 `2f069b37` / Build `1356`）修复设置页三级页面（经 `NavigationLink { ... }` 推入 `NavigationPath` 之上）无法长按返回按钮唤醒历史菜单的问题，6 项构建配置同步递增至 `2.3.1`（Build `1357`），保持本地未推送。
+- **已实现**　① **支持 `NavigationPath` + `NavigationLink` 混合导航栈**（`bili/Sources/App/AppOrientationLock.swift`）：将 `NavigationHistoryController.refresh(pathDepth:rootTitle:)` 与 `removalCount(to:pathDepth:)` 的栈深校验由严格相等 `controllers.count == pathDepth + 1` 放宽为 `controllers.count >= pathDepth + 1`（仍拦截 `controllers.count < pathDepth + 1` 异常不匹配），并新增 `popTargetViewController(for:pathDepth:)`——当跳转目标位于 `NavigationPath` 内部（`entry.depth < pathDepth`）时按原有逻辑裁切 `path`，当目标位于 `NavigationPath` 顶层或 `NavigationLink` 层（`entry.depth >= pathDepth`）时调用 `navigationController.popToViewController(target, animated: true)` 而不误pop `NavigationPath`；`popOne()` 同步区分混合栈；新增 `observeActiveTransitionIfNeeded()` 监听转场 `transitionCoordinator` 完成回调以防手势返回后条目滞留，并对空白 `navigationItem.title` 做非空回退过滤；② **推栈刷新补齐**（`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`）：`VideoDetailHistoryBackMenu.onAppear` 同步追加 `history.scheduleRefresh()`，确保 `NavigationLink` 推栈下一帧立刻拿到新 `viewControllers` 列表；③ **单测覆盖**（`biliTests/NavigationHistoryTests.swift`）：新增 `testMixedNavigationPathAndDestinationLinkStackBuildsHistoryAndPopsCorrectly` 与 `testMixedStackPopOneAndBlankTitleFallback`，覆盖混合栈历史条目顺序、跳回二级设置不误裁 `NavigationPath`、跳回「我的」清空 `NavigationPath`、`popOne()` 及空白标题回退。
+- **已验证（编译与静态检查）**　共享缓存 `build/DerivedData/Xcode-27` 执行通用 iOS 模拟器 arm64 Debug `build-for-testing` 通过（`** TEST BUILD SUCCEEDED **`，全部 3 个改动源码与测试文件本次改动行 **0 错误 / 0 新增告警**），`git diff --check` 通过。
+- **待验证**　本机无 `iPhone 18 Pro Max` 模拟器未跑单测；待安装到真机 `RCe2027` 实测设置页三级/四级页面长按 `<` 唤醒原生历史菜单及跳回二级页面 / 跳回「我的」的行为。
 
 ### 恢复返回按钮长按原生 `Menu(..., primaryAction:)` Liquid Glass 菜单并安装真机（2026-12-30，2.3.1 Build 1356 · 本地 `main`，已安装真机）
 - **分支与基线**　在 `main`（接续 `4a6e3a36` / Build `1355`）修复底部返回按钮长按菜单与 iOS 原生效果不一致（全屏压暗、`<` 图标悬浮脱离玻璃圆钮错位）的问题并完成真机安装，6 项构建配置同步递增至 `2.3.1`（Build `1356`），保持本地未推送。

@@ -305,19 +305,28 @@ struct NavigationHistoryEntry: Identifiable, Equatable {
 @MainActor final class NavigationHistoryController: ObservableObject {
     @Published private(set) var entries: [NavigationHistoryEntry] = []
     weak var navigationController: UINavigationController?
+    private weak var observedTransitionCoordinator: UIViewControllerTransitionCoordinator?
     private var titles: [ObjectIdentifier: String] = [:]
+    private var latestPathDepth = 0
+    private var latestRootTitle = ""
     func register(title: String, controller: UIViewController, in navigation: UINavigationController) {
         guard navigationController == nil || navigationController === navigation else { return }
         navigationController = navigation
         titles[ObjectIdentifier(controller)] = title
     }
     func scheduleRefresh(pathDepth: Int, rootTitle: String) {
+        latestPathDepth = pathDepth
+        latestRootTitle = rootTitle
         DispatchQueue.main.async { [weak self] in
-            self?.refresh(pathDepth: pathDepth, rootTitle: rootTitle)
+            guard let self else { return }
+            self.refresh(pathDepth: self.latestPathDepth, rootTitle: self.latestRootTitle)
         }
     }
     func refresh(pathDepth: Int, rootTitle: String) {
-        guard let controllers = navigationController?.viewControllers, controllers.count == pathDepth + 1 else {
+        latestPathDepth = pathDepth
+        latestRootTitle = rootTitle
+        observeActiveTransitionIfNeeded()
+        guard let controllers = navigationController?.viewControllers, controllers.count >= pathDepth + 1 else {
             if !entries.isEmpty { entries = [] }
             return
         }
@@ -328,10 +337,34 @@ struct NavigationHistoryEntry: Identifiable, Equatable {
                 id: ObjectIdentifier(controller), depth: depth,
                 title: depth == 0
                     ? rootTitle
-                    : titles[ObjectIdentifier(controller)] ?? Self.pageTitle(in: controller) ?? controller
-                        .navigationItem.title ?? controller.title ?? "页面")
+                    : Self.nonEmptyTitle(titles[ObjectIdentifier(controller)])
+                        ?? Self.nonEmptyTitle(Self.pageTitle(in: controller))
+                        ?? Self.nonEmptyTitle(controller.navigationItem.title)
+                        ?? Self.nonEmptyTitle(controller.title)
+                        ?? "页面")
         }
         if entries != history { entries = history }
+    }
+    private func observeActiveTransitionIfNeeded() {
+        guard let coordinator = navigationController?.transitionCoordinator,
+            observedTransitionCoordinator !== coordinator
+        else { return }
+        observedTransitionCoordinator = coordinator
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.observedTransitionCoordinator === coordinator {
+                    self.observedTransitionCoordinator = nil
+                }
+                self.scheduleRefresh(pathDepth: self.latestPathDepth, rootTitle: self.latestRootTitle)
+            }
+        }
+    }
+    private static func nonEmptyTitle(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
     private static func pageTitle(in controller: UIViewController) -> String? {
         var children = controller.children
@@ -344,10 +377,20 @@ struct NavigationHistoryEntry: Identifiable, Equatable {
     }
     func removalCount(to entry: NavigationHistoryEntry, pathDepth: Int) -> Int? {
         guard let navigationController, navigationController.transitionCoordinator == nil,
-            navigationController.viewControllers.count == pathDepth + 1, entry.depth >= 0, entry.depth < pathDepth,
+            navigationController.viewControllers.count >= pathDepth + 1, entry.depth >= 0, entry.depth < pathDepth,
             ObjectIdentifier(navigationController.viewControllers[entry.depth]) == entry.id
         else { return nil }
         return pathDepth - entry.depth
+    }
+    func popTargetViewController(for entry: NavigationHistoryEntry, pathDepth: Int) -> UIViewController? {
+        guard let navigationController, navigationController.transitionCoordinator == nil else { return nil }
+        let controllers = navigationController.viewControllers
+        guard controllers.count > pathDepth + 1, entry.depth >= pathDepth, entry.depth < controllers.count - 1 else {
+            return nil
+        }
+        let target = controllers[entry.depth]
+        guard ObjectIdentifier(target) == entry.id else { return nil }
+        return target
     }
 }
 
@@ -356,11 +399,32 @@ struct NavigationHistoryContext {
     let path: Binding<NavigationPath>
     let rootTitle: String
     func refresh() { controller.refresh(pathDepth: path.wrappedValue.count, rootTitle: rootTitle) }
+    func scheduleRefresh() { controller.scheduleRefresh(pathDepth: path.wrappedValue.count, rootTitle: rootTitle) }
     func pop(to entry: NavigationHistoryEntry) {
-        guard let count = controller.removalCount(to: entry, pathDepth: path.wrappedValue.count) else { return }
-        path.wrappedValue.removeLast(count)
+        let pathDepth = path.wrappedValue.count
+        if let count = controller.removalCount(to: entry, pathDepth: pathDepth) {
+            path.wrappedValue.removeLast(count)
+            return
+        }
+        if let target = controller.popTargetViewController(for: entry, pathDepth: pathDepth),
+            let navigation = controller.navigationController
+        {
+            navigation.popToViewController(target, animated: true)
+            controller.scheduleRefresh(pathDepth: path.wrappedValue.count, rootTitle: rootTitle)
+        }
     }
-    func popOne() { if !path.wrappedValue.isEmpty { path.wrappedValue.removeLast() } }
+    func popOne() {
+        let pathDepth = path.wrappedValue.count
+        if let navigation = controller.navigationController,
+            navigation.transitionCoordinator == nil,
+            navigation.viewControllers.count > pathDepth + 1
+        {
+            navigation.popViewController(animated: true)
+            controller.scheduleRefresh(pathDepth: path.wrappedValue.count, rootTitle: rootTitle)
+            return
+        }
+        if !path.wrappedValue.isEmpty { path.wrappedValue.removeLast() }
+    }
 }
 
 extension EnvironmentValues {

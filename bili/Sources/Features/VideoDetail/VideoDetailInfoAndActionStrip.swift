@@ -2045,7 +2045,10 @@ struct VideoDetailHistoryBackMenu: View {
         Group { if circularControlSize != nil { menuOrButton.buttonStyle(.plain) } else { menuOrButton } }.tint(
             .primary
         ).foregroundStyle(.primary).accessibilityLabel(accessibilityLabelText).accessibilityHint("长按查看导航历史")
-            .accessibilityIdentifier(accessibilityID).onAppear { history.refresh() }
+            .accessibilityIdentifier(accessibilityID).onAppear {
+                history.refresh()
+                history.scheduleRefresh()
+            }
     }
 }
 

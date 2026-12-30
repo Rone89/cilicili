@@ -87,6 +87,64 @@ final class NavigationHistoryTests: XCTestCase {
         history.refresh(pathDepth: 2, rootTitle: "首页")
         XCTAssertEqual(history.entries.map(\.title), ["A", "首页"])
     }
+    @MainActor func testMixedNavigationPathAndDestinationLinkStackBuildsHistoryAndPopsCorrectly() {
+        let root = UIViewController()
+        let settingsLevel2 = UIViewController()
+        let settingsLevel3 = UIViewController()
+        settingsLevel3.navigationItem.title = "视频默认画质"
+        let settingsLevel4 = UIViewController()
+        settingsLevel4.navigationItem.title = "四级页面"
+        let navigation = UINavigationController()
+        navigation.setViewControllers([root, settingsLevel2, settingsLevel3, settingsLevel4], animated: false)
+
+        let history = NavigationHistoryController()
+        history.register(title: "我的", controller: root, in: navigation)
+        history.register(title: "播放设置", controller: settingsLevel2, in: navigation)
+        history.refresh(pathDepth: 1, rootTitle: "我的")
+
+        XCTAssertEqual(history.entries.map(\.title), ["视频默认画质", "播放设置", "我的"])
+        XCTAssertEqual(history.entries.map(\.depth), [2, 1, 0])
+
+        let level2Route = UUID()
+        var path = NavigationPath([level2Route])
+        let context = NavigationHistoryContext(
+            controller: history, path: Binding(get: { path }, set: { path = $0 }), rootTitle: "我的")
+
+        // Popping to a destination-link level or the NavigationPath top must pop UIKit without shrinking path.
+        context.pop(to: history.entries[1])
+        XCTAssertEqual(path.count, 1)
+        XCTAssertEqual(navigation.viewControllers.count, 2)
+        XCTAssertTrue(navigation.topViewController === settingsLevel2)
+
+        // Pushing a level-3 destination link again and popping to root ("我的") shrinks NavigationPath.
+        navigation.setViewControllers([root, settingsLevel2, settingsLevel3], animated: false)
+        history.refresh(pathDepth: 1, rootTitle: "我的")
+        XCTAssertEqual(history.entries.map(\.title), ["播放设置", "我的"])
+        context.pop(to: history.entries[1])
+        XCTAssertTrue(path.isEmpty)
+    }
+    @MainActor func testMixedStackPopOneAndBlankTitleFallback() {
+        let root = UIViewController()
+        let level2 = UIViewController()
+        level2.navigationItem.title = "   "
+        level2.title = "开发者诊断"
+        let level3 = UIViewController()
+        let navigation = UINavigationController()
+        navigation.setViewControllers([root, level2, level3], animated: false)
+
+        let history = NavigationHistoryController()
+        history.register(title: "我的", controller: root, in: navigation)
+        history.refresh(pathDepth: 1, rootTitle: "我的")
+        XCTAssertEqual(history.entries.map(\.title), ["开发者诊断", "我的"])
+
+        var path = NavigationPath([UUID()])
+        let context = NavigationHistoryContext(
+            controller: history, path: Binding(get: { path }, set: { path = $0 }), rootTitle: "我的")
+        context.popOne()
+        XCTAssertEqual(path.count, 1)
+        XCTAssertEqual(navigation.viewControllers.count, 2)
+        XCTAssertTrue(navigation.topViewController === level2)
+    }
     @MainActor func testHistoryMetadataDoesNotRetainNavigationController() {
         let history = NavigationHistoryController()
         weak var weakNavigation: UINavigationController?
