@@ -293,6 +293,45 @@ final class P0PerformanceAndDiagnosticsTests: XCTestCase {
         XCTAssertFalse(redacted.contains("https://example.com"))
     }
 
+    @MainActor func testMakeHangMetricSummaryRecordMapsMarketingVersionAndBuildNumberInOrder() throws {
+        let recordedAt = Date(timeIntervalSince1970: 1_798_560_000)
+        let record = try XCTUnwrap(
+            MainThreadHangDiagnosticsCollector.makeHangMetricSummaryRecord(
+                buckets: [
+                    (startMs: 250, endMs: 349, count: 3),
+                    (startMs: 350, endMs: 500, count: 0),
+                ],
+                endDate: recordedAt,
+                latestApplicationVersion: "2.3.1",
+                applicationBuildVersion: "1357",
+                osVersion: "iPhone OS 27.3.1 (24C101)"))
+
+        XCTAssertEqual(record.kind, .hangMetricSummary)
+        XCTAssertEqual(record.appVersion, "2.3.1")
+        XCTAssertEqual(record.buildNumber, "1357")
+        XCTAssertEqual(record.osVersion, "iPhone OS 27.3.1 (24C101)")
+        XCTAssertEqual(record.durationMilliseconds, 349)
+
+        let tempDir = URL.temporaryDirectory.appending(path: "HangMetricSummaryFormat-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = MainThreadHangDiagnosticsStore(storageURL: tempDir.appending(path: "reports.json"))
+        store.append([record])
+        let exported = store.formattedExportReport()
+        XCTAssertTrue(exported.contains("| v2.3.1 (1357) | iPhone OS 27.3.1 (24C101)"))
+        XCTAssertFalse(exported.contains("v1357 (2.3.1)"))
+
+        let fallback = try XCTUnwrap(
+            MainThreadHangDiagnosticsCollector.makeHangMetricSummaryRecord(
+                buckets: [(startMs: 250, endMs: 300, count: 1)],
+                endDate: recordedAt,
+                latestApplicationVersion: "  ",
+                applicationBuildVersion: nil,
+                osVersion: ""))
+        XCTAssertEqual(fallback.appVersion, "-")
+        XCTAssertEqual(fallback.buildNumber, "-")
+        XCTAssertEqual(fallback.osVersion, "-")
+    }
+
     @MainActor func testMainThreadHangDiagnosticsStorePersistsCapsAndClears() {
         let tempDir = URL.temporaryDirectory.appending(path: "HangDiagnosticsTests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tempDir) }

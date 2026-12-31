@@ -379,6 +379,28 @@ final class MainThreadHangDiagnosticsCollector: NSObject, MXMetricManagerSubscri
         }
     }
 
+    nonisolated static func makeHangMetricSummaryRecord(
+        buckets: [(startMs: Double, endMs: Double, count: Int)],
+        endDate: Date,
+        latestApplicationVersion: String,
+        applicationBuildVersion: String?,
+        osVersion: String?
+    ) -> HangDiagnosticRecord? {
+        guard let summary = HangCallStackTreeParser.summarizeHangHistogram(buckets) else { return nil }
+        let trimmedVersion = latestApplicationVersion.trimmingCharacters(in: .whitespacesAndNewlines)
+        let appVersion = trimmedVersion.isEmpty ? "-" : trimmedVersion
+        let trimmedBuild = applicationBuildVersion?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let buildNumber = trimmedBuild.isEmpty ? "-" : trimmedBuild
+        let trimmedOS = osVersion?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let resolvedOS = trimmedOS.isEmpty ? "-" : trimmedOS
+        let id = "metric-hang-\(Int(endDate.timeIntervalSince1970))-\(summary.totalCount)-\(summary.worstBucketEndMs)"
+        return HangDiagnosticRecord(
+            id: id, kind: .hangMetricSummary, recordedAt: endDate, appVersion: appVersion,
+            buildNumber: buildNumber, osVersion: resolvedOS, durationMilliseconds: summary.worstBucketEndMs,
+            summary: "周期卡顿样本 \(summary.totalCount) 次，最长桶上界 \(summary.worstBucketEndMs)ms",
+            callStackPreview: "")
+    }
+
     func didReceive(_ payloads: [MXMetricPayload]) {
         var summaries: [HangDiagnosticRecord] = []
         let deliveryDate = Date()
@@ -396,18 +418,15 @@ final class MainThreadHangDiagnosticsCollector: NSObject, MXMetricManagerSubscri
                     count: bucket.bucketCount
                 ))
             }
-            guard let summary = HangCallStackTreeParser.summarizeHangHistogram(buckets) else { continue }
-            let endDate = payload.timeStampEnd
-            let appVersion = payload.metaData?.applicationBuildVersion ?? "-"
-            let buildNumber = payload.latestApplicationVersion
-            let osVersion = payload.metaData?.osVersion ?? "-"
-            let id = "metric-hang-\(Int(endDate.timeIntervalSince1970))-\(summary.totalCount)-\(summary.worstBucketEndMs)"
-            summaries.append(
-                HangDiagnosticRecord(
-                    id: id, kind: .hangMetricSummary, recordedAt: endDate, appVersion: appVersion,
-                    buildNumber: buildNumber, osVersion: osVersion, durationMilliseconds: summary.worstBucketEndMs,
-                    summary: "周期卡顿样本 \(summary.totalCount) 次，最长桶上界 \(summary.worstBucketEndMs)ms",
-                    callStackPreview: ""))
+            if let record = Self.makeHangMetricSummaryRecord(
+                buckets: buckets,
+                endDate: payload.timeStampEnd,
+                latestApplicationVersion: payload.latestApplicationVersion,
+                applicationBuildVersion: payload.metaData?.applicationBuildVersion,
+                osVersion: payload.metaData?.osVersion)
+            {
+                summaries.append(record)
+            }
         }
 
         guard !summaries.isEmpty else { return }

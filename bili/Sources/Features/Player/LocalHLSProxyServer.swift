@@ -439,7 +439,24 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
     #if DEBUG
         let recoveryScope = RecoveryRangeScope()
     #endif
-    nonisolated private static let maxStreamingCacheBytes: Int64 = 24 * 1024 * 1024
+    nonisolated struct SegmentCachePolicy: Equatable, Sendable {
+        let storagePolicy: VideoRangeCacheStoragePolicy
+        let streamingCacheLimitBytes: Int64
+    }
+    nonisolated static let maxStreamingCacheBytes: Int64 = 24 * 1024 * 1024
+    /// Matches `VideoRangeStreamCacheCollector`'s in-memory threshold (`1.5 MB`) so sequential
+    /// non-startup segments (`segment-2.m4s+`) never spill to temp files or trigger disk writes.
+    nonisolated static let maxNonStartupMemoryOnlyStreamingCacheBytes: Int64 = 1_500_000
+    nonisolated static func segmentCachePolicy(for path: String) -> SegmentCachePolicy {
+        if isStartupCriticalMediaPath(path) {
+            return SegmentCachePolicy(
+                storagePolicy: .memoryAndDisk,
+                streamingCacheLimitBytes: Self.maxStreamingCacheBytes)
+        }
+        return SegmentCachePolicy(
+            storagePolicy: .memoryOnly,
+            streamingCacheLimitBytes: Self.maxNonStartupMemoryOnlyStreamingCacheBytes)
+    }
     nonisolated(unsafe) private var headers: [String: String]
     nonisolated(unsafe) private var metricsID: String?
     private let sessionID = String(UUID().uuidString.prefix(8))
@@ -820,6 +837,7 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
             }
             let fetchPolicy = HLSBootstrapFetchPolicy(
                 fetchStrategy: fetchStrategy, remoteRequestPolicy: remoteRequestPolicy)
+            let cachePolicy = Self.segmentCachePolicy(for: request.path)
             let fetchedData: Data = try await HLSRequestPriorityScheduler.shared.withPermit(
                 priority: requestPriority, isAudio: isAudioRequest,
                 deadlineSeconds: transferSnapshot.effectiveDeadlineSeconds
@@ -855,12 +873,13 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
                     return try await RecoveryRangeTaskContext.$current.withValue(
                         recoveryTicket.map { .init(ticket: $0) }) {
                         try await LocalHLSBridge.fetchByteRange(fetchRange, from: sourceURLs, headers: headers,
-                            policy: fetchPolicy, onFirstByte: onFirstByte, onComplete: onComplete)
+                            policy: fetchPolicy, storagePolicy: cachePolicy.storagePolicy,
+                            onFirstByte: onFirstByte, onComplete: onComplete)
                     }
                 #else
                     return try await LocalHLSBridge.fetchByteRange(
                         fetchRange, from: sourceURLs, headers: headers, policy: fetchPolicy,
-                        onFirstByte: nil, onComplete: nil)
+                        storagePolicy: cachePolicy.storagePolicy, onFirstByte: nil, onComplete: nil)
                 #endif
             }
             let transformedData = transform?.apply(to: fetchedData) ?? fetchedData
@@ -1052,7 +1071,8 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
     #endif
     nonisolated private func persistUnreservedStreamCachePayload(
         _ cacheData: VideoRangeStreamCachePayload?, url: URL, primaryURL: URL, range: HTTPByteRange, path: String,
-        isHedge: Bool) async {
+        isHedge: Bool, storagePolicy: VideoRangeCacheStoragePolicy
+    ) async {
         guard let cacheData else { return }
         let targetURLs = Self.deduplicatedCacheLookupURLs([url, primaryURL])
         guard let firstURL = targetURLs.first else {
@@ -1063,9 +1083,14 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
         switch cacheData {
         case .data(let data):
             for targetURL in targetURLs {
-                await VideoRangeCache.shared.store(data, url: targetURL, range: range)
+                await VideoRangeCache.shared.store(
+                    data, url: targetURL, range: range, storagePolicy: storagePolicy)
             }
         case .file(let tempURL):
+            guard storagePolicy == .memoryAndDisk else {
+                cacheData.cleanup()
+                return
+            }
             let adopted = await VideoRangeCache.shared.adoptTempFile(
                 at: tempURL, url: firstURL, additionalURLs: additionalURLs, range: range)
             if !adopted {
@@ -1108,9 +1133,10 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
             baseDelayNanoseconds: Self.startupHedgeDelayNanoseconds(for: environment),
             environment: environment,
             snapshot: transferSnapshot)
+        let cachePolicy = Self.segmentCachePolicy(for: request.path)
         let result = try await HLSRemoteRangeStreamer.streamHedged(
             range: range, from: sourceURLs, headers: headers, responseHeader: responseHeader, connection: connection,
-            cacheLimit: Self.maxStreamingCacheBytes,
+            cacheLimit: cachePolicy.streamingCacheLimitBytes,
             startupChunkSize: startupChunkSize(for: request.path, transform: transform), transform: transform,
             closesConnection: closesConnection, hedgeDelayNanoseconds: adaptiveHedgeDelay,
             transferSnapshot: transferSnapshot, environment: environment,
@@ -1157,7 +1183,7 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
             traceBytes: receivedBytesForDiagnostics, cdnHost: selectedURL.host)
         await persistUnreservedStreamCachePayload(
             result.cachePayload, url: selectedURL, primaryURL: primaryURL, range: range, path: request.path,
-            isHedge: true)
+            isHedge: true, storagePolicy: cachePolicy.storagePolicy)
         await PlayerMetricsLog.record(.network, metricsID: metricsID ?? request.path, message:
                 "deadlineHedge winner=\(selectedURL.host ?? "-") index=\(result.sourceIndex) delay=\(Int(adaptiveHedgeDelay / 1_000_000))ms first=\(Int(result.firstChunkElapsedMilliseconds.rounded()))ms total=\(Int(elapsedMilliseconds.rounded()))ms resumes=\(result.resumedCount)"
         )
@@ -1185,9 +1211,10 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
         #else
             let onFirstByteReceived: (@Sendable (URL, Int, Double, CFTimeInterval) -> Void)? = nil
         #endif
+        let cachePolicy = Self.segmentCachePolicy(for: request.path)
         let result = try await HLSRemoteRangeStreamer.streamParallel(
             range: range, plan: plan, from: sourceURLs, headers: headers, responseHeader: responseHeader,
-            connection: connection, cacheLimit: Self.maxStreamingCacheBytes, transform: transform,
+            connection: connection, cacheLimit: cachePolicy.streamingCacheLimitBytes, transform: transform,
             closesConnection: closesConnection, transferSnapshot: transferSnapshot, environment: environment,
             onFirstByteReceived: onFirstByteReceived) { bytes in
             await HLSProxyStartupMetrics.shared.record(
@@ -1217,7 +1244,7 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
             traceBytes: receivedBytesForDiagnostics, cdnHost: resolvedURL.host)
         await persistUnreservedStreamCachePayload(
             result.cachePayload, url: resolvedURL, primaryURL: primaryURL, range: range, path: request.path,
-            isHedge: false)
+            isHedge: false, storagePolicy: cachePolicy.storagePolicy)
         await PlayerMetricsLog.record(
             .network, metricsID: metricsID ?? request.path,
             message:
@@ -1253,6 +1280,7 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
             !alternateURLs.isEmpty
             && (!environment.shouldPreferConservativePlayback
                 || LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment))
+        let cachePolicy = Self.segmentCachePolicy(for: request.path)
         let result: HLSRemoteRangeStreamer.StreamResult
         if allowsStartupHedge {
             let adaptiveHedgeDelay = HLSTransferPaceMeter.shared.adaptiveHedgeDelayNanoseconds(
@@ -1263,7 +1291,7 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
                 prefetchedStream: prefetched.stream, prefetchedURL: prefetched.sourceURL,
                 prefetchedStartedAt: prefetched.startedAt, alternateURLs: alternateURLs, range: range,
                 headers: headers, responseHeader: responseHeader, connection: connection,
-                cacheLimit: Self.maxStreamingCacheBytes,
+                cacheLimit: cachePolicy.streamingCacheLimitBytes,
                 startupChunkSize: startupChunkSize(for: request.path, transform: transform), transform: transform,
                 closesConnection: closesConnection, hedgeDelayNanoseconds: adaptiveHedgeDelay,
                 transferSnapshot: transferSnapshot, environment: environment,
@@ -1277,7 +1305,8 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
             let handoffTransport = HLSStartupPrefetchedLegTransport(initialStream: prefetched.stream)
             result = try await HLSRemoteRangeStreamer.stream(
                 range: range, from: prefetched.sourceURL, fallbackURLs: alternateURLs, headers: headers,
-                responseHeader: responseHeader, connection: connection, cacheLimit: Self.maxStreamingCacheBytes,
+                responseHeader: responseHeader, connection: connection,
+                cacheLimit: cachePolicy.streamingCacheLimitBytes,
                 startupChunkSize: startupChunkSize(for: request.path, transform: transform), transform: transform,
                 closesConnection: closesConnection, transferSnapshot: transferSnapshot, environment: environment,
                 transport: handoffTransport, initialLegStartedAt: prefetched.startedAt,
@@ -1329,7 +1358,7 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
             traceBytes: receivedBytesForDiagnostics, cdnHost: selectedURL.host)
         await persistUnreservedStreamCachePayload(
             result.cachePayload, url: selectedURL, primaryURL: primaryURL, range: range, path: request.path,
-            isHedge: false)
+            isHedge: false, storagePolicy: cachePolicy.storagePolicy)
         await PlayerMetricsLog.record(
             .network, metricsID: metricsID ?? request.path,
             message:
@@ -1425,11 +1454,12 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
                 headers: headers, totalLength: totalLength, servedRange: servedRange, connectionID: connectionID,
                 to: connection, trailingData: trailingData, recoveryRequestID: recoveryRequestID)
             return }
+        let cachePolicy = Self.segmentCachePolicy(for: request.path)
         var lastError: Error?
         for (index, url) in sourceURLs.enumerated() {
             try Task.checkCancellation()
             let reservation = await VideoRangeCache.shared.reserveExternalFetch(
-                url: url, range: range, maxCacheBytes: Self.maxStreamingCacheBytes)
+                url: url, range: range, maxCacheBytes: cachePolicy.streamingCacheLimitBytes)
             switch reservation {
             case .cached(let data):
                 #if DEBUG
@@ -1496,7 +1526,7 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
                 let streamResult = try await HLSRemoteRangeStreamer.stream(
                     range: range, from: url, fallbackURLs: midStreamFallbackURLs, headers: headers,
                     responseHeader: responseHeader, connection: connection,
-                    cacheLimit: Self.maxStreamingCacheBytes,
+                    cacheLimit: cachePolicy.streamingCacheLimitBytes,
                     startupChunkSize: startupChunkSize(for: request.path, transform: transform), transform: transform,
                     closesConnection: closesConnection, transferSnapshot: transferSnapshot, environment: environment,
                     onFirstByteReceived: onFirstByteReceived) { bytes in
@@ -1566,17 +1596,25 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
                             Self.deduplicatedCacheLookupURLs([url, resolvedURL, primaryURL]).dropFirst())
                         switch cacheData {
                         case .data(let data):
-                            await VideoRangeCache.shared.finishExternalFetch(token, data: data)
+                            await VideoRangeCache.shared.finishExternalFetch(
+                                token, data: data, storagePolicy: cachePolicy.storagePolicy)
                             for extraURL in extraURLs {
-                                await VideoRangeCache.shared.store(data, url: extraURL, range: range)
+                                await VideoRangeCache.shared.store(
+                                    data, url: extraURL, range: range, storagePolicy: cachePolicy.storagePolicy)
                             }
                         case .file(let tempURL):
-                            let adopted = await VideoRangeCache.shared.finishExternalFetch(
-                                token, adoptingTempFile: tempURL, additionalURLs: extraURLs)
-                            if !adopted {
-                                PlayerMetricsLog.logger.error(
-                                    "hlsProxyRangeStreamCacheWriteFailed path=\(request.path, privacy: .public) error=adoptTempFileFailed"
-                                )
+                            if cachePolicy.storagePolicy == .memoryAndDisk {
+                                let adopted = await VideoRangeCache.shared.finishExternalFetch(
+                                    token, adoptingTempFile: tempURL, additionalURLs: extraURLs)
+                                if !adopted {
+                                    PlayerMetricsLog.logger.error(
+                                        "hlsProxyRangeStreamCacheWriteFailed path=\(request.path, privacy: .public) error=adoptTempFileFailed"
+                                    )
+                                }
+                            } else {
+                                cacheData.cleanup()
+                                await VideoRangeCache.shared.failExternalFetch(
+                                    token, error: HLSRangeStreamError.notCacheable)
                             }
                         }
                     } else {
@@ -1585,7 +1623,7 @@ nonisolated final class LocalHLSProxyServer: @unchecked Sendable {
                 } else {
                     await persistUnreservedStreamCachePayload(
                         cacheData, url: resolvedURL, primaryURL: primaryURL, range: range, path: request.path,
-                        isHedge: false)
+                        isHedge: false, storagePolicy: cachePolicy.storagePolicy)
                 }
                 if index > 0 {
                     PlayerMetricsLog.logger.info(

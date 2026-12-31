@@ -307,6 +307,13 @@ nonisolated final class VideoRangeFetchLease: Sendable {
     }
 }
 
+nonisolated enum VideoRangeCacheStoragePolicy: Sendable, Equatable {
+    /// Persist into both hot in-memory LRU and on-disk `VideoRangeCache` (startup/init/bootstrap ranges).
+    case memoryAndDisk
+    /// Keep strictly in hot in-memory LRU with zero disk writes (sequential mid-playback segments).
+    case memoryOnly
+}
+
 nonisolated struct VideoRangeCacheStatistics: Sendable {
     let entryCount, estimatedBytes, byteCapacity: Int
 }
@@ -440,10 +447,16 @@ actor VideoRangeCache {
         }
         return nil
     }
-    func cachedOrFetch(url: URL, range: HTTPByteRange, loader: @escaping @Sendable () async throws -> Data) async throws
-        -> Data { try await cachedOrFetchWithSource(url: url, range: range, loader: loader).data }
-    func cachedOrFetchWithSource(url: URL, range: HTTPByteRange, loader: @escaping @Sendable () async throws -> Data)
-        async throws -> (data: Data, source: VideoRangeCacheFetchSource) {
+    func cachedOrFetch(
+        url: URL, range: HTTPByteRange, storagePolicy: VideoRangeCacheStoragePolicy = .memoryAndDisk,
+        loader: @escaping @Sendable () async throws -> Data
+    ) async throws -> Data {
+        try await cachedOrFetchWithSource(url: url, range: range, storagePolicy: storagePolicy, loader: loader).data
+    }
+    func cachedOrFetchWithSource(
+        url: URL, range: HTTPByteRange, storagePolicy: VideoRangeCacheStoragePolicy = .memoryAndDisk,
+        loader: @escaping @Sendable () async throws -> Data
+    ) async throws -> (data: Data, source: VideoRangeCacheFetchSource) {
         #if DEBUG
             let recoveryContext = RecoveryRangeTaskContext.current
         #endif
@@ -480,16 +493,20 @@ actor VideoRangeCache {
         pendingFetch.start(loader: loader) { result in
             #if DEBUG
                 await RecoveryRangeTaskContext.$current.withValue(completionContext) {
-                    await self.finishBufferedFetch(pendingFetch, url: url, range: range, result: result)
+                    await self.finishBufferedFetch(
+                        pendingFetch, url: url, range: range, storagePolicy: storagePolicy, result: result)
                 }
             #else
-                await self.finishBufferedFetch(pendingFetch, url: url, range: range, result: result)
+                await self.finishBufferedFetch(
+                    pendingFetch, url: url, range: range, storagePolicy: storagePolicy, result: result)
             #endif
         }
         return (try await lease.value, .remote)
     }
-    private func finishBufferedFetch(_ fetch: VideoRangeSharedFetch, url: URL, range: HTTPByteRange,
-        result: Result<Data, Error>) {
+    private func finishBufferedFetch(
+        _ fetch: VideoRangeSharedFetch, url: URL, range: HTTPByteRange,
+        storagePolicy: VideoRangeCacheStoragePolicy, result: Result<Data, Error>
+    ) {
         let key = pendingKey(url: url, range: range)
         guard pendingFetches[key] === fetch else { return }
         #if DEBUG
@@ -506,7 +523,9 @@ actor VideoRangeCache {
         #endif
         pendingFetches[key] = nil
         removePendingRange(url: url, range: range)
-        if case .success(let data) = result { store(data, url: url, range: range) }
+        if case .success(let data) = result {
+            store(data, url: url, range: range, storagePolicy: storagePolicy)
+        }
     }
     func reserveExternalFetch(url: URL, range: HTTPByteRange, maxCacheBytes: Int64) async
         -> VideoRangeExternalFetchReservation {
@@ -545,8 +564,12 @@ actor VideoRangeCache {
         indexPendingRange(url: url, range: range, fetch: pendingFetch)
         return .reserved(VideoRangeExternalFetchToken(key: key, url: url, range: range, completion: pendingFetch))
     }
-    func finishExternalFetch(_ token: VideoRangeExternalFetchToken, data: Data) {
-        completeExternalFetch(token, result: .success(data), debugEvent: "rangeTaskCompleted")
+    func finishExternalFetch(
+        _ token: VideoRangeExternalFetchToken, data: Data,
+        storagePolicy: VideoRangeCacheStoragePolicy = .memoryAndDisk
+    ) {
+        completeExternalFetch(
+            token, result: .success(data), storagePolicy: storagePolicy, debugEvent: "rangeTaskCompleted")
     }
     @discardableResult
     func finishExternalFetch(
@@ -595,10 +618,13 @@ actor VideoRangeCache {
         return true
     }
     func failExternalFetch(_ token: VideoRangeExternalFetchToken, error: Error) {
-        completeExternalFetch(token, result: .failure(error), debugEvent: "rangeTaskFailed")
+        completeExternalFetch(
+            token, result: .failure(error), storagePolicy: .memoryAndDisk, debugEvent: "rangeTaskFailed")
     }
-    private func completeExternalFetch(_ token: VideoRangeExternalFetchToken, result: Result<Data, Error>,
-        debugEvent: String) {
+    private func completeExternalFetch(
+        _ token: VideoRangeExternalFetchToken, result: Result<Data, Error>,
+        storagePolicy: VideoRangeCacheStoragePolicy, debugEvent: String
+    ) {
         guard pendingFetches[token.key] === token.completion else { return }
         #if DEBUG
             RecoveryRangeTaskContext.current?.record(debugEvent,
@@ -607,15 +633,21 @@ actor VideoRangeCache {
         pendingFetches[token.key] = nil
         removePendingRange(url: token.url, range: token.range)
         token.completion.complete(result)
-        if case .success(let data) = result { store(data, url: token.url, range: token.range) }
+        if case .success(let data) = result {
+            store(data, url: token.url, range: token.range, storagePolicy: storagePolicy)
+        }
     }
-    func store(_ data: Data, url: URL, range: HTTPByteRange) {
+    func store(
+        _ data: Data, url: URL, range: HTTPByteRange,
+        storagePolicy: VideoRangeCacheStoragePolicy = .memoryAndDisk
+    ) {
         guard !data.isEmpty else { return }
         let now = CFAbsoluteTimeGetCurrent()
         let mHash = mediaHash(for: url)
         let storageKey = "\(mHash)-\(range.start)-\(range.endInclusive)"
-        let fileURL = cacheFileURL(forStorageKey: storageKey)
         storeInHotMemory(data, storageKey: storageKey, mediaHash: mHash, range: range, now: now)
+        guard storagePolicy == .memoryAndDisk else { return }
+        let fileURL = cacheFileURL(forStorageKey: storageKey)
         indexCachedRange(mediaHash: mHash, range: range, fileURL: fileURL)
         let index = diskIndex
         let directory = diskDirectory

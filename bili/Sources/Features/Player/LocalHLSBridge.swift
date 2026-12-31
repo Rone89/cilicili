@@ -764,24 +764,29 @@ struct LocalHLSBridge: Sendable {
     }
     private nonisolated static func warmRanges(
         _ ranges: [HTTPByteRange], from urls: [URL], headers: [String: String], strategy: HLSByteRangeFetchStrategy,
-        delayStepNanoseconds: UInt64 = 180_000_000) async {
+        delayStepNanoseconds: UInt64 = 180_000_000,
+        nonInitializationStoragePolicy: VideoRangeCacheStoragePolicy = .memoryAndDisk
+    ) async {
         await withTaskGroup(of: Void.self) { group in
             for (index, range) in ranges.enumerated() {
+                let policy: VideoRangeCacheStoragePolicy = index == 0 ? .memoryAndDisk : nonInitializationStoragePolicy
                 group.addTask {
                     if index > 0 { try? await Task.sleep(nanoseconds: UInt64(index) * delayStepNanoseconds) }
-                    await warmRange(range, from: urls, headers: headers, strategy: strategy)
+                    await warmRange(range, from: urls, headers: headers, strategy: strategy, storagePolicy: policy)
                 }
             }
         }
     }
     private nonisolated static func warmRange(
-        _ range: HTTPByteRange?, from urls: [URL], headers: [String: String], strategy: HLSByteRangeFetchStrategy
+        _ range: HTTPByteRange?, from urls: [URL], headers: [String: String], strategy: HLSByteRangeFetchStrategy,
+        storagePolicy: VideoRangeCacheStoragePolicy = .memoryAndDisk
     ) async {
         guard let range else { return }
         _ = try? await HLSRequestPriorityScheduler.shared.withPermit(
             priority: .prefetch, isAudio: false, deadlineSeconds: .infinity
         ) {
-            try await fetchByteRange(range, from: urls, headers: headers, strategy: strategy)
+            try await fetchByteRange(
+                range, from: urls, headers: headers, strategy: strategy, storagePolicy: storagePolicy)
         }
     }
     private nonisolated static func makeRendition(
@@ -1019,15 +1024,17 @@ struct LocalHLSBridge: Sendable {
     fileprivate nonisolated static func fetchByteRange(
         _ range: HTTPByteRange, from urls: [URL], headers: [String: String],
         strategy: HLSByteRangeFetchStrategy = .sequential,
+        storagePolicy: VideoRangeCacheStoragePolicy = .memoryAndDisk,
         onFirstByte: (@Sendable (URL, Int, Double, CFTimeInterval) async -> Void)? = nil,
         onComplete: (@Sendable (VideoRangeCacheFetchSource, URL, Int, Double) async -> Void)? = nil
     ) async throws -> Data {
         try await fetchByteRange(range, from: urls, headers: headers,
             policy: HLSBootstrapFetchPolicy(fetchStrategy: strategy, remoteRequestPolicy: .default(for: range)),
-            onFirstByte: onFirstByte, onComplete: onComplete)
+            storagePolicy: storagePolicy, onFirstByte: onFirstByte, onComplete: onComplete)
     }
     nonisolated static func fetchByteRange(
         _ range: HTTPByteRange, from urls: [URL], headers: [String: String], policy: HLSBootstrapFetchPolicy,
+        storagePolicy: VideoRangeCacheStoragePolicy = .memoryAndDisk,
         onFirstByte: (@Sendable (URL, Int, Double, CFTimeInterval) async -> Void)? = nil,
         onComplete: (@Sendable (VideoRangeCacheFetchSource, URL, Int, Double) async -> Void)? = nil
     ) async throws -> Data {
@@ -1038,16 +1045,17 @@ struct LocalHLSBridge: Sendable {
             for: canonicalSourceURLs, networkClass: networkClass)
         guard policy.fetchStrategy.isFastFallback, sourceURLs.count > 1 else {
             return try await fetchByteRangeSequential(range, from: sourceURLs, primaryURL: primaryURL, headers: headers,
-                remoteRequestPolicy: policy.remoteRequestPolicy, networkClass: networkClass, onFirstByte: onFirstByte,
-                onComplete: onComplete)
+                remoteRequestPolicy: policy.remoteRequestPolicy, networkClass: networkClass,
+                storagePolicy: storagePolicy, onFirstByte: onFirstByte, onComplete: onComplete)
         }
         return try await fetchByteRangeFastFallback(range, from: sourceURLs, primaryURL: primaryURL, headers: headers,
-            remoteRequestPolicy: policy.remoteRequestPolicy, networkClass: networkClass, onFirstByte: onFirstByte,
-            onComplete: onComplete)
+            remoteRequestPolicy: policy.remoteRequestPolicy, networkClass: networkClass, storagePolicy: storagePolicy,
+            onFirstByte: onFirstByte, onComplete: onComplete)
     }
     private nonisolated static func fetchByteRangeSequential(
         _ range: HTTPByteRange, from sourceURLs: [URL], primaryURL: URL, headers: [String: String],
         remoteRequestPolicy: HLSRemoteByteRangeRequestPolicy, networkClass: PlaybackEnvironment.NetworkClass,
+        storagePolicy: VideoRangeCacheStoragePolicy,
         onFirstByte: (@Sendable (URL, Int, Double, CFTimeInterval) async -> Void)?,
         onComplete: (@Sendable (VideoRangeCacheFetchSource, URL, Int, Double) async -> Void)?) async throws -> Data {
         guard !sourceURLs.isEmpty else { throw PlayerEngineError.unsupportedMedia }
@@ -1056,7 +1064,9 @@ struct LocalHLSBridge: Sendable {
             try Task.checkCancellation()
             let fetchStart = CACurrentMediaTime()
             do {
-                let cacheResult = try await VideoRangeCache.shared.cachedOrFetchWithSource(url: url, range: range) {
+                let cacheResult = try await VideoRangeCache.shared.cachedOrFetchWithSource(
+                    url: url, range: range, storagePolicy: storagePolicy
+                ) {
                     try await fetchRemoteByteRangeWithRetry(
                         range, from: url, headers: headers, policy: remoteRequestPolicy, onFirstByte: onFirstByte)
                 }
@@ -1073,7 +1083,8 @@ struct LocalHLSBridge: Sendable {
                         await HLSSourcePreferenceCache.shared.recordPreferredURL(
                             url, for: sourceURLs, networkClass: networkClass)
                     }
-                    await VideoRangeCache.shared.store(data, url: primaryURL, range: range)
+                    await VideoRangeCache.shared.store(
+                        data, url: primaryURL, range: range, storagePolicy: storagePolicy)
                     PlayerMetricsLog.logger.info(
                         "hlsBridgeByteRangeFallbackSuccess fallbackIndex=\(index, privacy: .public) range=\(range.start, privacy: .public)-\(range.endInclusive, privacy: .public)"
                     )
@@ -1095,6 +1106,7 @@ struct LocalHLSBridge: Sendable {
     private nonisolated static func fetchByteRangeFastFallback(
         _ range: HTTPByteRange, from sourceURLs: [URL], primaryURL: URL, headers: [String: String],
         remoteRequestPolicy: HLSRemoteByteRangeRequestPolicy, networkClass: PlaybackEnvironment.NetworkClass,
+        storagePolicy: VideoRangeCacheStoragePolicy,
         onFirstByte: (@Sendable (URL, Int, Double, CFTimeInterval) async -> Void)?,
         onComplete: (@Sendable (VideoRangeCacheFetchSource, URL, Int, Double) async -> Void)?) async throws -> Data {
         let fallbackStart = CACurrentMediaTime()
@@ -1111,7 +1123,7 @@ struct LocalHLSBridge: Sendable {
                         // CDN scoring measures request work, excluding fallback scheduling delay.
                         fetchStart = CACurrentMediaTime()
                         let cacheResult = try await VideoRangeCache.shared.cachedOrFetchWithSource(
-                            url: url, range: range) {
+                            url: url, range: range, storagePolicy: storagePolicy) {
                             try await fetchRemoteByteRangeWithRetry(
                                 range, from: url, headers: headers, policy: remoteRequestPolicy,
                                 onFirstByte: onFirstByte)
@@ -1170,7 +1182,8 @@ struct LocalHLSBridge: Sendable {
                     preferredURL, for: sourceURLs, networkClass: networkClass)
             }
             if payload.index > 0 {
-                await VideoRangeCache.shared.store(payload.data, url: primaryURL, range: range)
+                await VideoRangeCache.shared.store(
+                    payload.data, url: primaryURL, range: range, storagePolicy: storagePolicy)
                 PlayerMetricsLog.logger.info(
                     "hlsBridgeByteRangeFastFallbackSuccess fallbackIndex=\(payload.index, privacy: .public) range=\(range.start, privacy: .public)-\(range.endInclusive, privacy: .public)"
                 )
@@ -1329,12 +1342,14 @@ struct LocalHLSBridge: Sendable {
                     references: references, durationHint: nil, timelineOffsetOverride: resolvedTimelineOffset)
             }
             let strategy = bootstrapFetchStrategy(urlCount: sourceURLs.count)
+            let isResumeWarmup = playbackTime.map { $0.isFinite && $0 > 0 } ?? false
             await warmRanges(warmRanges(
                     initialization: initialization, references: renditionResult.rendition.references,
                     mediaTimeOffset: renditionResult.rendition.mediaTimeOffset,
                     isVideo: track.mediaType.isVideo,
                     includeExtraVideoSegment: track.mediaType.isVideo, around: playbackTime), from: sourceURLs,
-                headers: headers, strategy: strategy.fetchStrategy, delayStepNanoseconds: 0)
+                headers: headers, strategy: strategy.fetchStrategy, delayStepNanoseconds: 0,
+                nonInitializationStoragePolicy: isResumeWarmup ? .memoryOnly : .memoryAndDisk)
             return true
         } catch { return false }
     }

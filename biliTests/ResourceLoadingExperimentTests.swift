@@ -815,6 +815,115 @@ final class ResourceLoadingExperimentTests: XCTestCase {
             [aliURL, cosURL, hwURL, otherStreamURL, customA, customB])
         XCTAssertEqual(deduplicated, [aliURL, otherStreamURL, customA, customB])
     }
+    func testVideoRangeCacheMemoryOnlyPolicyServesHotMemoryWithoutWritingToDisk() async throws {
+        let rootURL = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "VideoRangeMemoryOnly-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+
+        let cache = VideoRangeCache(rootURL: rootURL)
+        await cache.waitForPendingDiskWrites()
+
+        let urlA = try XCTUnwrap(
+            URL(string: "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/12/34/776655443/776655443-1-30080.m4s?sign=a")
+        )
+        let urlB = try XCTUnwrap(
+            URL(string: "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/12/34/776655443/776655443-1-30080.m4s?sign=b")
+        )
+        let payload = Data((0..<8192).map { UInt8($0 & 0xFF) })
+        let range = HTTPByteRange(start: 100_000, endInclusive: 108_191)
+
+        await cache.store(payload, url: urlA, range: range, storagePolicy: .memoryOnly)
+        await cache.waitForPendingDiskWrites()
+
+        let hotStats = await cache.hotMemoryStatistics()
+        XCTAssertEqual(hotStats.entryCount, 1)
+        XCTAssertEqual(hotStats.bytes, payload.count)
+        let diskStats = await cache.statistics()
+        XCTAssertEqual(diskStats.estimatedBytes, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rootURL.path))
+
+        let exactHit = await cache.data(url: urlB, range: range)
+        XCTAssertEqual(exactHit, payload)
+        let subrangeHit = await cache.data(url: urlB, range: HTTPByteRange(start: 101_000, endInclusive: 101_999))
+        XCTAssertEqual(subrangeHit, payload.subdata(in: 1000..<2000))
+
+        let externalRange = HTTPByteRange(start: 200_000, endInclusive: 204_095)
+        let externalPayload = Data(repeating: 0x5A, count: 4096)
+        let reservation = await cache.reserveExternalFetch(
+            url: urlA, range: externalRange, maxCacheBytes: LocalHLSProxyServer.maxNonStartupMemoryOnlyStreamingCacheBytes)
+        guard case .reserved(let token) = reservation else {
+            return XCTFail("Expected external fetch reservation")
+        }
+        await cache.finishExternalFetch(token, data: externalPayload, storagePolicy: .memoryOnly)
+        await cache.waitForPendingDiskWrites()
+
+        let fetchedRange = HTTPByteRange(start: 300_000, endInclusive: 302_047)
+        let fetchedPayload = Data(repeating: 0x3C, count: 2048)
+        let loaded = try await cache.cachedOrFetch(
+            url: urlA, range: fetchedRange, storagePolicy: .memoryOnly
+        ) {
+            fetchedPayload
+        }
+        XCTAssertEqual(loaded, fetchedPayload)
+        await cache.waitForPendingDiskWrites()
+
+        let diskAfterAll = await cache.statistics()
+        XCTAssertEqual(diskAfterAll.estimatedBytes, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rootURL.path))
+
+        await cache.clearHotMemoryCache()
+        let missAfterHotClear = await cache.data(url: urlA, range: range)
+        XCTAssertNil(missAfterHotClear)
+        let externalMissAfterHotClear = await cache.data(url: urlA, range: externalRange)
+        XCTAssertNil(externalMissAfterHotClear)
+    }
+    func testLocalHLSProxySegmentCachePolicyRestrictsDiskPersistenceToStartupSegments() throws {
+        let startupPaths = [
+            "/s1/media/video/v0/init.mp4",
+            "/s1/media/audio/a0/init.mp4",
+            "/s1/media/video/v0/segment-0.m4s",
+            "/s1/media/video/v0/segment-1.m4s",
+            "/s1/media/audio/a0/segment-0.m4s",
+            "/s1/media/audio/a0/segment-1.m4s",
+        ]
+        for path in startupPaths {
+            let policy = LocalHLSProxyServer.segmentCachePolicy(for: path)
+            XCTAssertEqual(policy.storagePolicy, .memoryAndDisk, "Expected disk persistence for \(path)")
+            XCTAssertEqual(policy.streamingCacheLimitBytes, LocalHLSProxyServer.maxStreamingCacheBytes)
+        }
+
+        let sequentialPaths = [
+            "/s1/media/video/v0/segment-2.m4s",
+            "/s1/media/video/v0/segment-45.m4s",
+            "/s1/media/audio/a0/segment-2.m4s",
+            "/s1/media/audio/a0/segment-18.m4s",
+        ]
+        for path in sequentialPaths {
+            let policy = LocalHLSProxyServer.segmentCachePolicy(for: path)
+            XCTAssertEqual(policy.storagePolicy, .memoryOnly, "Expected memory-only policy for \(path)")
+            XCTAssertEqual(
+                policy.streamingCacheLimitBytes,
+                LocalHLSProxyServer.maxNonStartupMemoryOnlyStreamingCacheBytes)
+        }
+
+        // Large sequential segments (> 1.5 MB) must bypass VideoRangeStreamCacheCollector so they
+        // never create temp files or spill to disk.
+        let sequentialPolicy = LocalHLSProxyServer.segmentCachePolicy(for: "/s1/media/video/v0/segment-5.m4s")
+        let largeSegmentRange = HTTPByteRange(start: 0, endInclusive: 3_999_999)
+        XCTAssertNil(
+            VideoRangeStreamCacheCollector(
+                range: largeSegmentRange, cacheLimit: sequentialPolicy.streamingCacheLimitBytes))
+
+        let mediumSegmentRange = HTTPByteRange(start: 0, endInclusive: 1_000_000)
+        let collector = try XCTUnwrap(
+            VideoRangeStreamCacheCollector(
+                range: mediumSegmentRange, cacheLimit: sequentialPolicy.streamingCacheLimitBytes))
+        try collector.append(Data(repeating: 0x11, count: 64))
+        let payload = try XCTUnwrap(try collector.finish())
+        guard case .data = payload else {
+            return XCTFail("Expected in-memory payload without temp file spill for <= 1.5 MB sequential segment")
+        }
+    }
     func testHLSRemoteRangeStreamHandlerBackpressureSuspendsResumesAndUnblocksOnCancel() async throws {
         let counters = BackpressureCounterBox()
         let handler = HLSRemoteRangeStreamHandler(
