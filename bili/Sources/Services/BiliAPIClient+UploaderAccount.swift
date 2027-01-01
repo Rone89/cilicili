@@ -812,7 +812,23 @@ extension BiliAPIClient {
         if isOwner { await state.finishAppTokenRefreshTask(id: taskID) }
     }
     private func performAppAccessKeyFreshCheck(now: Date) async {
-        guard let metadata = await MainActor.run(body: { sessionStore.appTokenMetadata() }) else { return }
+        let candidateMIDs = await MainActor.run { () -> [Int] in
+            var result = [Int]()
+            if let mainMID = sessionStore.mainAccountMID { result.append(mainMID) }
+            if libraryStore.multiAccountEnabled, let rcmdMID = sessionStore.recommendAccountMID,
+                !result.contains(rcmdMID)
+            {
+                result.append(rcmdMID)
+            }
+            return result
+        }
+        for mid in candidateMIDs {
+            await performAppAccessKeyFreshCheck(forAccountMID: mid, now: now)
+        }
+    }
+    private func performAppAccessKeyFreshCheck(forAccountMID targetMID: Int, now: Date) async {
+        guard let metadata = await MainActor.run(body: { sessionStore.appTokenMetadata(forAccountMID: targetMID) })
+        else { return }
         let nowSeconds = Int(now.timeIntervalSince1970)
         var resolvedExpiresAt = metadata.expiresAt
         var confirmedInvalid = false

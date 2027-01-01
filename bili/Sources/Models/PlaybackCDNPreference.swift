@@ -20,10 +20,23 @@ enum PlaybackStreamSourcePreference: String, CaseIterable, Identifiable, Codable
 }
 
 enum HomeRecommendFeedSourcePreference: String, CaseIterable, Identifiable, Codable, Sendable {
-    case web, app
+    case web, desktop, app
     nonisolated var id: String { rawValue }
-    nonisolated var title: String { self == .web ? "网页端" : "App 端" }
-    nonisolated var detail: String { self == .web ? "使用网页推荐接口，稳定且兼容性最好。" : "使用移动端推荐接口，更接近官方 App 推荐流。" }
+    nonisolated var title: String {
+        switch self {
+        case .web: "网页端"
+        case .desktop: "桌面端"
+        case .app: "App 端"
+        }
+    }
+    nonisolated var detail: String {
+        switch self {
+        case .web: "使用网页推荐接口，稳定且兼容性最好。"
+        case .desktop: "使用官方桌面客户端推荐参数（V1 协议，每次 30 条），仅需账号 Cookie 即可生效。"
+        case .app: "使用移动端推荐接口，更接近官方 App 推荐流。"
+        }
+    }
+    nonisolated var usesWebWBIRecommendEndpoint: Bool { self == .web || self == .desktop }
 }
 
 enum PlaybackNetworkAddressFamily: String, Codable, CaseIterable, Identifiable, Sendable, Hashable {

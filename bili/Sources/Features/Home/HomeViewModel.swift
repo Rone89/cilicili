@@ -78,10 +78,16 @@ private enum RecommendationUndoRecord {
         mediaPreloadCoordinator = HomeFeedMediaPreloadCoordinator(api: api, libraryStore: libraryStore)
         mode = initialMode
         reloadPersistedNegativeFeedbackState()
-        recommendContextCancellable = Publishers.CombineLatest4(
-            libraryStore.$guestModeEnabled, libraryStore.$homeRecommendFeedSourcePreference, sessionStore.$sessdata,
-            sessionStore.$accessKey
-        ).removeDuplicates { $0.0 == $1.0 && $0.1 == $1.1 && $0.2 == $1.2 && $0.3 == $1.3 }.dropFirst().sink {
+        recommendContextCancellable = Publishers.CombineLatest(
+            Publishers.CombineLatest4(
+                libraryStore.$guestModeEnabled, libraryStore.$homeRecommendFeedSourcePreference, sessionStore.$sessdata,
+                sessionStore.$accessKey),
+            Publishers.CombineLatest(
+                libraryStore.$multiAccountEnabled, sessionStore.$recommendAccountCredentialVersion)
+        ).removeDuplicates {
+            $0.0.0 == $1.0.0 && $0.0.1 == $1.0.1 && $0.0.2 == $1.0.2 && $0.0.3 == $1.0.3
+                && $0.1.0 == $1.1.0 && $0.1.1 == $1.1.1
+        }.dropFirst().sink {
             [weak self] _ in
             guard let self else { return }
             Task { await self.reloadForRecommendContextChange() }
@@ -114,7 +120,15 @@ private enum RecommendationUndoRecord {
     }
     deinit { recommendMetadataHydrationTasks.values.forEach { $0.cancel() } }
     var canSubmitRecommendationFeedback: Bool {
-        !libraryStore.guestModeEnabled && sessionStore.accessKey?.isEmpty == false
+        guard !libraryStore.guestModeEnabled else { return false }
+        let account = sessionStore.credentialSnapshot(
+            for: .recommend, multiAccountEnabled: libraryStore.multiAccountEnabled)
+        return account.accessKey?.isEmpty == false
+    }
+    var currentRecommendAccountIdentity: String {
+        sessionStore.recommendCacheIdentityKey(
+            guestModeEnabled: libraryStore.guestModeEnabled,
+            multiAccountEnabled: libraryStore.multiAccountEnabled)
     }
     var canSynchronizeRecommendationBlock: Bool {
         let account = sessionStore.credentialSnapshot(for: .main, multiAccountEnabled: libraryStore.multiAccountEnabled)
@@ -136,7 +150,7 @@ private enum RecommendationUndoRecord {
         ).filter { !hiddenRecommendationIDs.contains($0.id) }
     }
     private func reloadPersistedNegativeFeedbackState() {
-        let identity = sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
+        let identity = currentRecommendAccountIdentity
         hiddenRecommendationIDs = libraryStore.hiddenHomeRecommendationIDs(for: identity)
         let soft = libraryStore.softHiddenHomeRecommendationFilters(for: identity)
         softHiddenUploaderMIDs = soft.uploaderMIDs
@@ -411,15 +425,12 @@ private enum RecommendationUndoRecord {
         clearRecommendationUndo()
         isSubmittingRecommendationFeedback = true
         defer { isSubmittingRecommendationFeedback = false }
-        let accountIdentity = sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
+        let accountIdentity = currentRecommendAccountIdentity
         let markerBeforeFeed = lastSeenMarkerIndex
         let markerBeforeRetained = retainedRecommendLastSeenMarkerIndex
         do {
             try await pageCoordinator.api.submitRecommendationFeedback(metadata: metadata, kind: kind, reason: reason)
-            guard
-                accountIdentity
-                    == sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
-            else { return }
+            guard accountIdentity == currentRecommendAccountIdentity else { return }
             let softTarget = HomeRecommendationFeedbackPolicy.softFilterTarget(
                 for: reason, video: video, metadata: metadata)
             var appliedSoftFilter: RecommendationFeedbackSoftFilterTarget?
@@ -482,17 +493,14 @@ private enum RecommendationUndoRecord {
         clearRecommendationUndo()
         isSubmittingRecommendationFeedback = true
         defer { isSubmittingRecommendationFeedback = false }
-        let accountIdentity = sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
+        let accountIdentity = currentRecommendAccountIdentity
         let feedIndex = videos.firstIndex { $0.id == video.id }
         let retainedIndex = retainedRecommendVideos.firstIndex { $0.id == video.id }
         let markerBeforeFeed = lastSeenMarkerIndex
         let markerBeforeRetained = retainedRecommendLastSeenMarkerIndex
         do {
             try await pageCoordinator.api.submitVideoDislike(aid: aid, cancel: false)
-            guard
-                accountIdentity
-                    == sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
-            else { return }
+            guard accountIdentity == currentRecommendAccountIdentity else { return }
             hiddenRecommendationIDs.insert(video.id)
             libraryStore.hideHomeRecommendation(id: video.id, for: accountIdentity)
             if !pendingColdStartFreshVideos.isEmpty { pendingColdStartFreshVideos.removeAll { $0.id == video.id } }
@@ -515,7 +523,7 @@ private enum RecommendationUndoRecord {
     func hideRecommendationLocally(video: VideoItem) {
         guard mode == .recommend, !isSubmittingRecommendationFeedback else { return }
         clearRecommendationUndo()
-        let accountIdentity = sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
+        let accountIdentity = currentRecommendAccountIdentity
         let feedIndex = videos.firstIndex { $0.id == video.id }
         let retainedIndex = retainedRecommendVideos.firstIndex { $0.id == video.id }
         let markerBeforeFeed = lastSeenMarkerIndex
@@ -533,8 +541,10 @@ private enum RecommendationUndoRecord {
             markerBeforeFeedRemoval: markerBeforeFeed, markerBeforeRetainedRemoval: markerBeforeRetained,
             accountIdentity: accountIdentity)
         canUndoRecommendationFeedback = true
+        let recommendAccount = sessionStore.credentialSnapshot(
+            for: .recommend, multiAccountEnabled: libraryStore.multiAccountEnabled)
         let needsAppLoginHint =
-            sessionStore.isLoggedIn && !libraryStore.guestModeEnabled && (sessionStore.accessKey?.isEmpty != false)
+            recommendAccount.isLoggedIn && !libraryStore.guestModeEnabled && (recommendAccount.accessKey?.isEmpty != false)
         recommendationFeedbackNotice = .success(
             needsAppLoginHint ? "已在本机隐藏（同步 B 站推荐反馈需短信/扫码登录）" : "已在本机隐藏该推荐")
     }
@@ -591,10 +601,7 @@ private enum RecommendationUndoRecord {
                     }
                 }
                 libraryStore.unhideHomeRecommendation(id: video.id, for: accountIdentity)
-                guard
-                    accountIdentity
-                        == sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
-                else {
+                guard accountIdentity == currentRecommendAccountIdentity else {
                     clearRecommendationFeedbackNotice()
                     return
                 }
@@ -628,10 +635,7 @@ private enum RecommendationUndoRecord {
             do {
                 try await pageCoordinator.api.submitVideoDislike(aid: aid, cancel: true)
                 libraryStore.unhideHomeRecommendation(id: video.id, for: accountIdentity)
-                guard
-                    accountIdentity
-                        == sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
-                else {
+                guard accountIdentity == currentRecommendAccountIdentity else {
                     clearRecommendationFeedbackNotice()
                     return
                 }
@@ -659,10 +663,7 @@ private enum RecommendationUndoRecord {
             let video, let feedIndex, let retainedIndex, let markerBeforeFeed, let markerBeforeRetained,
             let accountIdentity):
             libraryStore.unhideHomeRecommendation(id: video.id, for: accountIdentity)
-            guard
-                accountIdentity
-                    == sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
-            else {
+            guard accountIdentity == currentRecommendAccountIdentity else {
                 clearRecommendationFeedbackNotice()
                 return
             }

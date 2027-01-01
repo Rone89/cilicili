@@ -1108,7 +1108,8 @@ struct RootTabView: View {
                         guestModeEnabled: libraryStore.guestModeEnabled,
                         recommendSource: libraryStore.homeRecommendFeedSourcePreference,
                         accountIdentityKey: dependencies.sessionStore.recommendCacheIdentityKey(
-                            guestModeEnabled: libraryStore.guestModeEnabled))
+                            guestModeEnabled: libraryStore.guestModeEnabled,
+                            multiAccountEnabled: libraryStore.multiAccountEnabled))
                 {
                     existingCandidates = PortraitFeedPagingPolicy.eligibleItems(cachedSnapshot.videos)
                 }

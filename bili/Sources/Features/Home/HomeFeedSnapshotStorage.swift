@@ -285,13 +285,17 @@ nonisolated final class HomeFeedSnapshotStorage: HomeFeedSnapshotStoring, @unche
         HomeFeedSnapshotContext(
             mode: mode, guestModeEnabled: libraryStore.guestModeEnabled,
             recommendSource: libraryStore.homeRecommendFeedSourcePreference,
-            accountIdentityKey: sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled))
+            accountIdentityKey: sessionStore.recommendCacheIdentityKey(
+                guestModeEnabled: libraryStore.guestModeEnabled,
+                multiAccountEnabled: libraryStore.multiAccountEnabled))
     }
     func load(mode: HomeFeedMode) async -> HomeFeedSnapshotRestore? {
         let requestedContext = context(mode: mode)
         let credentialVersion = sessionStore.playbackCredentialVersion
+        let recommendVersion = sessionStore.recommendAccountCredentialVersion
         let snapshot = await storage.load(context: requestedContext)
         guard !Task.isCancelled, credentialVersion == sessionStore.playbackCredentialVersion,
+            recommendVersion == sessionStore.recommendAccountCredentialVersion,
             requestedContext == context(mode: mode)
         else { return nil }
         return snapshot

@@ -121,7 +121,8 @@ nonisolated enum HomeFeedVisibleChangeDetector {
                 )
             }
             return filterFeedRecommendations(
-                try await api.fetchRecommendFeed(freshIndex: freshIndex, cursorScope: recommendCursorScope))
+                try await api.fetchRecommendFeed(
+                    freshIndex: freshIndex, cursorScope: recommendCursorScope, isPullRefresh: false))
         case .popular: return try await api.fetchPopularVideos(page: popularPage)
         }
     }
@@ -156,7 +157,8 @@ nonisolated enum HomeFeedVisibleChangeDetector {
                     }
                     let filtered = filterFeedRecommendations(
                         try await api.fetchRecommendFeed(
-                            freshIndex: freshIndex, limit: maximumFreshCount, cursorScope: recommendCursorScope))
+                            freshIndex: freshIndex, limit: maximumFreshCount, cursorScope: recommendCursorScope,
+                            isPullRefresh: true))
                     lastFiltered = filtered
                     guard !excluded.isEmpty else { return filtered }
                     for video in filtered where !video.id.isEmpty && !excluded.contains(video.id) {
@@ -198,7 +200,8 @@ nonisolated enum HomeFeedVisibleChangeDetector {
                 if attempt > 0 { freshIndex += 1 }
                 let filtered = filterFeedRecommendations(
                     try await api.fetchRecommendFeed(
-                        freshIndex: freshIndex, limit: maximumFreshCount, cursorScope: recommendCursorScope))
+                        freshIndex: freshIndex, limit: maximumFreshCount, cursorScope: recommendCursorScope,
+                        isPullRefresh: true))
                 lastPage = filtered
                 if HomeFeedVisibleChangeDetector.hasVisibleChange(in: filtered, comparedTo: previousIDs) {
                     return filtered
@@ -236,7 +239,8 @@ nonisolated enum HomeFeedVisibleChangeDetector {
         for attempt in 0..<maximumAttempts {
             if attempt > 0 { freshIndex += 1 }
             let page = try await api.fetchRecommendFeed(
-                freshIndex: freshIndex, limit: maximumFreshCount, cursorScope: recommendCursorScope)
+                freshIndex: freshIndex, limit: maximumFreshCount, cursorScope: recommendCursorScope,
+                isPullRefresh: true)
             lastRawPage = page
             for video in page where !video.id.isEmpty && !excludedIDs.contains(video.id) {
                 if freshIDs.insert(video.id).inserted {

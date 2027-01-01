@@ -186,6 +186,37 @@ import XCTest
         let unsignedTitles = unsignedMenu.children.compactMap { $0 as? UIMenu }.flatMap(\.children).map(\.title)
         XCTAssertTrue(unsignedTitles.contains("不感兴趣（仅本机隐藏）"))
     }
+    func testAccountRoleBadgePolicyAndSessionStoreRecommendAccountPersistence() throws {
+        let badges = AccountRoleBadgePolicy.badges(
+            forAccountMID: 2002, mainMID: 1001, playbackMID: 1001, dynamicFeedMID: 1001, interactionMID: 1001,
+            accountCount: 2, recommendMID: 2002)
+        XCTAssertEqual(badges.map(\.title), ["推荐"])
+
+        let suite = "RecommendAccountPersistenceTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let keychain = KeychainStore.inMemory(service: "RecommendAccountPersistenceTests.\(UUID().uuidString)")
+        let store = SessionStore(keychain: keychain, defaults: defaults)
+        try store.saveLoginCookies(
+            ["SESSDATA": "main-s", "DedeUserID": "1001", "access_key": "main-ak"], credentialKind: .appSMS)
+        _ = try store.saveAdditionalAccount(
+            [
+                HTTPCookie(properties: [.domain: ".bilibili.com", .path: "/", .name: "SESSDATA", .value: "rcmd-s"])!,
+                HTTPCookie(properties: [.domain: ".bilibili.com", .path: "/", .name: "DedeUserID", .value: "2002"])!,
+                HTTPCookie(properties: [.domain: ".bilibili.com", .path: "/", .name: "access_key", .value: "rcmd-ak"])!,
+            ], credentialKind: .appSMS)
+        try store.selectRecommendAccount(mid: 2002)
+        XCTAssertEqual(store.recommendAccountMID, 2002)
+        XCTAssertTrue(
+            store.recommendCacheIdentityKey(guestModeEnabled: false, multiAccountEnabled: true).hasPrefix("mid-2002"))
+        XCTAssertTrue(
+            store.recommendCacheIdentityKey(guestModeEnabled: false, multiAccountEnabled: false).hasPrefix("mid-1001"))
+
+        let restored = SessionStore(keychain: keychain, defaults: defaults)
+        XCTAssertEqual(restored.recommendAccountMID, 2002)
+        try restored.removeAccount(mid: 2002)
+        XCTAssertEqual(restored.recommendAccountMID, 1001)
+    }
 }
 
 nonisolated enum HomeFeedbackTestData {

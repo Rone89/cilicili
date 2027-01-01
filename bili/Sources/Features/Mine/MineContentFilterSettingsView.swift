@@ -401,7 +401,9 @@ private struct HomeNegativeFeedbackTempFilterRow: View {
     @State private var revision = 0
 
     private var accountIdentity: String {
-        sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
+        sessionStore.recommendCacheIdentityKey(
+            guestModeEnabled: libraryStore.guestModeEnabled,
+            multiAccountEnabled: libraryStore.multiAccountEnabled)
     }
 
     var body: some View {

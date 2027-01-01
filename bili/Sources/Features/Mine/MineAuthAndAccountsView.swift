@@ -13,12 +13,15 @@ nonisolated struct AccountRoleBadge: Equatable, Identifiable, Sendable {
 nonisolated enum AccountRoleBadgePolicy {
     static func badges(
         forAccountMID mid: Int, mainMID: Int?, playbackMID: Int?, dynamicFeedMID: Int?, interactionMID: Int?,
-        accountCount: Int
+        accountCount: Int, recommendMID: Int? = nil
     ) -> [AccountRoleBadge] {
         var result = [AccountRoleBadge]()
         if mainMID == mid {
             result.append(AccountRoleBadge(id: "main", title: "主账号", emphasis: .primary))
             guard accountCount > 1 else { return result }
+        }
+        if let recommendMID, recommendMID == mid, recommendMID != mainMID {
+            result.append(AccountRoleBadge(id: "recommend", title: "推荐", emphasis: .secondary))
         }
         if let playbackMID, playbackMID == mid, playbackMID != mainMID {
             result.append(AccountRoleBadge(id: "playback", title: "播放", emphasis: .secondary))
@@ -173,6 +176,9 @@ struct MineAccountManagementView: View {
                     try sessionStore.selectMainAccount(mid: $0)
                 }
                 accountPicker(
+                    "首页推荐账号", "wand.and.stars", selected: sessionStore.recommendAccountMID ?? fallbackMID
+                ) { try sessionStore.selectRecommendAccount(mid: $0) }
+                accountPicker(
                     "视频播放账号", "play.rectangle.on.rectangle", selected: sessionStore.playbackAccountMID ?? fallbackMID
                 ) { try sessionStore.selectPlaybackAccount(mid: $0) }
                 accountPicker(
@@ -194,7 +200,7 @@ struct MineAccountManagementView: View {
             MineSettingsSectionHeader(
                 "账号用途",
                 info:
-                    "主账号负责首页、消息、关注和评论。视频播放账号负责普通视频、番剧和画面预览；动态浏览账号负责动态列表和顶部关注 UP；互动账号负责点赞、投币、收藏及收藏夹。直播仍使用主账号。选择“不上传记录”后不会上传新进度，但仍可查看主账号已有历史。"
+                    "主账号负责消息、关注和评论。首页推荐账号负责首页推荐与不感兴趣反馈；视频播放账号负责普通视频、番剧和画面预览；动态浏览账号负责动态列表和顶部关注 UP；互动账号负责点赞、投币、收藏及收藏夹。直播仍使用主账号。选择“不上传记录”后不会上传新进度，但仍可查看主账号已有历史。"
             )
         }
     }
@@ -211,7 +217,8 @@ struct MineAccountManagementView: View {
         let badges = AccountRoleBadgePolicy.badges(
             forAccountMID: account.mid, mainMID: sessionStore.mainAccountMID,
             playbackMID: sessionStore.playbackAccountMID, dynamicFeedMID: sessionStore.dynamicFeedAccountMID,
-            interactionMID: sessionStore.interactionAccountMID, accountCount: sessionStore.accounts.count)
+            interactionMID: sessionStore.interactionAccountMID, accountCount: sessionStore.accounts.count,
+            recommendMID: sessionStore.recommendAccountMID)
         let showsMenu = AccountRoleBadgePolicy.showsManagementMenu(
             forAccountMID: account.mid, mainMID: sessionStore.mainAccountMID)
         let rolesSummary = AccountRoleBadgePolicy.accessibilityRolesSummary(badges: badges)

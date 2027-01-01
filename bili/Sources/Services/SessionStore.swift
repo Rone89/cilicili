@@ -7,7 +7,7 @@ nonisolated enum LoginCredentialKind: String, Codable, Sendable {
 }
 
 nonisolated enum BiliAccountPurpose: String, Codable, CaseIterable, Sendable {
-    case main, playback, dynamicFeed, interaction, historyRead, historyWrite
+    case main, recommend, playback, dynamicFeed, interaction, historyRead, historyWrite
 }
 
 nonisolated enum WatchHistoryAccountPolicy: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -64,6 +64,7 @@ nonisolated enum MultiAccountSessionError: LocalizedError {
 nonisolated struct StoredBiliAccountRegistry: Codable, Sendable {
     var accounts: [BiliAccountSummary]
     var mainAccountMID, playbackAccountMID, dynamicFeedAccountMID, interactionAccountMID: Int?
+    var recommendAccountMID: Int? = nil
     var historyPolicy: WatchHistoryAccountPolicy
 }
 
@@ -90,6 +91,7 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
     @Published private(set) var loginCredentialKind: LoginCredentialKind
     @Published private(set) var user: NavUserInfo?
     @Published private(set) var playbackCredentialVersion = 0
+    @Published private(set) var recommendAccountCredentialVersion = 0
     @Published private(set) var playbackAccountCredentialVersion = 0
     @Published private(set) var dynamicFeedAccountCredentialVersion = 0
     @Published private(set) var interactionAccountCredentialVersion = 0
@@ -97,6 +99,7 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
     @Published private(set) var accountConfigurationVersion = 0
     @Published private(set) var accounts: [BiliAccountSummary]
     @Published private(set) var mainAccountMID: Int?
+    @Published private(set) var recommendAccountMID: Int?
     @Published private(set) var playbackAccountMID: Int?
     @Published private(set) var dynamicFeedAccountMID: Int?
     @Published private(set) var interactionAccountMID: Int?
@@ -126,6 +129,7 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
         var mainMIDString: String? = nil
         var recommendCacheIdentityKeyGuest: String = ""
         var recommendCacheIdentityKeyNormal: String = ""
+        var recommendCacheIdentityKeyMultiAccount: String = ""
     }
     private let threadSafeState = OSAllocatedUnfairLock(initialState: ThreadSafeState())
     init(keychain: KeychainStore? = nil, defaults: UserDefaults = .standard) {
@@ -188,6 +192,7 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
         let validMIDs = Set(loadedAccounts.map(\.mid))
         let validOrNil = { (mid: Int?) in mid.flatMap { validMIDs.contains($0) ? $0 : nil } }
         let resolvedMainMID = validOrNil(storedRegistry?.mainAccountMID) ?? loadedAccounts.first?.mid
+        let resolvedRecommendMID = validOrNil(storedRegistry?.recommendAccountMID) ?? resolvedMainMID
         let resolvedPlaybackMID = validOrNil(storedRegistry?.playbackAccountMID) ?? resolvedMainMID
         let resolvedDynamicFeedMID = validOrNil(storedRegistry?.dynamicFeedAccountMID) ?? resolvedMainMID
         let resolvedInteractionMID = validOrNil(storedRegistry?.interactionAccountMID) ?? resolvedMainMID
@@ -195,6 +200,7 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
         let mainSummary = resolvedMainMID.flatMap { mid in loadedAccounts.first(where: { $0.mid == mid }) }
         self.accounts = loadedAccounts
         self.mainAccountMID = resolvedMainMID
+        self.recommendAccountMID = resolvedRecommendMID
         self.playbackAccountMID = resolvedPlaybackMID
         self.dynamicFeedAccountMID = resolvedDynamicFeedMID
         self.interactionAccountMID = resolvedInteractionMID
@@ -212,7 +218,8 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
             try? persistCredentialsBundle()
             try? persistRegistry()
         } else if !credentialLoadFailed, let sr = storedRegistry,
-            sr.mainAccountMID != resolvedMainMID || sr.playbackAccountMID != resolvedPlaybackMID
+            sr.mainAccountMID != resolvedMainMID || sr.recommendAccountMID != resolvedRecommendMID
+                || sr.playbackAccountMID != resolvedPlaybackMID
                 || sr.dynamicFeedAccountMID != resolvedDynamicFeedMID
                 || sr.interactionAccountMID != resolvedInteractionMID || sr.accounts != loadedAccounts {
             try? persistRegistry()
@@ -225,6 +232,7 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
     }
     private func bumpAllVersions() {
         playbackCredentialVersion &+= 1
+        recommendAccountCredentialVersion &+= 1
         playbackAccountCredentialVersion &+= 1
         dynamicFeedAccountCredentialVersion &+= 1
         interactionAccountCredentialVersion &+= 1
@@ -239,6 +247,7 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
         credentialsByMID = restored.credentialsByMID
         anonymousDeviceCookies = restored.anonymousDeviceCookies
         mainAccountMID = restored.mainAccountMID
+        recommendAccountMID = restored.recommendAccountMID
         playbackAccountMID = restored.playbackAccountMID
         dynamicFeedAccountMID = restored.dynamicFeedAccountMID
         interactionAccountMID = restored.interactionAccountMID
@@ -270,13 +279,14 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
         return Self.cookieHeader(from: values, allowedNames: Self.deviceFingerprintCookieNames)
     }
     func appAccessKey() -> String? { accessKey?.trimmedNil }
-    func recommendCacheIdentityKey(guestModeEnabled: Bool) -> String {
+    func recommendCacheIdentityKey(guestModeEnabled: Bool, multiAccountEnabled: Bool = false) -> String {
         if guestModeEnabled { return "guest-\(buvid3())" }
-        let credentialSuffix = "login-\(loginCredentialKind.rawValue)"
-        if let mid = Self.cookieValue(named: "DedeUserID", in: cookieHeader()) {
+        let snapshot = credentialSnapshot(for: .recommend, multiAccountEnabled: multiAccountEnabled)
+        let credentialSuffix = "login-\(snapshot.credentialKind.rawValue)"
+        if let mid = snapshot.accountMID ?? Self.cookieValue(named: "DedeUserID", in: snapshot.cookieHeader).flatMap(Int.init) {
             return "mid-\(mid)|\(credentialSuffix)"
         }
-        return isLoggedIn ? "auth-cookie|\(credentialSuffix)" : "anon-\(buvid3())"
+        return snapshot.isLoggedIn ? "auth-cookie|\(credentialSuffix)" : "anon-\(buvid3())"
     }
     nonisolated func threadSafeCredentialSnapshot(for purpose: BiliAccountPurpose, multiAccountEnabled: Bool)
         -> BiliAccountCredentialSnapshot
@@ -286,9 +296,10 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
             s.snapshotsByPurpose[effectivePurpose] ?? s.mainSnapshot
         }
     }
-    nonisolated func threadSafeRecommendCacheIdentityKey(guestModeEnabled: Bool) -> String {
+    nonisolated func threadSafeRecommendCacheIdentityKey(guestModeEnabled: Bool, multiAccountEnabled: Bool = false) -> String {
         threadSafeState.withLock { s in
-            guestModeEnabled ? s.recommendCacheIdentityKeyGuest : s.recommendCacheIdentityKeyNormal
+            if guestModeEnabled { return s.recommendCacheIdentityKeyGuest }
+            return multiAccountEnabled ? s.recommendCacheIdentityKeyMultiAccount : s.recommendCacheIdentityKeyNormal
         }
     }
     nonisolated func threadSafeRequestCredentials(
@@ -297,7 +308,14 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
         let effectivePurpose: BiliAccountPurpose = multiAccountEnabled ? purpose : .main
         return threadSafeState.withLock { s in
             let account = s.snapshotsByPurpose[effectivePurpose] ?? s.mainSnapshot
-            let key = guestModeEnabled ? s.recommendCacheIdentityKeyGuest : s.recommendCacheIdentityKeyNormal
+            let key: String =
+                if guestModeEnabled {
+                    s.recommendCacheIdentityKeyGuest
+                } else if multiAccountEnabled {
+                    s.recommendCacheIdentityKeyMultiAccount
+                } else {
+                    s.recommendCacheIdentityKeyNormal
+                }
             return (account, key)
         }
     }
@@ -377,6 +395,15 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
         } else {
             normalKey = (sessdata?.isEmpty == false) ? "auth-cookie|\(credentialSuffix)" : "anon-\(fallbackBuvid)"
         }
+        let recommendSnapshot = snapshotsByPurpose[.recommend] ?? mainSnapshot
+        let recommendKey: String
+        if let mid = recommendSnapshot.accountMID {
+            recommendKey = "mid-\(mid)|login-\(recommendSnapshot.credentialKind.rawValue)"
+        } else {
+            recommendKey =
+                recommendSnapshot.isLoggedIn
+                ? "auth-cookie|login-\(recommendSnapshot.credentialKind.rawValue)" : "anon-\(fallbackBuvid)"
+        }
         let next = ThreadSafeState(
             snapshotsByPurpose: snapshotsByPurpose,
             mainSnapshot: mainSnapshot,
@@ -384,7 +411,8 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
             cookiesByMID: cookiesByMID,
             mainMIDString: mainAccountMID.map(String.init),
             recommendCacheIdentityKeyGuest: guestKey,
-            recommendCacheIdentityKeyNormal: normalKey)
+            recommendCacheIdentityKeyNormal: normalKey,
+            recommendCacheIdentityKeyMultiAccount: recommendKey)
         threadSafeState.withLock { $0 = next }
     }
     func credentialSnapshot(for purpose: BiliAccountPurpose, multiAccountEnabled: Bool) -> BiliAccountCredentialSnapshot
@@ -461,6 +489,10 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
         guard credentialsByMID[mid] != nil else { throw MultiAccountSessionError.accountNotFound }
         guard mainAccountMID != mid else { return }
         mainAccountMID = mid
+        if recommendAccountMID == nil {
+            recommendAccountMID = mid
+            recommendAccountCredentialVersion &+= 1
+        }
         if playbackAccountMID == nil {
             playbackAccountMID = mid
             playbackAccountCredentialVersion &+= 1
@@ -492,6 +524,10 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
         syncThreadSafeSnapshot()
         try persistRegistry()
     }
+    func selectRecommendAccount(mid: Int) throws {
+        try selectRoleAccount(
+            mid: mid, midKeyPath: \.recommendAccountMID, versionKeyPath: \.recommendAccountCredentialVersion)
+    }
     func selectPlaybackAccount(mid: Int) throws {
         try selectRoleAccount(mid: mid, midKeyPath: \.playbackAccountMID,
             versionKeyPath: \.playbackAccountCredentialVersion, bumpsHistory: true)
@@ -519,6 +555,10 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
         accounts.removeAll { $0.mid == mid }
         try deleteAccountCredentials(for: mid)
         ScopedCommentDraftCache.shared.remove(accountMID: mid)
+        if recommendAccountMID == mid {
+            recommendAccountMID = mainAccountMID
+            recommendAccountCredentialVersion &+= 1
+        }
         if playbackAccountMID == mid {
             playbackAccountMID = mainAccountMID
             playbackAccountCredentialVersion &+= 1
@@ -553,6 +593,7 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
         credentialsByMID = [:]
         accounts = []
         mainAccountMID = nil
+        recommendAccountMID = nil
         playbackAccountMID = nil
         dynamicFeedAccountMID = nil
         interactionAccountMID = nil
@@ -745,6 +786,7 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
         } else { accounts.append(BiliAccountSummary(mid: mid, name: nil, face: nil, credentialKind: credentialKind)) }
         accounts.sort { $0.mid < $1.mid }
         if mainAccountMID == nil || makeMain { mainAccountMID = mid }
+        if recommendAccountMID == nil { recommendAccountMID = mainAccountMID }
         if playbackAccountMID == nil { playbackAccountMID = mainAccountMID }
         if dynamicFeedAccountMID == nil { dynamicFeedAccountMID = mainAccountMID }
         if interactionAccountMID == nil { interactionAccountMID = mainAccountMID }
@@ -753,6 +795,7 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
             try mirrorMainCredentialsToLegacyKeys()
             playbackCredentialVersion &+= 1
         }
+        if recommendAccountMID == mid { recommendAccountCredentialVersion &+= 1 }
         if playbackAccountMID == mid { playbackAccountCredentialVersion &+= 1 }
         if dynamicFeedAccountMID == mid { dynamicFeedAccountCredentialVersion &+= 1 }
         if interactionAccountMID == mid { interactionAccountCredentialVersion &+= 1 }
@@ -767,6 +810,7 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
         let valid = { (m: Int?) -> Int? in (m != nil && self.credentialsByMID[m!] != nil) ? m : nil }
         switch purpose {
         case .main: return (mainAccountMID, playbackCredentialVersion, true)
+        case .recommend: return (valid(recommendAccountMID) ?? mainAccountMID, recommendAccountCredentialVersion, true)
         case .playback: return (valid(playbackAccountMID) ?? mainAccountMID, playbackAccountCredentialVersion, true)
         case .dynamicFeed:
             return (valid(dynamicFeedAccountMID) ?? mainAccountMID, dynamicFeedAccountCredentialVersion, true)
@@ -823,7 +867,8 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
         guard credentialStorageError == nil else { throw KeychainError.recoveryRequired }
         let registry = StoredBiliAccountRegistry(accounts: accounts, mainAccountMID: mainAccountMID,
             playbackAccountMID: playbackAccountMID, dynamicFeedAccountMID: dynamicFeedAccountMID,
-            interactionAccountMID: interactionAccountMID, historyPolicy: historyAccountPolicy)
+            interactionAccountMID: interactionAccountMID, recommendAccountMID: recommendAccountMID,
+            historyPolicy: historyAccountPolicy)
         if let value = String(data: try JSONEncoder.bili.encode(registry), encoding: .utf8) {
             try keychain.save(value, for: accountRegistryKey)
         }

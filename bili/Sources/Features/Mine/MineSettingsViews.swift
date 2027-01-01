@@ -948,20 +948,27 @@ struct MineHomeSettingsSection: View {
         }
     }
     private var recommendSourceHint: String {
+        let recommendAccount = sessionStore.credentialSnapshot(
+            for: .recommend, multiAccountEnabled: libraryStore.multiAccountEnabled)
         switch libraryStore.homeRecommendFeedSourcePreference {
         case .web:
-            return switch sessionStore.loginCredentialKind {
+            return switch recommendAccount.credentialKind {
             case .appQRCodeTV: "当前是扫码登录：按实测，网页端推荐会比 App 端更接近官方。"
             case .appSMS: "当前是短信登录：如果想更像官方 App，可尝试切到 App 端推荐。"
             case .web: "当前是网页登录：网页端推荐更稳定，App 端个性化会较弱。"
             case .unknown: "网页端更稳定；如果 App 端推荐不准，优先保留网页端。"
             }
+        case .desktop:
+            if libraryStore.guestModeEnabled {
+                return "当前是桌面端游客推荐：隐私里的游客推荐模式已开启，不会使用你的账号画像。"
+            }
+            return "当前是桌面端账号推荐：与官方 Windows 客户端一致（V1 协议，每次 30 条），网页/扫码/短信登录均可稳定使用账号画像。"
         case .app:
             if libraryStore.guestModeEnabled {
                 return "当前是 App 端游客推荐：隐私里的游客推荐模式已开启，不会使用你的账号画像。"
             }
-            if sessionStore.appAccessKey() != nil {
-                return switch sessionStore.loginCredentialKind {
+            if recommendAccount.accessKey != nil {
+                return switch recommendAccount.credentialKind {
                 case .appSMS: "当前是 App 端账号推荐 + 短信登录：已带移动端凭证，这是目前最接近官方 App 推荐的组合。"
                 case .appQRCodeTV: "当前是 App 端账号推荐 + 扫码登录：已带移动端凭证；如推荐不准，可改用短信登录或切网页端。"
                 case .web, .unknown: "当前是 App 端账号推荐：已带移动端凭证，更接近官方客户端推荐。"
@@ -969,12 +976,12 @@ struct MineHomeSettingsSection: View {
             }
             let snapshot = homeRecommendDiagnosticsStore.snapshot
             if snapshot.source == .app, snapshot.status != .idle, snapshot.isLoggedIn, !snapshot.hasAccessKey {
-                return "当前是 App 端账号推荐，但缺少移动端 access_key；请在“我的”里用 App 短信验证码登录。"
+                return "当前是 App 端账号推荐，但缺少移动端 access_key；已自动改用网页端账号推荐，如需原生 App 推荐请用短信/扫码登录。"
             }
-            return switch sessionStore.loginCredentialKind {
+            return switch recommendAccount.credentialKind {
             case .appSMS: "当前是 App 端账号推荐 + 短信登录：这是目前最接近官方 App 推荐的组合。"
             case .appQRCodeTV: "当前是 App 端账号推荐 + 扫码登录：扫码凭证偏 TV 端，如推荐不准请改用短信登录或切网页端。"
-            case .web: "当前是 App 端账号推荐，但你是网页登录；如推荐偏泛，请改用短信验证码登录。"
+            case .web: "当前是 App 端账号推荐，但你是网页登录；请求会自动走网页端账号推荐，或改用短信验证码登录以启用原生 App 推荐。"
             case .unknown: "当前是 App 端账号推荐；如推荐不像官方，建议用 App 短信验证码重新登录。"
             }
         }

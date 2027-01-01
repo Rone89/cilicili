@@ -139,6 +139,11 @@ final class HomeConsecutivePullRefreshTests: XCTestCase {
                 "App pull #\(pull) should advance past duplicate idx=0 and return fresh batch (got \(topBVID))")
         }
         XCTAssertEqual(seenTopIDs.count, 7)
+        let recorded = appRequests.withLock { $0 }
+        XCTAssertFalse(recorded.isEmpty)
+        XCTAssertTrue(
+            recorded.allSatisfy { $0.pull == "true" },
+            "Pull-to-refresh advances must keep pull=true instead of mixing pull=false pages: \(recorded)")
     }
 
     @MainActor func testAppRecommendFallbackToWebAdvancesFreshIndexAcrossConsecutivePulls() async throws {

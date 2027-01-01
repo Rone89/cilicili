@@ -798,7 +798,7 @@ nonisolated extension BiliAPIClient {
             credentialVersion: s.playbackCredentialVersion)
     }
     func homeRecommendRequestContext() async -> HomeRecommendRequestContext {
-        let s = requestSnapshot()
+        let s = requestSnapshot(purpose: .recommend)
         return HomeRecommendRequestContext(
             cookieHeader: s.cookieHeader, anonymousCookieHeader: s.anonymousCookieHeader, appAccessKey: s.appAccessKey,
             identityKey: s.homeRecommendIdentityKey, isLoggedIn: s.isLoggedIn, guestModeEnabled: s.guestModeEnabled,

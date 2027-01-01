@@ -147,8 +147,9 @@ extension BiliAPIClient {
     func resetHomeRecommendState() async { await clearHomeRecommendState() }
     func prewarmInitialRecommendFeed() async {
         let context = await homeRecommendRequestContext()
-        guard !(context.feedSource == .web && context.guestModeEnabled) else { return }
-        guard let videos = try? await fetchRecommendFeed(freshIndex: 0, limit: nil, isPrewarm: true, cursorScope: .home),
+        guard !(context.feedSource.usesWebWBIRecommendEndpoint && context.guestModeEnabled) else { return }
+        guard let videos = try? await fetchRecommendFeed(
+            freshIndex: 0, limit: nil, isPrewarm: true, cursorScope: .home, isPullRefresh: true),
             !videos.isEmpty
         else { return }
         let conservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
@@ -165,20 +166,25 @@ extension BiliAPIClient {
                 coverSources, targetPixelSize: 480, maximumConcurrentLoads: conservative ? 2 : 6)
         }
     }
-    func fetchRecommendFeed(freshIndex: Int = 0, limit: Int? = nil, cursorScope: RecommendFeedCursorScope = .home)
-        async throws -> [VideoItem]
-    {
-        try await fetchRecommendFeed(freshIndex: freshIndex, limit: limit, isPrewarm: false, cursorScope: cursorScope)
+    func fetchRecommendFeed(
+        freshIndex: Int = 0, limit: Int? = nil, cursorScope: RecommendFeedCursorScope = .home,
+        isPullRefresh: Bool? = nil
+    ) async throws -> [VideoItem] {
+        try await fetchRecommendFeed(
+            freshIndex: freshIndex, limit: limit, isPrewarm: false, cursorScope: cursorScope,
+            isPullRefresh: isPullRefresh ?? (freshIndex == 0))
     }
     private func fetchRecommendFeed(
-        freshIndex: Int, limit: Int?, isPrewarm: Bool, cursorScope: RecommendFeedCursorScope
+        freshIndex: Int, limit: Int?, isPrewarm: Bool, cursorScope: RecommendFeedCursorScope,
+        isPullRefresh: Bool
     ) async throws -> [VideoItem] {
         let context = await homeRecommendRequestContext()
         let feedSource = context.feedSource
         let requestLimit = Self.normalizedRecommendLimit(limit)
         var taskKeyParts = ["recommend", feedSource.rawValue, "idx-\(freshIndex)",
-            "limit-\(requestLimit.map(String.init) ?? "default")", "guest-\(context.guestModeEnabled ? "1" : "0")",
-            "identity-\(context.identityKey)", "accessKey-\(context.appAccessKey == nil ? "0" : "1")"]
+            "pull-\(isPullRefresh ? "1" : "0")", "limit-\(requestLimit.map(String.init) ?? "default")",
+            "guest-\(context.guestModeEnabled ? "1" : "0")", "identity-\(context.identityKey)",
+            "accessKey-\(context.appAccessKey == nil ? "0" : "1")"]
         // A separate stream never joins a home request in flight or takes the home feed's prewarmed page.
         if cursorScope != .home { taskKeyParts.append("scope-\(cursorScope.rawValue)") }
         let taskKey = taskKeyParts.joined(separator: "|")
@@ -194,10 +200,12 @@ extension BiliAPIClient {
         }
         let task = Task<[VideoItem], Error>(priority: .userInitiated) { [self] in
             switch feedSource {
-            case .web:
-                let videos = try await fetchWebRecommendFeed(freshIndex: freshIndex, limit: requestLimit)
+            case .web, .desktop:
+                let isDesktop = feedSource == .desktop
+                let videos = try await fetchWebRecommendFeed(
+                    freshIndex: freshIndex, limit: requestLimit, desktop: isDesktop, isPullRefresh: isPullRefresh)
                 Self.recommendLogger.info(
-                    "source=web endpoint=/x/web-interface/wbi/index/top/feed/rcmd freshIndex=\(freshIndex, privacy: .public) limit=\(requestLimit ?? 0, privacy: .public) count=\(videos.count, privacy: .public)"
+                    "source=\(feedSource.rawValue, privacy: .public) endpoint=/x/web-interface/wbi/index/top/feed/rcmd freshIndex=\(freshIndex, privacy: .public) limit=\(requestLimit ?? 0, privacy: .public) count=\(videos.count, privacy: .public)"
                 )
                 return videos
             case .app:
@@ -210,15 +218,17 @@ extension BiliAPIClient {
                     let fallbackFreshIndex = await state.nextAppFallbackWebFreshIndex(
                         for: freshIndex, scope: cursorScope)
                     return try await fetchWebRecommendFeed(
-                        freshIndex: fallbackFreshIndex, limit: requestLimit, fallbackContext: fallbackContext)
+                        freshIndex: fallbackFreshIndex, limit: requestLimit, desktop: false,
+                        isPullRefresh: isPullRefresh, fallbackContext: fallbackContext)
                 }
                 let fallbackContext: RecommendFallbackContext
                 do {
                     let videos = try await fetchAppRecommendFeed(
-                        freshIndex: freshIndex, limit: requestLimit, cursorScope: cursorScope)
+                        freshIndex: freshIndex, limit: requestLimit, cursorScope: cursorScope,
+                        isPullRefresh: isPullRefresh)
                     if !videos.isEmpty {
                         Self.recommendLogger.info(
-                            "source=app primaryProfile=\(Self.primaryAppRecommendProfile.displayName, privacy: .public) signed=1 endpoint=/x/v2/feed/index host=app.bilibili.com freshIndex=\(freshIndex, privacy: .public) limit=\(requestLimit ?? 0, privacy: .public) count=\(videos.count, privacy: .public)"
+                            "source=app primaryProfile=\(Self.primaryAppRecommendProfile.displayName, privacy: .public) signed=1 endpoint=/x/v2/feed/index host=app.bilibili.com freshIndex=\(freshIndex, privacy: .public) pull=\(isPullRefresh ? "true" : "false", privacy: .public) limit=\(requestLimit ?? 0, privacy: .public) count=\(videos.count, privacy: .public)"
                         )
                         return videos
                     }
@@ -235,7 +245,8 @@ extension BiliAPIClient {
                 }
                 let fallbackFreshIndex = await state.nextAppFallbackWebFreshIndex(for: freshIndex, scope: cursorScope)
                 let fallbackVideos = try await fetchWebRecommendFeed(
-                    freshIndex: fallbackFreshIndex, limit: requestLimit, fallbackContext: fallbackContext)
+                    freshIndex: fallbackFreshIndex, limit: requestLimit, desktop: false, isPullRefresh: isPullRefresh,
+                    fallbackContext: fallbackContext)
                 Self.recommendLogger.info(
                     "source=web fallbackFrom=app endpoint=/x/web-interface/wbi/index/top/feed/rcmd freshIndex=\(freshIndex, privacy: .public) count=\(fallbackVideos.count, privacy: .public)"
                 )
@@ -261,39 +272,57 @@ extension BiliAPIClient {
             rawCount: nil, videoCardCount: nil, videoCount: nil, liveCardCount: nil, droppedCardCount: nil,
             recommendReasonCount: nil, errorMessage: message, requestID: requestID)
     }
-    private func fetchWebRecommendFeed(freshIndex: Int, limit: Int?, fallbackContext: RecommendFallbackContext? = nil)
-        async throws -> [VideoItem] {
+    private func fetchWebRecommendFeed(
+        freshIndex: Int, limit: Int?, desktop: Bool = false, isPullRefresh: Bool = false,
+        fallbackContext: RecommendFallbackContext? = nil
+    ) async throws -> [VideoItem] {
         let context = await homeRecommendRequestContext()
         let cookieHeader = context.guestModeEnabled ? context.anonymousCookieHeader : context.cookieHeader
         let authDiagnostics = Self.recommendAuthDiagnostics(
             cookieHeader: cookieHeader, accessKey: nil, isLoggedIn: context.isLoggedIn,
             guestModeEnabled: context.guestModeEnabled)
         let keys = try await fetchWBIKeys(priority: URLSessionTask.highPriority)
-        let pageSize = Self.recommendRequestPageSize(limit)
-        let signed = WBISigner.sign(
-            [
+        let pageSize = desktop ? (Self.normalizedRecommendLimit(limit) ?? 30) : Self.recommendRequestPageSize(limit)
+        let rawParams: [String: String] =
+            desktop
+            ? [
+                "plat": "1",
+                "feed_version": "V1",
+                "ps": String(pageSize),
+                "fresh_idx": String(freshIndex),
+                "fresh_type": freshIndex == 0 ? "0" : (isPullRefresh ? "3" : "4"),
+                "x_num": "3",
+                "y_num": "4",
+                "pc_wx_install": "0",
+                "pc_wx_gm_install": "0",
+            ]
+            : [
                 "version": "1", "homepage_ver": "1", "feed_version": "V8", "ps": String(pageSize),
                 "fresh_idx": String(freshIndex), "brush": String(freshIndex), "fresh_idx_1h": String(freshIndex),
-                "fresh_type": "4", ], keys: keys)
+                "fresh_type": "4",
+            ]
+        let signed = WBISigner.sign(rawParams, keys: keys)
         let diagnosticsRequestID = UUID()
+        let diagnosticsSource: HomeRecommendFeedSourcePreference = desktop ? .desktop : .web
         homeRecommendDiagnosticsStore.recordRequest(
             HomeRecommendDiagnosticsSnapshot(
-                status: .requesting, source: .web, fallbackFromSource: fallbackContext?.fromSource,
+                status: .requesting, source: diagnosticsSource, fallbackFromSource: fallbackContext?.fromSource,
                 fallbackReason: fallbackContext?.reason, fallbackErrorMessage: fallbackContext?.errorMessage,
                 fallbackAt: fallbackContext == nil ? nil : Date(), endpoint: "/x/web-interface/wbi/index/top/feed/rcmd",
-                profile: "web-wbi", authMode: authDiagnostics.mode, isLoggedIn: authDiagnostics.isLoggedIn,
-                guestModeEnabled: context.guestModeEnabled, hasAccessKey: false,
-                hasSESSDATA: authDiagnostics.hasSESSDATA, hasDedeUserID: authDiagnostics.hasDedeUserID,
-                hasBuvid: authDiagnostics.hasBuvid, hasBuvidFP: authDiagnostics.hasBuvidFP,
-                identityKey: context.identityKey, requestedIndex: freshIndex, nextIndex: nil, nextIndexSource: nil,
-                fingerprintSource: nil, sessionSource: nil, appKeyHeader: nil, signedAppKey: nil, appVersion: nil,
-                build: nil, network: nil, requestProfile: nil, requestStartedAt: Date(), responseFinishedAt: nil,
-                rawCount: nil, videoCardCount: nil, videoCount: nil, liveCardCount: nil, droppedCardCount: nil,
-                recommendReasonCount: nil, errorMessage: nil, requestID: diagnosticsRequestID))
+                profile: desktop ? "desktop-wbi" : "web-wbi", authMode: authDiagnostics.mode,
+                isLoggedIn: authDiagnostics.isLoggedIn, guestModeEnabled: context.guestModeEnabled,
+                hasAccessKey: false, hasSESSDATA: authDiagnostics.hasSESSDATA,
+                hasDedeUserID: authDiagnostics.hasDedeUserID, hasBuvid: authDiagnostics.hasBuvid,
+                hasBuvidFP: authDiagnostics.hasBuvidFP, identityKey: context.identityKey, requestedIndex: freshIndex,
+                nextIndex: nil, nextIndexSource: nil, fingerprintSource: nil, sessionSource: nil, appKeyHeader: nil,
+                signedAppKey: nil, appVersion: nil, build: nil, network: nil, requestProfile: nil,
+                requestStartedAt: Date(), responseFinishedAt: nil, rawCount: nil, videoCardCount: nil, videoCount: nil,
+                liveCardCount: nil, droppedCardCount: nil, recommendReasonCount: nil, errorMessage: nil,
+                requestID: diagnosticsRequestID))
         let response: BiliResponse<RecommendFeedData>
         do {
             response = try await get(base: baseURL, path: "/x/web-interface/wbi/index/top/feed/rcmd", query: signed,
-                cookieHeader: await homeRecommendGuestModeCookieHeader(), cachePolicy: .reloadIgnoringLocalCacheData,
+                cookieHeader: cookieHeader, cachePolicy: .reloadIgnoringLocalCacheData,
                 responseCachePolicy: nil, priority: URLSessionTask.highPriority)
         } catch {
             recordRecommendFailure(error.localizedDescription, requestID: diagnosticsRequestID)
@@ -315,9 +344,9 @@ extension BiliAPIClient {
             requestID: diagnosticsRequestID)
         return videos
     }
-    private func fetchAppRecommendFeed(freshIndex: Int, limit: Int?, cursorScope: RecommendFeedCursorScope)
-        async throws -> [VideoItem]
-    {
+    private func fetchAppRecommendFeed(
+        freshIndex: Int, limit: Int?, cursorScope: RecommendFeedCursorScope, isPullRefresh: Bool
+    ) async throws -> [VideoItem] {
         let context = await homeRecommendRequestContext()
         let cookieHeader = context.guestModeEnabled ? context.anonymousCookieHeader : context.cookieHeader
         let accessKey = context.guestModeEnabled ? nil : context.appAccessKey
@@ -337,7 +366,7 @@ extension BiliAPIClient {
                     requestedIndex: requestedIndex, cookieHeader: cookieHeader, accessKey: accessKey, limit: limit,
                     authDiagnostics: authDiagnostics, context: context, profile: profile,
                     fallbackProfile: attemptIndex == 0 ? nil : Self.appRecommendProfiles.first,
-                    cursorScope: cursorScope)
+                    cursorScope: cursorScope, isPullRefresh: isPullRefresh)
                 if !videos.isEmpty || attemptIndex == Self.appRecommendProfiles.count - 1 { return videos }
                 Self.recommendLogger.error(
                     "source=app profileFallback reason=empty from=\(profile.displayName, privacy: .public) idx=\(requestedIndex, privacy: .public)"
@@ -353,10 +382,11 @@ extension BiliAPIClient {
     }
     private func fetchAppRecommendFeed(requestedIndex: Int, cookieHeader: String, accessKey: String?, limit: Int?,
         authDiagnostics: RecommendAuthDiagnostics, context: HomeRecommendRequestContext,
-        profile: BiliAppSigner.Profile, fallbackProfile: BiliAppSigner.Profile?, cursorScope: RecommendFeedCursorScope
+        profile: BiliAppSigner.Profile, fallbackProfile: BiliAppSigner.Profile?, cursorScope: RecommendFeedCursorScope,
+        isPullRefresh: Bool
     ) async throws -> [VideoItem] {
         let query = Self.piliPlusStyleAppRecommendQuery(
-            freshIndex: requestedIndex, accessKey: accessKey, profile: profile)
+            freshIndex: requestedIndex, accessKey: accessKey, profile: profile, isPullRefresh: isPullRefresh)
         let appBuvid = Self.appLoginBuvid()
         let headerContext = Self.piliPodStyleAppRecommendHeaders(
             cookieHeader: cookieHeader, profile: profile, appBuvid: appBuvid)
@@ -511,18 +541,19 @@ extension BiliAPIClient {
         return []
     }
     private static func piliPlusStyleAppRecommendQuery(
-        freshIndex: Int, accessKey: String?, profile: BiliAppSigner.Profile
+        freshIndex: Int, accessKey: String?, profile: BiliAppSigner.Profile, isPullRefresh: Bool
     ) -> [String: String] {
         let appProfile = BiliAppSigner.Profile.androidLogin
+        let pullFlag = isPullRefresh ? "true" : "false"
         var query: [String: String] = profile == .androidHD
             ? ["build": appProfile.build, "c_locale": "zh_CN", "channel": appProfile.channel, "column": "2",
                 "device": "phone", "device_name": "android", "device_type": "0", "disable_rcmd": "0",
                 "flush": "8", "fnval": "976", "fnver": "0", "force_host": "2", "fourk": "1", "guidance": "1",
                 "https_url_req": "1", "idx": String(freshIndex), "mobi_app": "android_i", "network": "wifi",
-                "platform": appProfile.platform, "player_net": "1", "pull": freshIndex == 0 ? "true" : "false",
+                "platform": appProfile.platform, "player_net": "1", "pull": pullFlag,
                 "qn": "32", "recsys_mode": "0", "s_locale": "zh_CN", "splash_id": "",
                 "statistics": appProfile.statistics, "voice_balance": "0"]
-            : ["idx": String(freshIndex), "flush": "8", "pull": freshIndex == 0 ? "true" : "false",
+            : ["idx": String(freshIndex), "flush": "8", "pull": pullFlag,
                 "device": profile.device, "network": "wifi", "mobi_app": profile.mobiApp,
                 "platform": profile.platform, "build": profile.build]
         if let accessKey, !accessKey.isEmpty { query["access_key"] = accessKey }

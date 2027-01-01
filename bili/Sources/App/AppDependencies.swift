@@ -161,7 +161,7 @@ import UIKit
         startupMaintenanceTask?.cancel()
     }
     nonisolated static func needsImmediateWBIWarmup(for feedSource: HomeRecommendFeedSourcePreference) -> Bool {
-        feedSource == .web
+        feedSource.usesWebWBIRecommendEndpoint
     }
     nonisolated static func shouldRunEarlyHomeRecommendPrefetch(
         feedSource: HomeRecommendFeedSourcePreference, guestModeEnabled: Bool,
@@ -181,7 +181,7 @@ import UIKit
                 .lowercased()
             if !value.isEmpty && value != "home" { return false }
         }
-        return !(feedSource == .web && guestModeEnabled)
+        return !(feedSource.usesWebWBIRecommendEndpoint && guestModeEnabled)
     }
     func refreshPlaybackCDNProbeOnAppActivationIfNeeded() {
         PlaybackCDNProbeCoordinator.shared.refreshOnAppActivationIfNeeded(libraryStore: libraryStore)
