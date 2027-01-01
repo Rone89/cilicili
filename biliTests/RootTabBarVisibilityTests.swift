@@ -3178,6 +3178,163 @@ import XCTest
         window.isHidden = true
         window.rootViewController = nil
     }
+    func testSearchTabPopRevealRunsAlongsideTransitionAndKeepsBottomSearchVisible() async throws {
+        final class Driver: ObservableObject {
+            @Published var selectedTab = 0
+            @Published var searchPath: [String] = []
+            @Published var query = ""
+        }
+        struct Host: View {
+            @ObservedObject var driver: Driver
+            var body: some View {
+                TabView(selection: $driver.selectedTab) {
+                    Tab("首页", systemImage: "house", value: 0) {
+                        NavigationStack { ScrollView { Text("Home").frame(height: 1800) } }
+                            .coordinatesRootTabBarTransitions(
+                                isDetailPresented: false, hidesRootTabBar: false,
+                                displayedTabs: [.home, .dynamic, .search])
+                    }
+                    Tab("动态", systemImage: "safari", value: 1) {
+                        NavigationStack { ScrollView { Text("Dynamic").frame(height: 1800) } }
+                            .coordinatesRootTabBarTransitions(
+                                isDetailPresented: false, hidesRootTabBar: false,
+                                displayedTabs: [.home, .dynamic, .search])
+                    }
+                    Tab(value: 2, role: .search) {
+                        NavigationStack(path: $driver.searchPath) {
+                            List { Text("Result 1") }
+                                .navigationTitle("搜索")
+                                .searchable(text: $driver.query, prompt: "搜索视频")
+                                .navigationDestination(for: String.self) { item in
+                                    ScrollView { Text("Detail \(item)").frame(height: 1800) }
+                                }
+                                .coordinatesRootTabBarTransitions(
+                                    isDetailPresented: !driver.searchPath.isEmpty, hidesRootTabBar: false,
+                                    displayedTabs: [.home, .dynamic, .search])
+                        }
+                    }
+                }
+                .tabViewSearchActivation(.searchTabSelection)
+                .tabViewStyle(.tabBarOnly)
+                .tabBarMinimizeBehavior(.onScrollDown)
+                .adaptiveDuoFullscreenChrome(isHidden: true, statusBarHidden: false, persistentOverlaysHidden: false)
+            }
+        }
+        let driver = Driver()
+        let window = try makeHostedWindow(rootView: Host(driver: driver))
+        defer { tearDownWindow(window) }
+        await waitUntil(timeout: 3.0) { self.findTabBarController(in: window.rootViewController) != nil }
+        try await Task.sleep(for: .milliseconds(450))
+        let tbc = try XCTUnwrap(findTabBarController(in: window.rootViewController))
+
+        // Select Search tab -> push detail -> pop detail -> return to Home
+        driver.selectedTab = 2
+        try await Task.sleep(for: .milliseconds(600))
+        driver.searchPath.append("video1")
+        await waitUntil(timeout: 2.0) { tbc.isTabBarHidden }
+        XCTAssertTrue(tbc.isTabBarHidden)
+        try await Task.sleep(for: .milliseconds(450))
+        driver.searchPath.removeLast()
+        await waitUntil(timeout: 2.5) { !tbc.isTabBarHidden }
+        try await Task.sleep(for: .milliseconds(550))
+        XCTAssertFalse(tbc.isTabBarHidden)
+        XCTAssertEqual(tbc.tabBar.alpha, 1.0, accuracy: 0.01)
+        XCTAssertEqual(tbc.tabBarMinimizeBehavior, .onScrollDown)
+        XCTAssertNotNil(tbc.value(forKey: "_observingScrollView"))
+        let searchTab = try XCTUnwrap(tbc.tabs.first { $0 is UISearchTab } as? UISearchTab)
+        XCTAssertFalse(searchTab.isHidden)
+
+        // Return to Home: auxiliary search button must stay visible and unselected search controller deactivated
+        driver.selectedTab = 0
+        try await Task.sleep(for: .milliseconds(600))
+        tbc.view.layoutIfNeeded()
+        tbc.tabBar.layoutIfNeeded()
+        XCTAssertFalse(tbc.isTabBarHidden)
+        XCTAssertFalse(searchTab.isHidden)
+        if let aux = findAuxiliaryView(in: tbc.tabBar) {
+            XCTAssertFalse(aux.isHidden, "返回首页后底部搜索按钮容器不得处于隐藏态")
+            XCTAssertGreaterThan(aux.alpha, 0.9, "返回首页后底部搜索按钮透明度必须恢复")
+            let platters = aux.subviews.filter { String(describing: type(of: $0)).contains("PlatterView") }
+            if !platters.isEmpty {
+                XCTAssertTrue(
+                    platters.contains { !$0.isHidden && $0.alpha > 0.9 },
+                    "返回首页后底部搜索按钮至少应有一个胶囊层可见")
+            }
+        }
+        if let searchNav = searchTab.viewController.flatMap({ findNavController(in: $0) }),
+            let searchController = searchNav.topViewController?.navigationItem.searchController
+        {
+            XCTAssertFalse(searchController.isActive, "切离搜索 Tab 后未选中的搜索控制器应自动失活")
+        }
+    }
+
+    func testReconcileSearchTabAuxiliaryVisibilityHealsHiddenSearchTabAndAuxiliaryButton() async throws {
+        let defaultsKey = "cc.bili.display.visibleRootTabs.v1"
+        let savedVisibleTabs = UserDefaults.standard.object(forKey: defaultsKey)
+        let deps = AppDependencies()
+        let savedAxis = deps.libraryStore.duoBarAxis
+        deps.libraryStore.resetVisibleRootTabs()
+        deps.libraryStore.setDuoBarAxis(.horizontal)
+        defer {
+            deps.libraryStore.setDuoBarAxis(savedAxis)
+            if let savedVisibleTabs {
+                UserDefaults.standard.set(savedVisibleTabs, forKey: defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: defaultsKey)
+            }
+        }
+        let rootView = RootTabView()
+            .nativeBottomScrollEdgeBlur()
+            .environmentObject(deps)
+            .environmentObject(deps.sessionStore)
+            .environmentObject(deps.libraryStore)
+            .environment(deps.libraryStore)
+            .environmentObject(deps.homeRecommendDiagnosticsStore)
+        let window = try makeHostedWindow(rootView: rootView)
+        defer { tearDownWindow(window) }
+        await waitUntil(timeout: 3.0) { self.findTabBarController(in: window.rootViewController) != nil }
+        try await Task.sleep(for: .milliseconds(600))
+        let tbc = try XCTUnwrap(findTabBarController(in: window.rootViewController))
+        let searchTab = try XCTUnwrap(tbc.tabs.first { $0 is UISearchTab } as? UISearchTab)
+        let aux = try XCTUnwrap(findAuxiliaryView(in: tbc.tabBar))
+
+        // 1. Simulate UIKit leaving UISearchTab hidden & auxiliary search button platters hidden/zero-alpha
+        searchTab.isHidden = true
+        aux.isHidden = true
+        aux.alpha = 0
+        for sub in aux.subviews where String(describing: type(of: sub)).contains("PlatterView") {
+            sub.isHidden = true
+            sub.alpha = 0
+        }
+
+        // Expecting search tab == false must be a no-op
+        RootTabBarPlacementPolicy.reconcileSearchTabAuxiliaryVisibility(on: tbc, expectingSearchTab: false)
+        XCTAssertTrue(searchTab.isHidden)
+        XCTAssertTrue(aux.isHidden)
+
+        // Expecting search tab == true on settled Home tab must heal both UISearchTab and auxiliary button
+        RootTabBarPlacementPolicy.reconcileSearchTabAuxiliaryVisibility(on: tbc, expectingSearchTab: true)
+        XCTAssertFalse(searchTab.isHidden, "稳态自愈应恢复被意外隐藏的 UISearchTab")
+        XCTAssertFalse(aux.isHidden, "稳态自愈应恢复被意外隐藏的 _UITabBarAuxiliaryView")
+        XCTAssertEqual(aux.alpha, 1.0, accuracy: 0.01)
+        let platters = aux.subviews.filter { String(describing: type(of: $0)).contains("PlatterView") }
+        XCTAssertTrue(
+            platters.contains { !$0.isHidden && $0.alpha > 0.9 },
+            "稳态自愈应恢复与当前底栏展开/折叠态匹配的搜索按钮胶囊层")
+    }
+
+    private func findAuxiliaryView(in view: UIView) -> UIView? {
+        for sub in view.subviews {
+            if String(describing: type(of: sub)).contains("Auxiliary") { return sub }
+        }
+        return nil
+    }
+    private func findNavController(in vc: UIViewController?) -> UINavigationController? {
+        guard let vc else { return nil }
+        if let nav = vc as? UINavigationController { return nav }
+        for child in vc.children { if let found = findNavController(in: child) { return found } }
+        return nil
+    }
     private func findTabBarController(in viewController: UIViewController?) -> UITabBarController? {
         guard let viewController else { return nil }
         if let tabBarController = viewController as? UITabBarController { return tabBarController }
