@@ -807,6 +807,31 @@ final class ResourceLoadingServicesTests: XCTestCase {
         XCTAssertEqual(playbackHeaders["Cookie"], "SESSDATA=secret")
         XCTAssertNil(playbackHeaders["Origin"])
     }
+    func testDerivedOriginAndAPIHeadersMatchRefererOrigin() {
+        let cases: [(referer: String, expectedOrigin: String)] = [
+            ("https://www.bilibili.com/video/BV1", "https://www.bilibili.com"),
+            ("https://t.bilibili.com/123456", "https://t.bilibili.com"),
+            ("https://music.bilibili.com/h5/music-detail?music_id=1", "https://music.bilibili.com"),
+            ("https://live.bilibili.com/24680", "https://live.bilibili.com"),
+            ("https://message.bilibili.com/", "https://message.bilibili.com"),
+            ("https://www.bilibili.com:8443/video/BV1", "https://www.bilibili.com:8443"),
+            ("https://www.bilibili.com:443/video/BV1", "https://www.bilibili.com"),
+            ("http://example.com:80/path", "http://example.com"),
+            ("HTTP://Example.COM:8080/path", "http://example.com:8080"),
+            ("", "https://www.bilibili.com"),
+            ("not a url", "https://www.bilibili.com"),
+            ("javascript:alert(1)", "https://www.bilibili.com"),
+        ]
+        for testCase in cases {
+            XCTAssertEqual(
+                BiliURLSessionFactory.derivedOrigin(from: testCase.referer), testCase.expectedOrigin,
+                "referer=\(testCase.referer)")
+            let headers = BiliURLSessionFactory.apiHeaders(
+                referer: testCase.referer, userAgent: nil, cookieHeader: "SESSDATA=secret")
+            XCTAssertEqual(headers["Referer"], testCase.referer)
+            XCTAssertEqual(headers["Origin"], testCase.expectedOrigin, "referer=\(testCase.referer)")
+        }
+    }
     func testConcurrentHLSProxyFailureStoreLeaseAndPriorityHandleStateConsistency() async {
         let store = HLSProxyFailureStore()
         let baseDate = Date(timeIntervalSince1970: 1_700_000_000)

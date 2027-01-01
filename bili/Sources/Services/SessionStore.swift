@@ -92,6 +92,7 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
     @Published private(set) var interactionAccountMID: Int?
     @Published private(set) var historyAccountPolicy: WatchHistoryAccountPolicy
     private let keychain: KeychainStore
+    private let defaults: UserDefaults
     private let sessdataKey = "SESSDATA"
     private let accessKeyKey = "ACCESS_KEY"
     private let loginCookieHeaderKey = "LOGIN_COOKIE_HEADER"
@@ -99,6 +100,8 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
     private let accountRegistryKey = "MULTI_ACCOUNT_REGISTRY_V1"
     private let accountCredentialsBundleKey = "MULTI_ACCOUNT_CREDENTIALS_BUNDLE_V1"
     private let buvidKey = "buvid3"
+    private let anonymousDeviceCookiesKey = "cc.bili.session.deviceFingerprintCookies.v1"
+    private var anonymousDeviceCookies: [String: String]
     private var loginCookieHeader: String?
     private var credentialsByMID: [Int: StoredBiliAccountCredentials]
     private struct ThreadSafeState: Sendable {
@@ -107,13 +110,30 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
             accountMID: nil, cookieHeader: "", anonymousCookieHeader: "",
             accessKey: nil, credentialKind: .unknown, isLoggedIn: false, csrfToken: nil,
             version: 0, isPurposeEnabled: false)
+        var anonymousDeviceCookies: [String: String] = [:]
+        var cookiesByMID: [String: [String: String]] = [:]
+        var mainMIDString: String? = nil
         var recommendCacheIdentityKeyGuest: String = ""
         var recommendCacheIdentityKeyNormal: String = ""
     }
     private let threadSafeState = OSAllocatedUnfairLock(initialState: ThreadSafeState())
-    init(keychain: KeychainStore? = nil) {
+    init(keychain: KeychainStore? = nil, defaults: UserDefaults = .standard) {
         let keychain = keychain ?? KeychainStore()
         self.keychain = keychain
+        self.defaults = defaults
+        var loadedDeviceCookies = Self.loadAnonymousDeviceCookies(from: defaults, key: anonymousDeviceCookiesKey)
+        if let existingBuvid = defaults.string(forKey: buvidKey)?.trimmedNil {
+            if Self.isStandardBuvid3(existingBuvid) {
+                if loadedDeviceCookies["buvid3"].map(Self.isStandardBuvid3) != true {
+                    loadedDeviceCookies["buvid3"] = existingBuvid
+                }
+            } else if Self.isLegacyGeneratedBuvid3(existingBuvid) {
+                let upgraded = Self.generatedBuvid3()
+                defaults.set(upgraded, forKey: buvidKey)
+                loadedDeviceCookies["buvid3"] = upgraded
+            }
+        }
+        self.anonymousDeviceCookies = loadedDeviceCookies
         let initialFailureCount = keychain.failureCount
         let storedRegistry = Self.loadRegistry(from: keychain, key: accountRegistryKey)
         let storedBundle = storedRegistry != nil
@@ -142,7 +162,12 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
                 let legacyMID = Self.cookieValue(named: "DedeUserID", in: legacyHeader).flatMap(Int.init), legacyMID > 0 {
                 var values = Self.cookieValues(in: legacyHeader)
                 values["SESSDATA"] = legacySESSDATA
-                if values["buvid3"]?.isEmpty != false { values["buvid3"] = Self.generatedBuvid3() }
+                if values["buvid3"]?.isEmpty != false || values["buvid3"].map(Self.isLegacyGeneratedBuvid3) == true {
+                    values["buvid3"] = loadedDeviceCookies["buvid3"] ?? Self.generatedBuvid3()
+                }
+                for name in Self.deviceFingerprintCookieNames where values[name]?.isEmpty != false {
+                    if let cached = loadedDeviceCookies[name]?.trimmedNil { values[name] = cached }
+                }
                 loadedCredentials[legacyMID] = StoredBiliAccountCredentials(
                     cookieHeader: Self.cookieHeader(from: values), accessKey: legacyAccessKey, credentialKind: legacyKind)
                 loadedAccounts = [BiliAccountSummary(mid: legacyMID, name: nil, face: nil, credentialKind: legacyKind)]
@@ -196,11 +221,12 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
         accountConfigurationVersion &+= 1
     }
     func retryCredentialStorage() {
-        let restored = SessionStore(keychain: keychain)
+        let restored = SessionStore(keychain: keychain, defaults: defaults)
         credentialStorageError = restored.credentialStorageError
         guard credentialStorageError == nil else { return }
         accounts = restored.accounts
         credentialsByMID = restored.credentialsByMID
+        anonymousDeviceCookies = restored.anonymousDeviceCookies
         mainAccountMID = restored.mainAccountMID
         playbackAccountMID = restored.playbackAccountMID
         dynamicFeedAccountMID = restored.dynamicFeedAccountMID
@@ -219,7 +245,19 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
         mid.flatMap { target in accounts.first(where: { $0.mid == target }) }
     }
     func cookieHeader() -> String { resolvedCookieHeader(from: loginCookieHeader, fallbackSESSDATA: sessdata) }
-    func anonymousCookieHeader() -> String { "buvid3=\(Self.cookieValues(in: cookieHeader())["buvid3"] ?? buvid3())" }
+    func anonymousCookieHeader() -> String {
+        var values = anonymousDeviceCookies
+        let activeBuvid = Self.cookieValues(in: cookieHeader())["buvid3"]
+        if let activeBuvid, !activeBuvid.isEmpty,
+            (values["buvid3"]?.isEmpty != false || Self.isStandardBuvid3(activeBuvid)
+                || !Self.isLegacyGeneratedBuvid3(activeBuvid))
+        {
+            values["buvid3"] = activeBuvid
+        } else if values["buvid3"]?.isEmpty != false {
+            values["buvid3"] = buvid3()
+        }
+        return Self.cookieHeader(from: values, allowedNames: Self.deviceFingerprintCookieNames)
+    }
     func appAccessKey() -> String? { accessKey?.trimmedNil }
     func recommendCacheIdentityKey(guestModeEnabled: Bool) -> String {
         if guestModeEnabled { return "guest-\(buvid3())" }
@@ -252,12 +290,43 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
             return (account, key)
         }
     }
+    nonisolated func threadSafeCookieSnapshot(forAccountMID mid: String? = nil) -> [String: String] {
+        threadSafeState.withLock { s in
+            let targetMID = mid?.trimmedNil ?? s.mainMIDString
+            if let targetMID, let accountCookies = s.cookiesByMID[targetMID] {
+                var merged = s.anonymousDeviceCookies
+                for (key, value) in accountCookies where !value.isEmpty {
+                    if key == "buvid3", Self.isStandardBuvid3(merged[key] ?? ""), !Self.isStandardBuvid3(value) {
+                        continue
+                    }
+                    merged[key] = value
+                }
+                return merged
+            }
+            return s.anonymousDeviceCookies
+        }
+    }
     private func syncThreadSafeSnapshot() {
         let fallbackBuvid = buvid3()
+        var effectiveDeviceCookies = anonymousDeviceCookies
+        if effectiveDeviceCookies["buvid3"]?.isEmpty != false {
+            effectiveDeviceCookies["buvid3"] = fallbackBuvid
+        }
         let mainHeader = Self.resolvedCookieHeader(
             from: loginCookieHeader, fallbackSESSDATA: sessdata, fallbackBuvid3: fallbackBuvid)
         let mainBuvid = Self.cookieValues(in: mainHeader)["buvid3"] ?? fallbackBuvid
-        let anonHeader = "buvid3=\(mainBuvid)"
+        var anonValues = effectiveDeviceCookies
+        if !mainBuvid.isEmpty,
+            anonValues["buvid3"]?.isEmpty != false || Self.isStandardBuvid3(mainBuvid)
+                || !Self.isLegacyGeneratedBuvid3(mainBuvid)
+        {
+            anonValues["buvid3"] = mainBuvid
+        }
+        let anonHeader = Self.cookieHeader(from: anonValues, allowedNames: Self.deviceFingerprintCookieNames)
+        var cookiesByMID = [String: [String: String]](minimumCapacity: credentialsByMID.count)
+        for (mid, creds) in credentialsByMID {
+            cookiesByMID[String(mid)] = Self.cookieValues(in: creds.cookieHeader)
+        }
         var snapshotsByPurpose = [BiliAccountPurpose: BiliAccountCredentialSnapshot](
             minimumCapacity: BiliAccountPurpose.allCases.count)
         for purpose in BiliAccountPurpose.allCases {
@@ -269,8 +338,11 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
                     fallbackBuvid3: fallbackBuvid)
                 let parsedCookies = Self.cookieValues(in: header)
                 let buvid = parsedCookies["buvid3"] ?? fallbackBuvid
+                var purposeAnon = effectiveDeviceCookies
+                purposeAnon["buvid3"] = buvid
                 snapshotsByPurpose[purpose] = BiliAccountCredentialSnapshot(
-                    accountMID: mid, cookieHeader: header, anonymousCookieHeader: "buvid3=\(buvid)",
+                    accountMID: mid, cookieHeader: header,
+                    anonymousCookieHeader: Self.cookieHeader(from: purposeAnon, allowedNames: Self.deviceFingerprintCookieNames),
                     accessKey: credentials.accessKey?.trimmedNil, credentialKind: credentials.credentialKind,
                     isLoggedIn: parsedCookies["SESSDATA"]?.isEmpty == false,
                     csrfToken: parsedCookies["bili_jct"], version: resolution.version,
@@ -297,6 +369,9 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
         let next = ThreadSafeState(
             snapshotsByPurpose: snapshotsByPurpose,
             mainSnapshot: mainSnapshot,
+            anonymousDeviceCookies: effectiveDeviceCookies,
+            cookiesByMID: cookiesByMID,
+            mainMIDString: mainAccountMID.map(String.init),
             recommendCacheIdentityKeyGuest: guestKey,
             recommendCacheIdentityKeyNormal: normalKey)
         threadSafeState.withLock { $0 = next }
@@ -480,10 +555,122 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
         syncThreadSafeSnapshot()
     }
     func buvid3() -> String {
-        if let existing = UserDefaults.standard.string(forKey: buvidKey), !existing.isEmpty { return existing }
+        if let existing = defaults.string(forKey: buvidKey)?.trimmedNil, !existing.isEmpty {
+            if !Self.isLegacyGeneratedBuvid3(existing) { return existing }
+        }
+        if let deviceBuvid = anonymousDeviceCookies["buvid3"]?.trimmedNil,
+            Self.isStandardBuvid3(deviceBuvid)
+        {
+            defaults.set(deviceBuvid, forKey: buvidKey)
+            return deviceBuvid
+        }
         let newValue = Self.generatedBuvid3()
-        UserDefaults.standard.set(newValue, forKey: buvidKey)
+        defaults.set(newValue, forKey: buvidKey)
+        anonymousDeviceCookies["buvid3"] = newValue
+        persistAnonymousDeviceCookies()
         return newValue
+    }
+    func mergeDeviceFingerprintCookies(_ cookies: [String: String], forAccountMID mid: String? = nil) {
+        mergeScopedCookies(
+            cookies, allowedNames: Self.deviceFingerprintCookieNames, forAccountMID: mid,
+            alsoUpdateAnonymousDeviceStore: true)
+    }
+    func mergeResponseCookies(_ cookies: [String: String], forAccountMID mid: String?) {
+        let hasAccountMID = mid?.trimmedNil != nil
+        mergeScopedCookies(
+            cookies,
+            allowedNames: hasAccountMID ? Self.responseWritebackCookieNames : Self.deviceFingerprintCookieNames,
+            forAccountMID: mid,
+            alsoUpdateAnonymousDeviceStore: !hasAccountMID)
+    }
+    private func mergeScopedCookies(
+        _ cookies: [String: String], allowedNames: Set<String>, forAccountMID mid: String?,
+        alsoUpdateAnonymousDeviceStore: Bool
+    ) {
+        let filtered = cookies.reduce(into: [String: String]()) { result, pair in
+            guard allowedNames.contains(pair.key), let value = pair.value.trimmedNil else { return }
+            result[pair.key] = value
+        }
+        guard !filtered.isEmpty else { return }
+        var didChangeDeviceStore = false
+        var didChangeAccountStore = false
+        var targetAccountMID: Int?
+        var updatedAccountCredentials: StoredBiliAccountCredentials?
+        if let midString = mid?.trimmedNil {
+            // Strict account routing: never fall back to mainAccountMID for in-flight responses.
+            guard let parsedMID = Int(midString), parsedMID > 0,
+                var accountCredentials = credentialsByMID[parsedMID]
+            else { return }
+            var currentValues = Self.cookieValues(in: accountCredentials.cookieHeader)
+            var accountChanged = false
+            for (name, incomingValue) in filtered {
+                let existingValue = currentValues[name]
+                if name == "buvid3" {
+                    if let existingValue, Self.isStandardBuvid3(existingValue), !Self.isStandardBuvid3(incomingValue) {
+                        continue
+                    }
+                    if existingValue != incomingValue {
+                        currentValues[name] = incomingValue
+                        accountChanged = true
+                    }
+                    if Self.isStandardBuvid3(incomingValue) {
+                        if anonymousDeviceCookies["buvid3"] != incomingValue {
+                            anonymousDeviceCookies["buvid3"] = incomingValue
+                            didChangeDeviceStore = true
+                        }
+                        if defaults.string(forKey: buvidKey) != incomingValue {
+                            defaults.set(incomingValue, forKey: buvidKey)
+                        }
+                    }
+                } else if existingValue != incomingValue {
+                    currentValues[name] = incomingValue
+                    accountChanged = true
+                }
+            }
+            if accountChanged {
+                accountCredentials.cookieHeader = Self.cookieHeader(from: currentValues)
+                credentialsByMID[parsedMID] = accountCredentials
+                if mainAccountMID == parsedMID {
+                    loginCookieHeader = accountCredentials.cookieHeader
+                }
+                targetAccountMID = parsedMID
+                updatedAccountCredentials = accountCredentials
+                didChangeAccountStore = true
+            }
+        }
+        if alsoUpdateAnonymousDeviceStore || mid?.trimmedNil == nil {
+            for (name, incomingValue) in filtered where Self.deviceFingerprintCookieNames.contains(name) {
+                let existingValue = anonymousDeviceCookies[name]
+                if name == "buvid3" {
+                    if let existingValue, Self.isStandardBuvid3(existingValue), !Self.isStandardBuvid3(incomingValue) {
+                        continue
+                    }
+                    if existingValue != incomingValue {
+                        anonymousDeviceCookies[name] = incomingValue
+                        didChangeDeviceStore = true
+                    }
+                    if Self.isStandardBuvid3(incomingValue), defaults.string(forKey: buvidKey) != incomingValue {
+                        defaults.set(incomingValue, forKey: buvidKey)
+                    }
+                } else if existingValue != incomingValue {
+                    anonymousDeviceCookies[name] = incomingValue
+                    didChangeDeviceStore = true
+                }
+            }
+        }
+        guard didChangeDeviceStore || didChangeAccountStore else { return }
+        if didChangeDeviceStore { persistAnonymousDeviceCookies() }
+        if didChangeAccountStore, let targetAccountMID, let updatedAccountCredentials {
+            if credentialStorageError == nil {
+                try? persistAccountCredentials(updatedAccountCredentials, for: targetAccountMID)
+                try? persistCredentialsBundle()
+                if mainAccountMID == targetAccountMID {
+                    try? mirrorMainCredentialsToLegacyKeys()
+                }
+            }
+        }
+        // Intentionally do NOT bump playbackCredentialVersion so response cookies never wipe feed/play caches.
+        syncThreadSafeSnapshot()
     }
     private func upsertAccount(cookies: [String: String], credentialKind: LoginCredentialKind, makeMain: Bool) throws
         -> BiliAccountSummary {
@@ -503,7 +690,26 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
         if let incomingSESSDATA { mergedCookies["SESSDATA"] = incomingSESSDATA }
         guard mergedCookies["SESSDATA"]?.trimmedNil != nil else { throw MultiAccountSessionError.missingSession }
         mergedCookies["DedeUserID"] = String(mid)
-        if mergedCookies["buvid3"]?.isEmpty != false { mergedCookies["buvid3"] = Self.generatedBuvid3() }
+        if mergedCookies["buvid3"]?.isEmpty != false
+            || mergedCookies["buvid3"].map(Self.isLegacyGeneratedBuvid3) == true
+        {
+            if let deviceBuvid = anonymousDeviceCookies["buvid3"]?.trimmedNil, Self.isStandardBuvid3(deviceBuvid) {
+                mergedCookies["buvid3"] = deviceBuvid
+            } else {
+                mergedCookies["buvid3"] = Self.generatedBuvid3()
+            }
+        } else if let incomingBuvid = mergedCookies["buvid3"], Self.isStandardBuvid3(incomingBuvid) {
+            if anonymousDeviceCookies["buvid3"] != incomingBuvid {
+                anonymousDeviceCookies["buvid3"] = incomingBuvid
+                persistAnonymousDeviceCookies()
+            }
+            if defaults.string(forKey: buvidKey) != incomingBuvid {
+                defaults.set(incomingBuvid, forKey: buvidKey)
+            }
+        }
+        for name in Self.deviceFingerprintCookieNames where mergedCookies[name]?.isEmpty != false {
+            if let cached = anonymousDeviceCookies[name]?.trimmedNil { mergedCookies[name] = cached }
+        }
         let credentials = StoredBiliAccountCredentials(cookieHeader: Self.cookieHeader(from: mergedCookies),
             accessKey: cookies["access_key"]?.trimmedNil ?? (replacesSession ? nil : existing?.accessKey),
             credentialKind: credentialKind)
@@ -654,7 +860,43 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
             isLogin: true, face: summary.face, uname: summary.name, mid: summary.mid, wbiImg: nil,
             vipStatus: summary.isVIP.map { $0 ? 1 : 0 })
     }
-    private static func generatedBuvid3() -> String { UUID().uuidString.lowercased() + "infoc" }
+    private static func generatedBuvid3() -> String {
+        "\(UUID().uuidString.uppercased())\(String(format: "%05d", Int.random(in: 0..<100_000)))infoc"
+    }
+    nonisolated static func isStandardBuvid3(_ value: String) -> Bool {
+        let pattern = #"^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}[0-9]{5}infoc$"#
+        return value.range(of: pattern, options: .regularExpression) != nil
+    }
+    nonisolated static func isLegacyGeneratedBuvid3(_ value: String) -> Bool {
+        let pattern = #"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}infoc$"#
+        return value.range(of: pattern, options: .regularExpression) != nil
+    }
+    private func persistAnonymousDeviceCookies() {
+        let filtered = anonymousDeviceCookies.reduce(into: [String: String]()) { result, pair in
+            if Self.deviceFingerprintCookieNames.contains(pair.key), let value = pair.value.trimmedNil {
+                result[pair.key] = value
+            }
+        }
+        if filtered.isEmpty {
+            defaults.removeObject(forKey: anonymousDeviceCookiesKey)
+        } else {
+            defaults.set(filtered, forKey: anonymousDeviceCookiesKey)
+        }
+    }
+    private static func loadAnonymousDeviceCookies(from defaults: UserDefaults, key: String) -> [String: String] {
+        guard let raw = defaults.dictionary(forKey: key) as? [String: String] else { return [:] }
+        return raw.reduce(into: [String: String]()) { result, pair in
+            if deviceFingerprintCookieNames.contains(pair.key), let value = pair.value.trimmedNil {
+                result[pair.key] = value
+            }
+        }
+    }
+    nonisolated static let deviceFingerprintCookieNames: Set<String> = [
+        "buvid3", "buvid4", "b_nut", "buvid_fp", "buvid_fp_plain", "_uuid", "b_lsid",
+    ]
+    nonisolated static let responseWritebackCookieNames: Set<String> = deviceFingerprintCookieNames.union([
+        "bili_ticket", "bili_ticket_expires",
+    ])
     nonisolated private static let loginCookieNames = [
         "buvid3", "buvid4", "b_nut", "buvid_fp", "buvid_fp_plain", "_uuid", "b_lsid", "bili_ticket",
         "bili_ticket_expires", "DedeUserID", "DedeUserID__ckMd5", "SESSDATA", "bili_jct", "sid", "CURRENT_FNVAL",
@@ -673,9 +915,12 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
             if pair.count == 2, !pair[0].isEmpty, !pair[1].isEmpty { values[pair[0]] = pair[1] }
         }
     }
-    private nonisolated static func cookieHeader(from values: [String: String]) -> String {
+    private nonisolated static func cookieHeader(from values: [String: String], allowedNames: Set<String>? = nil)
+        -> String
+    {
         loginCookieNames.compactMap { name in
-            values[name]?.emptyToNil.map { "\(name)=\($0)" }
+            if let allowedNames, !allowedNames.contains(name) { return nil }
+            return values[name]?.emptyToNil.map { "\(name)=\($0)" }
         }.joined(separator: "; ")
     }
 }

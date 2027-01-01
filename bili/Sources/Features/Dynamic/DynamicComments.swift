@@ -262,7 +262,7 @@ struct DynamicCommentsSheet: View {
         }
         try await submitDynamicComment(
             api: dependencies.api, oid: subject.commentOID, type: subject.commentType, viewModel: viewModel,
-            target: target, message: message, pictures: pictures, metadata: metadata)
+            target: target, message: message, pictures: pictures, metadata: metadata, referer: referer)
         // A video detail list can already have a different sort, cursor and loaded thread set.
         guard let video, video.didCompleteInitialCommentLoad || !video.comments.isEmpty || video.commentState.isLoading
         else { return }

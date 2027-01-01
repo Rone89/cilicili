@@ -536,12 +536,12 @@ private struct DynamicDetailView: View {
                     submit: { target, message, pictures in
                         try await submitDynamicComment(
                             api: api, oid: item.commentOID, type: item.commentType, viewModel: commentsViewModel,
-                            target: target, message: message, pictures: pictures)
+                            target: target, message: message, pictures: pictures, referer: referer)
                     },
                     submitWithMetadata: { target, message, pictures, metadata in
                         try await submitDynamicComment(
                             api: api, oid: item.commentOID, type: item.commentType, viewModel: commentsViewModel,
-                            target: target, message: message, pictures: pictures, metadata: metadata)
+                            target: target, message: message, pictures: pictures, metadata: metadata, referer: referer)
                     }
                 ).allowsHitTesting(false)
                 DynamicRepostComposerPresenter(target: $repostComposerTarget) { result in
@@ -568,12 +568,12 @@ private struct DynamicDetailView: View {
                     submitReply: { target, message, pictures in
                         try await submitDynamicComment(
                             api: api, oid: item.commentOID, type: item.commentType, viewModel: commentsViewModel,
-                            target: target, message: message, pictures: pictures)
+                            target: target, message: message, pictures: pictures, referer: referer)
                     },
                     submitReplyWithMetadata: { target, message, pictures, metadata in
                         try await submitDynamicComment(
                             api: api, oid: item.commentOID, type: item.commentType, viewModel: commentsViewModel,
-                            target: target, message: message, pictures: pictures, metadata: metadata)
+                            target: target, message: message, pictures: pictures, metadata: metadata, referer: referer)
                     }
                 ).modifier(
                     DynamicCommentEnvironmentModifier(

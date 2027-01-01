@@ -2022,6 +2022,8 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
             XCTAssertEqual(request.httpMethod, "POST")
             XCTAssertEqual(request.url?.path, "/x/v2/reply/add")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Referer"), "https://t.bilibili.com/")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Origin"), "https://t.bilibili.com")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), BiliAPIClient.webUserAgent)
             XCTAssertEqual(
                 request.value(forHTTPHeaderField: "Content-Type"), "application/x-www-form-urlencoded; charset=UTF-8")
         }
@@ -2034,6 +2036,57 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
                 "oid": "987654321", "type": "17", "message": "回复内容", "plat": "1", "csrf": "csrf-value", "root": "101",
                 "parent": "202",
             ])
+    }
+    @MainActor func testDynamicCommentAddUsesSceneMatchedRefererOriginAndWebUserAgent() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+        let recorder = RequestContractRecorder()
+        let requestExpectation = expectation(description: "scene comment requests captured")
+        requestExpectation.expectedFulfillmentCount = 6
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            requestExpectation.fulfill()
+            if request.url?.path == "/x/dynamic/feed/draw/upload_bfs" {
+                return Self.response(
+                    for: request,
+                    body: #"{"code":0,"data":{"image_url":"https://i0.hdslb.com/bfs/new_dyn/a.jpg","image_width":10,"image_height":10}}"#)
+            }
+            return Self.response(for: request, body: #"{"code":0,"data":{}}"#)
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let api = try makeAPI(cookieHeader: "SESSDATA=session-value; bili_jct=csrf-value; DedeUserID=1001")
+        _ = try await api.addDynamicComment(oid: "12345", type: 1, message: "视频默认referer")
+        _ = try await api.addDynamicComment(
+            oid: "12345", type: 1, message: "视频显式referer",
+            referer: "https://www.bilibili.com/video/BV1xx411c7mD/")
+        _ = try await api.addDynamicComment(oid: "67890", type: 33, message: "番剧默认referer")
+        _ = try await api.addDynamicComment(
+            oid: "55555", type: 1, message: "音乐referer",
+            referer: "https://music.bilibili.com/h5/music-detail?music_id=MA123")
+        _ = try await api.addDynamicComment(oid: "12345", type: 1, message: "空白referer兜底", referer: "   ")
+        _ = try await api.uploadDynamicCommentImage(
+            Data([0xFF, 0xD8, 0xFF, 0xD9]), referer: "https://music.bilibili.com/h5/music-detail?music_id=MA123")
+        await fulfillment(of: [requestExpectation], timeout: 2)
+        XCTAssertEqual(recorder.requests.count, 6)
+        let expected: [(path: String, referer: String, origin: String)] = [
+            ("/x/v2/reply/add", "https://www.bilibili.com/video/av12345/", "https://www.bilibili.com"),
+            ("/x/v2/reply/add", "https://www.bilibili.com/video/BV1xx411c7mD/", "https://www.bilibili.com"),
+            ("/x/v2/reply/add", "https://www.bilibili.com/bangumi/play/ep67890", "https://www.bilibili.com"),
+            (
+                "/x/v2/reply/add", "https://music.bilibili.com/h5/music-detail?music_id=MA123",
+                "https://music.bilibili.com"
+            ),
+            ("/x/v2/reply/add", "https://www.bilibili.com/video/av12345/", "https://www.bilibili.com"),
+            (
+                "/x/dynamic/feed/draw/upload_bfs", "https://music.bilibili.com/h5/music-detail?music_id=MA123",
+                "https://music.bilibili.com"
+            ),
+        ]
+        for (request, item) in zip(recorder.requests, expected) {
+            XCTAssertEqual(request.url?.path, item.path)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Referer"), item.referer)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Origin"), item.origin)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), BiliAPIClient.webUserAgent)
+        }
     }
     @MainActor func testDynamicCommentAddReturnsDecodedReplyForOptimisticInsertion() async throws {
         await BiliAPIResponseMemoryCache.shared.clear()

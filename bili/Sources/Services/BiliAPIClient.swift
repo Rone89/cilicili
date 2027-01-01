@@ -192,6 +192,9 @@ actor BiliAPIClientState {
     private var cachedWBIKeysDate: Date?
     private var wbiKeysTask: Task<WBIKeys, Error>?
     private var navTask: Task<NavUserInfo, Error>?
+    private var riskControlTask: Task<Void, Never>?
+    private var riskControlTaskID: UUID?
+    private var activatedRiskControlKeys: Set<String> = []
     private var videoListTasks: [String: Task<[VideoItem], Error>] = [:]
     private var prewarmedHomeRecommend: PrewarmedHomeRecommendResult?
     private var foregroundClaimedPrewarmKeys: Set<String> = []
@@ -253,6 +256,20 @@ actor BiliAPIClientState {
     func navUserTask() -> Task<NavUserInfo, Error>? { navTask }
     func setNavUserTask(_ task: Task<NavUserInfo, Error>) { navTask = task }
     func clearNavUserTask() { navTask = nil }
+    func joinOrStartRiskControlTask(id: UUID, factory: @Sendable () -> Task<Void, Never>) -> (task: Task<Void, Never>, isOwner: Bool) {
+        if let existing = riskControlTask { return (existing, false) }
+        let task = factory()
+        riskControlTask = task
+        riskControlTaskID = id
+        return (task, true)
+    }
+    func clearInFlightRiskControlTask(id: UUID) {
+        guard riskControlTaskID == id else { return }
+        riskControlTask = nil
+        riskControlTaskID = nil
+    }
+    func isRiskControlActivated(for key: String) -> Bool { activatedRiskControlKeys.contains(key) }
+    func markRiskControlActivated(for key: String) { activatedRiskControlKeys.insert(key) }
     func videoListTask(for key: String) -> Task<[VideoItem], Error>? { videoListTasks[key] }
     func setVideoListTask(_ task: Task<[VideoItem], Error>, for key: String) { videoListTasks[key] = task }
     func clearVideoListTask(for key: String) { videoListTasks[key] = nil }
@@ -489,12 +506,15 @@ nonisolated final class BiliAPIClient: @unchecked Sendable {
     let libraryStore: LibraryStore
     let homeRecommendDiagnosticsStore: HomeRecommendDiagnosticsStore
     let playURLCache: PlayURLCache
+    let autoEnsureRiskControlBeforeWrite: Bool
     let webPagePlayInfoStreamFetch: @Sendable (URLRequest, Float) async throws -> BiliWebPagePlayInfoStreamResult
     let state = BiliAPIClientState()
     static let uploaderLogger = Logger(subsystem: "cc.bili", category: "Uploader")
     init(
         session: URLSession = .shared, sessionStore: SessionStore, libraryStore: LibraryStore,
         homeRecommendDiagnosticsStore: HomeRecommendDiagnosticsStore, playURLCache: PlayURLCache = .shared,
+        autoEnsureRiskControlBeforeWrite: Bool =
+            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
         webPagePlayInfoStreamFetch:
             @escaping @Sendable (URLRequest, Float) async throws -> BiliWebPagePlayInfoStreamResult = {
                 request, priority in
@@ -506,6 +526,7 @@ nonisolated final class BiliAPIClient: @unchecked Sendable {
         self.libraryStore = libraryStore
         self.homeRecommendDiagnosticsStore = homeRecommendDiagnosticsStore
         self.playURLCache = playURLCache
+        self.autoEnsureRiskControlBeforeWrite = autoEnsureRiskControlBeforeWrite
         self.webPagePlayInfoStreamFetch = webPagePlayInfoStreamFetch
     }
     struct RequestSnapshot: Sendable {
@@ -603,9 +624,12 @@ nonisolated extension BiliAPIClient {
         let fingerprint = cookieFingerprint ?? stableHexToken(seed: buvid, length: 64)
         let cookieSession = cookieValue(named: "b_lsid", in: cookieHeader).map { stableHexToken(seed: $0, length: 8) }
         let sessionID = cookieSession ?? stableHexToken(seed: buvid, length: 8)
-        let headers = ["buvid": buvid, "fp_local": fingerprint, "fp_remote": fingerprint, "session_id": sessionID,
+        let mid = cookieValue(named: "DedeUserID", in: cookieHeader) ?? ""
+        var headers = ["buvid": buvid, "fp_local": fingerprint, "fp_remote": fingerprint, "session_id": sessionID,
             "env": "prod", "app-key": profile.appKeyHeader, "x-bili-trace-id": piliPlusTraceID(),
-            "x-bili-aurora-eid": "", "x-bili-aurora-zone": "", "bili-http-engine": "cronet"]
+            "x-bili-aurora-eid": BiliRiskControlIdentity.auroraEid(for: mid), "x-bili-aurora-zone": "",
+            "bili-http-engine": "cronet"]
+        if !mid.isEmpty { headers["x-bili-mid"] = mid }
         return AppRecommendHeaderContext(
             headers: headers, fingerprintSource: cookieFingerprint == nil ? "generated" : "cookie",
             sessionSource: cookieSession == nil ? "generated" : "cookie", appKeyHeader: profile.appKeyHeader)
@@ -620,29 +644,16 @@ nonisolated extension BiliAPIClient {
         "\(stableHexToken(seed: UUID().uuidString, length: 32)):\(stableHexToken(seed: UUID().uuidString, length: 16)):0:0"
     }
     static func stableHexToken(seed: String, length: Int) -> String {
-        guard length > 0 else { return "" }
-        let hex: String
-        if seed.isEmpty {
-            hex = "0123456789abcdef"
-        } else {
-            var lowBytes: [UInt8] = []
-            lowBytes.reserveCapacity(min(seed.unicodeScalars.count, (length + 1) / 2))
-            let maxBytes = (length + 1) / 2
-            for scalar in seed.unicodeScalars {
-                lowBytes.append(UInt8(truncatingIfNeeded: scalar.value))
-                if lowBytes.count >= maxBytes { break }
-            }
-            hex = BiliFormatters.lowercaseHex(lowBytes)
-        }
-        if hex.count >= length { return String(hex.prefix(length)) }
-        var value = hex
-        value.reserveCapacity(length)
-        while value.count < length { value += hex }
-        return String(value.prefix(length))
+        BiliRiskControlIdentity.stableFingerprintHex(seed: seed, length: length)
     }
     func prewarmStartupResources() async {
+        let riskControlTask: Task<Void, Never>? =
+            autoEnsureRiskControlBeforeWrite
+            ? Task { [self] in await self.ensureRiskControlSessionReady(force: false) }
+            : nil
         _ = try? await fetchNavUser()
         if await state.freshCachedWBIKeys() == nil { await prewarmPlaybackSigningKeys() }
+        await riskControlTask?.value
     }
     func preconnectCoreHosts(feedSource: HomeRecommendFeedSourcePreference, force: Bool = false) async {
         let targets: [URL] =
@@ -809,10 +820,10 @@ nonisolated extension BiliAPIClient {
     }
     func postFormOK(base: URL? = nil, path: String, body: [String: String],
         referer: String = "https://www.bilibili.com", userAgent: String? = nil, cookieHeader: String? = nil,
-        retryPolicy: BiliNetworkRetryPolicy = .api) async throws {
+        additionalHeaders: [String: String] = [:], retryPolicy: BiliNetworkRetryPolicy = .api) async throws {
         let response: BiliResponse<EmptyPayload> = try await postForm(
             base: base ?? baseURL, path: path, body: body, referer: referer, userAgent: userAgent,
-            cookieHeader: cookieHeader, retryPolicy: retryPolicy)
+            cookieHeader: cookieHeader, additionalHeaders: additionalHeaders, retryPolicy: retryPolicy)
         try response.checkCode()
     }
     func get<T: Decodable & Sendable>(base: URL, path: String, query: [String: String],
@@ -914,9 +925,10 @@ nonisolated extension BiliAPIClient {
     }
     func postForm<T: Decodable & Sendable>(base: URL, path: String, body: [String: String],
         referer: String = "https://www.bilibili.com", userAgent: String? = nil, cookieHeader: String? = nil,
-        retryPolicy: BiliNetworkRetryPolicy = .api) async throws -> T {
+        additionalHeaders: [String: String] = [:], retryPolicy: BiliNetworkRetryPolicy = .api) async throws -> T {
         var request = try await makeRequest(
-            base: base, path: path, query: [:], referer: referer, userAgent: userAgent, cookieHeader: cookieHeader)
+            base: base, path: path, query: [:], referer: referer, userAgent: userAgent, cookieHeader: cookieHeader,
+            additionalHeaders: additionalHeaders)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
         request.httpBody = Self.formBody(from: body)
@@ -1036,10 +1048,11 @@ nonisolated extension BiliAPIClient {
         retryPolicy: BiliNetworkRetryPolicy = .api) async throws -> (Data, URLResponse) {
         var request = request
         request.networkServiceType = priority >= URLSessionTask.highPriority ? .responsiveData : .default
-        let response = try await BiliNetworkRetry.data(
+        let (data, response) = try await BiliNetworkRetry.data(
             session: transportSession(), request: request, priority: priority, policy: retryPolicy)
+        await captureResponseCookies(from: response, for: request)
         ResourceCacheAutoTrim.schedule()
-        return response
+        return (data, response)
     }
     func requireCSRF() async throws -> String {
         let context = await transportRequestContext(purpose: .main)
@@ -1177,8 +1190,9 @@ nonisolated extension BiliAPIClient {
         return try await BiliReadRequestCoalescer.shared.data(for: key, priority: priority) { priorityHandle in
             var req = request
             req.networkServiceType = priority >= URLSessionTask.highPriority ? .responsiveData : .default
-            let (data, _) = try await BiliNetworkRetry.data(
+            let (data, response) = try await BiliNetworkRetry.data(
                 session: session, request: req, priority: priority, priorityHandle: priorityHandle, policy: .api)
+            await self.captureResponseCookies(from: response, for: req)
             ResourceCacheAutoTrim.schedule()
             return data
         }

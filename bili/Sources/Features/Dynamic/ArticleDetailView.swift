@@ -304,12 +304,14 @@ private struct ArticleDetailView: View {
                     submit: { target, message, pictures in
                         try await submitDynamicComment(
                             api: api, oid: resolvedOID, type: resolvedType, viewModel: commentsViewModel,
-                            target: target, message: message, pictures: pictures)
+                            target: target, message: message, pictures: pictures,
+                            referer: resolvedReferer.trimmedNil)
                     },
                     submitWithMetadata: { target, message, pictures, metadata in
                         try await submitDynamicComment(
                             api: api, oid: resolvedOID, type: resolvedType, viewModel: commentsViewModel,
-                            target: target, message: message, pictures: pictures, metadata: metadata)
+                            target: target, message: message, pictures: pictures, metadata: metadata,
+                            referer: resolvedReferer.trimmedNil)
                     }
                 ).allowsHitTesting(false)
             }.environment(\.commentContentOwnerMID, detail.authorMID).environment(
@@ -331,12 +333,14 @@ private struct ArticleDetailView: View {
                     submitReply: { target, message, pictures in
                         try await submitDynamicComment(
                             api: api, oid: resolvedOID, type: resolvedType, viewModel: commentsViewModel,
-                            target: target, message: message, pictures: pictures)
+                            target: target, message: message, pictures: pictures,
+                            referer: resolvedReferer.trimmedNil)
                     },
                     submitReplyWithMetadata: { target, message, pictures, metadata in
                         try await submitDynamicComment(
                             api: api, oid: resolvedOID, type: resolvedType, viewModel: commentsViewModel,
-                            target: target, message: message, pictures: pictures, metadata: metadata)
+                            target: target, message: message, pictures: pictures, metadata: metadata,
+                            referer: resolvedReferer.trimmedNil)
                     }
                 ).environment(\.commentContentOwnerMID, detail.authorMID).environment(
                     \.commentModerationContext,
@@ -784,13 +788,14 @@ struct DetailBottomInteractionToolbar: ToolbarContent {
 @MainActor func submitDynamicComment(
     api: BiliAPIClient, oid: String?, type: Int?, viewModel: DynamicCommentsViewModel,
     target: DynamicCommentComposerTarget, message: String, pictures: [DynamicCommentImage]? = nil,
-    metadata: RichCommentSubmissionMetadata = .empty
+    metadata: RichCommentSubmissionMetadata = .empty, referer: String? = nil
 ) async throws {
     guard let oid, let type else { throw BiliAPIError.missingPayload }
     let inserted = try await api.addDynamicComment(
         oid: oid, type: type, message: message, root: target.rootID, parent: target.parentID,
         pictures: target.rootID == nil ? pictures : nil,
-        atNameToMid: metadata.atNameToMid.isEmpty ? nil : metadata.atNameToMid, syncToDynamic: metadata.syncToDynamic)
+        atNameToMid: metadata.atNameToMid.isEmpty ? nil : metadata.atNameToMid,
+        syncToDynamic: metadata.syncToDynamic, referer: referer)
     if let inserted {
         viewModel.insertSubmittedComment(inserted, target: target)
     } else {

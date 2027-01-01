@@ -1210,6 +1210,19 @@ extension VideoDetailViewModel {
             commentState = .loaded
         }
     }
+    private func commentSubmissionReferer(for target: VideoDetailCommentTarget) -> String {
+        if let episodeID = detail.pgcEpisodeID, episodeID > 0 {
+            return "https://www.bilibili.com/bangumi/play/ep\(episodeID)"
+        }
+        if target.type == 33 {
+            return "https://www.bilibili.com/bangumi/play/ep\(target.oid)"
+        }
+        let bvid = detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !bvid.isEmpty {
+            return "https://www.bilibili.com/video/\(bvid)/"
+        }
+        return "https://www.bilibili.com/video/av\(target.oid)/"
+    }
     func submitCommentDraft(
         target composerTarget: DynamicCommentComposerTarget, message: String, pictures: [DynamicCommentImage]?,
         metadata: RichCommentSubmissionMetadata = .empty
@@ -1219,7 +1232,7 @@ extension VideoDetailViewModel {
             oid: target.oid, type: target.type, message: message, root: composerTarget.rootID,
             parent: composerTarget.parentID, pictures: composerTarget.rootID == nil ? pictures : nil,
             atNameToMid: metadata.atNameToMid.isEmpty ? nil : metadata.atNameToMid,
-            syncToDynamic: metadata.syncToDynamic)
+            syncToDynamic: metadata.syncToDynamic, referer: commentSubmissionReferer(for: target))
         if let inserted {
             insertSubmittedComment(inserted, target: composerTarget)
             transientFeedbackToast = VideoDetailTransientToast(message: "评论已发送")

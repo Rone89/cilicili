@@ -122,8 +122,19 @@ nonisolated enum BiliURLSessionFactory {
             try? FileManager.default.removeItem(at: legacyImageURLCacheDirectoryURL)
         }
     }
+    static func derivedOrigin(from referer: String) -> String {
+        let trimmed = referer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let components = URLComponents(string: trimmed),
+            let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https",
+            let host = components.host?.lowercased(), !host.isEmpty
+        else { return "https://www.bilibili.com" }
+        if let port = components.port, !((scheme == "http" && port == 80) || (scheme == "https" && port == 443)) {
+            return "\(scheme)://\(host):\(port)"
+        }
+        return "\(scheme)://\(host)"
+    }
     static func apiHeaders(referer: String, userAgent: String?, cookieHeader: String) -> [String: String] {
-        ["User-Agent": userAgent ?? mobileUserAgent, "Referer": referer, "Origin": "https://www.bilibili.com",
+        ["User-Agent": userAgent ?? mobileUserAgent, "Referer": referer, "Origin": derivedOrigin(from: referer),
             "Accept": "application/json, text/plain, */*", "Accept-Language": "zh-CN,zh;q=0.9",
             "Accept-Encoding": responseCompressionHeader, "Cookie": cookieHeader]
     }

@@ -56,7 +56,8 @@ extension BiliAPIClient {
                 oid: destination.oid,
                 type: destination.type,
                 message: commentMessage,
-                syncToDynamic: false
+                syncToDynamic: false,
+                referer: target.refererURLString
             )
             return DynamicRepostExecutionResult(
                 createdDynamicID: createdID,

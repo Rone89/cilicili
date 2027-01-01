@@ -51,6 +51,9 @@ import UIKit
                 await self?.api.resetHomeRecommendState()
                 self?.homeRecommendDiagnosticsStore.reset()
                 HomeRecommendFeedbackCenter.shared.reset()
+                if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+                    await self?.api.ensureRiskControlSessionReady(force: false)
+                }
             }
         }.store(in: &sessionCancellables)
         Publishers.CombineLatest(sessionStore.$playbackAccountCredentialVersion, libraryStore.$multiAccountEnabled)

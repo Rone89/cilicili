@@ -1044,15 +1044,31 @@ extension BiliAPIClient {
         }
         return try await Self.decodeCommentsGrpcResponse(data, priority: .userInitiated, decode: decode)
     }
+    nonisolated static func defaultCommentReferer(oid: String, type: Int) -> String {
+        switch type {
+        case 1: return "https://www.bilibili.com/video/av\(oid)/"
+        case 33: return "https://www.bilibili.com/bangumi/play/ep\(oid)"
+        default: return "https://t.bilibili.com/"
+        }
+    }
+    private nonisolated static func resolvedCommentReferer(_ referer: String?, fallback: String) -> String {
+        guard let trimmed = referer?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty,
+            let components = URLComponents(string: trimmed),
+            let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https",
+            let host = components.host, !host.isEmpty
+        else { return fallback }
+        return trimmed
+    }
     @discardableResult func addDynamicComment(oid: String, type: Int, message: String, root: Int? = nil,
         parent: Int? = nil, pictures: [DynamicCommentImage]? = nil, atNameToMid: [String: Int]? = nil,
-        syncToDynamic: Bool = false) async throws -> Comment? {
+        syncToDynamic: Bool = false, referer: String? = nil) async throws -> Comment? {
         let normalizedOID = oid.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalizedOID.isEmpty, type > 0, !normalizedMessage.isEmpty, root.map({ $0 > 0 }) ?? true,
             parent.map({ $0 > 0 }) ?? true, (root == nil) == (parent == nil)
         else { throw BiliAPIError.missingPayload }
         let (csrf, interactionContext) = try await requireInteractionCSRF()
+        await ensureRiskControlSessionReadyIfNeededForWrite()
         var body = ["oid": normalizedOID, "type": String(type), "message": normalizedMessage, "plat": "1",
             "csrf": csrf]
         if let root, let parent {
@@ -1066,19 +1082,35 @@ extension BiliAPIClient {
             body["pictures"] = String(decoding: try JSONEncoder.bili.encode(pictures), as: UTF8.self)
         }
         if syncToDynamic { body["sync_to_dynamic"] = "1" }
+        let resolvedReferer = Self.resolvedCommentReferer(
+            referer, fallback: Self.defaultCommentReferer(oid: normalizedOID, type: type))
         let response: BiliResponse<CommentSubmissionPayload> = try await postForm(
-            base: baseURL, path: "/x/v2/reply/add", body: body, referer: "https://t.bilibili.com/",
-            cookieHeader: interactionContext.cookieHeader, retryPolicy: .api)
+            base: baseURL, path: "/x/v2/reply/add", body: body, referer: resolvedReferer,
+            userAgent: Self.webUserAgent, cookieHeader: interactionContext.cookieHeader, retryPolicy: .api)
         try response.checkCode()
         BiliCommentFirstPageCache.shared.invalidate(oid: normalizedOID, type: type)
         return response.payload?.reply
     }
-    func uploadDynamicCommentImage(_ imageData: Data) async throws -> DynamicCommentImage {
+    func uploadDynamicCommentImage(_ imageData: Data, referer: String? = nil) async throws -> DynamicCommentImage {
         let csrf = try await requireCSRF()
-        let response: BiliResponse<DynamicCommentImageUploadPayload> = try await postMultipart(
-            base: baseURL, path: "/x/dynamic/feed/draw/upload_bfs",
-            fields: ["biz": "new_dyn", "category": "daily", "csrf": csrf], fileField: "file_up",
-            fileName: "comment.jpg", mimeType: "image/jpeg", fileData: imageData, referer: "https://t.bilibili.com/")
+        await ensureRiskControlSessionReadyIfNeededForWrite()
+        let resolvedReferer = Self.resolvedCommentReferer(referer, fallback: "https://t.bilibili.com/")
+        let boundary = "CiliCiliBoundary\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+        let body = Self.buildMultipartBody(
+            boundary: boundary, fields: ["biz": "new_dyn", "category": "daily", "csrf": csrf],
+            fileField: "file_up", fileName: "comment.jpg", mimeType: "image/jpeg", fileData: imageData)
+        var request = try await makeRequest(
+            base: baseURL, path: "/x/dynamic/feed/draw/upload_bfs", query: [:], referer: resolvedReferer,
+            userAgent: Self.webUserAgent, cookieHeader: await interactionRequestContext().cookieHeader)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 45
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.setValue(String(body.count), forHTTPHeaderField: "Content-Length")
+        request.httpBody = body
+        let (data, _) = try await data(for: request, priority: URLSessionTask.highPriority, retryPolicy: .api)
+        guard !data.isEmpty else { throw BiliAPIError.emptyData }
+        let response: BiliResponse<DynamicCommentImageUploadPayload> = try await Self.decode(
+            data, priority: URLSessionTask.highPriority)
         guard response.code == 0, let payload = response.payload, let imageURL = payload.imageURL?.trimmedNil,
             let width = payload.width, let height = payload.height
         else { throw BiliAPIError.api(code: response.code, message: response.displayMessage) }
