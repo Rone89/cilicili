@@ -64,6 +64,14 @@ private enum RecommendationUndoRecord {
     private var recommendContextCancellable: AnyCancellable?
     private var recommendationFilterCancellable: AnyCancellable?
     private var negativeFeedbackRevisionCancellable: AnyCancellable?
+    private struct RecommendContextKey: Equatable {
+        let guestModeEnabled: Bool
+        let feedSource: HomeRecommendFeedSourcePreference
+        let sessdata: String?
+        let accessKey: String?
+        let multiAccountEnabled: Bool
+        let recommendAccountCredentialVersion: Int
+    }
     private var activeRecommendationUndo: RecommendationUndoRecord?
     init(
         api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore,
@@ -78,20 +86,31 @@ private enum RecommendationUndoRecord {
         mediaPreloadCoordinator = HomeFeedMediaPreloadCoordinator(api: api, libraryStore: libraryStore)
         mode = initialMode
         reloadPersistedNegativeFeedbackState()
-        recommendContextCancellable = Publishers.CombineLatest(
-            Publishers.CombineLatest4(
-                libraryStore.$guestModeEnabled, libraryStore.$homeRecommendFeedSourcePreference, sessionStore.$sessdata,
-                sessionStore.$accessKey),
-            Publishers.CombineLatest(
-                libraryStore.$multiAccountEnabled, sessionStore.$recommendAccountCredentialVersion)
-        ).removeDuplicates {
-            $0.0.0 == $1.0.0 && $0.0.1 == $1.0.1 && $0.0.2 == $1.0.2 && $0.0.3 == $1.0.3
-                && $0.1.0 == $1.1.0 && $0.1.1 == $1.1.1
-        }.dropFirst().sink {
-            [weak self] _ in
-            guard let self else { return }
-            Task { await self.reloadForRecommendContextChange() }
-        }
+        let primaryContext = Publishers.CombineLatest4(
+            libraryStore.$guestModeEnabled,
+            libraryStore.$homeRecommendFeedSourcePreference,
+            sessionStore.$sessdata,
+            sessionStore.$accessKey)
+        let accountContext = Publishers.CombineLatest(
+            libraryStore.$multiAccountEnabled,
+            sessionStore.$recommendAccountCredentialVersion)
+        recommendContextCancellable = primaryContext
+            .combineLatest(accountContext)
+            .map { primary, account in
+                RecommendContextKey(
+                    guestModeEnabled: primary.0,
+                    feedSource: primary.1,
+                    sessdata: primary.2,
+                    accessKey: primary.3,
+                    multiAccountEnabled: account.0,
+                    recommendAccountCredentialVersion: account.1)
+            }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                guard let self else { return }
+                Task { await self.reloadForRecommendContextChange() }
+            }
         negativeFeedbackRevisionCancellable = libraryStore.homeNegativeFeedbackRevisionPublisher.dropFirst().sink {
             [weak self] _ in
             guard let self else { return }

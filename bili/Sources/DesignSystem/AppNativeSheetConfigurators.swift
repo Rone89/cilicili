@@ -822,18 +822,24 @@ private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable 
                     sheet.largestUndimmedDetentIdentifier = targetUndimmedID
                 }
             }
-            if #available(iOS 27.0, *) {
-                if sheet.sourceView != nil {
-                    sheet.sourceView = nil
+            #if compiler(>=6.4)
+                if #available(iOS 27.0, *) {
+                    if sheet.sourceView != nil {
+                        sheet.sourceView = nil
+                    }
+                    let desiredPlacement: UISheetPresentationController.Placement =
+                        placement == .leading ? .leading : .trailing
+                    if sheet.preferredPlacement != desiredPlacement {
+                        sheet.preferredPlacement = desiredPlacement
+                    }
+                } else if let anchorView, anchorView.window != nil, sheet.sourceView !== anchorView {
+                    sheet.sourceView = anchorView
                 }
-                let desiredPlacement: UISheetPresentationController.Placement =
-                    placement == .leading ? .leading : .trailing
-                if sheet.preferredPlacement != desiredPlacement {
-                    sheet.preferredPlacement = desiredPlacement
+            #else
+                if let anchorView, anchorView.window != nil, sheet.sourceView !== anchorView {
+                    sheet.sourceView = anchorView
                 }
-            } else if let anchorView, anchorView.window != nil, sheet.sourceView !== anchorView {
-                sheet.sourceView = anchorView
-            }
+            #endif
             if let resolvedHeight, resolvedHeight > 0 {
                 if abs(presentedVC.preferredContentSize.width - clampedWidth) > 0.5
                     || abs(presentedVC.preferredContentSize.height - resolvedHeight) > 0.5
@@ -993,11 +999,15 @@ struct AppSplitCommentsSheetPresentationModifier: ViewModifier {
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
             }
-        if #available(iOS 27.0, *) {
-            configured.presentationPlacement(.trailing)
-        } else {
+        #if compiler(>=6.4)
+            if #available(iOS 27.0, *) {
+                configured.presentationPlacement(.trailing)
+            } else {
+                configured
+            }
+        #else
             configured
-        }
+        #endif
     }
 }
 
@@ -1056,11 +1066,15 @@ struct AppSplitPlayerSheetPresentationModifier: ViewModifier {
             .onAppear {
                 selectedDetent = spec.restingDetent
             }
-        if #available(iOS 27.0, *) {
-            configured.presentationPlacement(.leading)
-        } else {
+        #if compiler(>=6.4)
+            if #available(iOS 27.0, *) {
+                configured.presentationPlacement(.leading)
+            } else {
+                configured
+            }
+        #else
             configured
-        }
+        #endif
     }
 }
 

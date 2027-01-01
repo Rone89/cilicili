@@ -158,17 +158,19 @@ final class AppleHIGPartTwoNavigationAndGlassTests: XCTestCase {
 
         // Verify UIKit UITabBar keeps distinct outline image and filled selectedImage without auto-filling unselected tabs.
         let homeUnselected = try XCTUnwrap(tabs[0].image)
-        let homeSelected = try XCTUnwrap(tabs[0].selectedImage)
         let dynamicUnselected = try XCTUnwrap(tabs[1].image)
-        let dynamicSelected = try XCTUnwrap(tabs[1].selectedImage)
         let mineUnselected = try XCTUnwrap(tabs[2].image)
-        let mineSelected = try XCTUnwrap(tabs[2].selectedImage)
         XCTAssertFalse(homeUnselected.isSymbolImage)
         XCTAssertFalse(dynamicUnselected.isSymbolImage)
         XCTAssertFalse(mineUnselected.isSymbolImage)
-        XCTAssertGreaterThan(try opaquePixelCount(of: homeSelected), try opaquePixelCount(of: homeUnselected))
-        XCTAssertGreaterThan(try opaquePixelCount(of: dynamicSelected), try opaquePixelCount(of: dynamicUnselected))
-        XCTAssertGreaterThan(try opaquePixelCount(of: mineSelected), try opaquePixelCount(of: mineUnselected))
+        #if compiler(>=6.4)
+            let homeSelected = try XCTUnwrap(tabs[0].selectedImage)
+            let dynamicSelected = try XCTUnwrap(tabs[1].selectedImage)
+            let mineSelected = try XCTUnwrap(tabs[2].selectedImage)
+            XCTAssertGreaterThan(try opaquePixelCount(of: homeSelected), try opaquePixelCount(of: homeUnselected))
+            XCTAssertGreaterThan(try opaquePixelCount(of: dynamicSelected), try opaquePixelCount(of: dynamicUnselected))
+            XCTAssertGreaterThan(try opaquePixelCount(of: mineSelected), try opaquePixelCount(of: mineUnselected))
+        #endif
 
         if let items = tabBarController.tabBar.items, items.count >= 3 {
             let dynamicItemImg = try XCTUnwrap(items[1].image)
@@ -299,6 +301,16 @@ final class AppleHIGPartTwoNavigationAndGlassTests: XCTestCase {
         let tabBarController = try XCTUnwrap(findTabBarController(from: host))
         try await Task.sleep(for: .milliseconds(200))
 
+        func selectedTabImage(for uiTab: UITab, at idx: Int) -> UIImage? {
+            #if compiler(>=6.4)
+                return uiTab.selectedImage
+            #else
+                if let itemImage = uiTab.viewController?.tabBarItem.selectedImage { return itemImage }
+                if let items = tabBarController.tabBar.items, idx < items.count { return items[idx].selectedImage }
+                return nil
+            #endif
+        }
+
         // Icon-only default state: titles empty, accessibility labels preserved, enlarged 31x28 template bitmaps synced.
         XCTAssertEqual(AppTabBarIconRenderer.iconOnlySymbolPointSize, 25)
         XCTAssertEqual(AppTabBarIconRenderer.iconOnlyCanvasSize, CGSize(width: 31, height: 28))
@@ -310,7 +322,7 @@ final class AppleHIGPartTwoNavigationAndGlassTests: XCTestCase {
                 uiTab.accessibilityLabel, expectedTitles[idx],
                 "Icon-only mode must preserve VoiceOver accessibilityLabel for tab \(idx)")
             let img = try XCTUnwrap(uiTab.image)
-            let selImg = try XCTUnwrap(uiTab.selectedImage)
+            let selImg = try XCTUnwrap(selectedTabImage(for: uiTab, at: idx))
             XCTAssertFalse(img.isSymbolImage)
             XCTAssertFalse(selImg.isSymbolImage)
             XCTAssertTrue(img !== selImg)
@@ -326,7 +338,7 @@ final class AppleHIGPartTwoNavigationAndGlassTests: XCTestCase {
             XCTAssertEqual(uiTab.title, expectedTitles[idx])
             XCTAssertEqual(uiTab.accessibilityLabel, expectedTitles[idx])
             XCTAssertEqual(try XCTUnwrap(uiTab.image).size, AppTabBarIconRenderer.canvasSize)
-            XCTAssertEqual(try XCTUnwrap(uiTab.selectedImage).size, AppTabBarIconRenderer.canvasSize)
+            XCTAssertEqual(try XCTUnwrap(selectedTabImage(for: uiTab, at: idx)).size, AppTabBarIconRenderer.canvasSize)
         }
 
         // Toggle back OFF in-place: titles hidden again, accessibility labels preserved, icons enlarge back to 31x28.
@@ -337,7 +349,8 @@ final class AppleHIGPartTwoNavigationAndGlassTests: XCTestCase {
             XCTAssertEqual(uiTab.title, "")
             XCTAssertEqual(uiTab.accessibilityLabel, expectedTitles[idx])
             XCTAssertEqual(try XCTUnwrap(uiTab.image).size, AppTabBarIconRenderer.iconOnlyCanvasSize)
-            XCTAssertEqual(try XCTUnwrap(uiTab.selectedImage).size, AppTabBarIconRenderer.iconOnlyCanvasSize)
+            XCTAssertEqual(
+                try XCTUnwrap(selectedTabImage(for: uiTab, at: idx)).size, AppTabBarIconRenderer.iconOnlyCanvasSize)
         }
     }
 

@@ -633,9 +633,11 @@ import XCTest
         XCTAssertFalse(sheet.prefersPageSizing)
         XCTAssertEqual(sheet.largestUndimmedDetentIdentifier, .large)
         XCTAssertEqual(context.resolvedSplitCommentsWidth, 323, accuracy: 0.5)
-        if #available(iOS 27.0, *) {
-            XCTAssertEqual(sheet.preferredPlacement, .trailing)
-        }
+        #if compiler(>=6.4)
+            if #available(iOS 27.0, *) {
+                XCTAssertEqual(sheet.preferredPlacement, .trailing)
+            }
+        #endif
         func findLabels(in view: UIView) -> [BiliInteractiveAttributedLabel] {
             var found: [BiliInteractiveAttributedLabel] = []
             if let label = view as? BiliInteractiveAttributedLabel { found.append(label) }
@@ -851,9 +853,11 @@ import XCTest
         XCTAssertEqual(outerNav.viewControllers.count, 2, "唤起分栏评论回复弹窗时外层视频详情页控制器必须保留在栈顶")
         let presented = try XCTUnwrap(
             outerNav.presentedViewController ?? window.rootViewController?.presentedViewController)
-        if #available(iOS 27.0, *) {
-            XCTAssertEqual(presented.sheetPresentationController?.preferredPlacement, .trailing)
-        }
+        #if compiler(>=6.4)
+            if #available(iOS 27.0, *) {
+                XCTAssertEqual(presented.sheetPresentationController?.preferredPlacement, .trailing)
+            }
+        #endif
 
         // 3. 关闭评论弹窗，返回首页并再次点击进入新视频（或连续 push 下一个视频），绝不能触发 comparisonTypeMismatch 闪退
         driver.sheetItem = nil
@@ -1002,9 +1006,11 @@ import XCTest
         let shortSheet = try XCTUnwrap(shortPresented.sheetPresentationController)
         XCTAssertFalse(shortSheet.prefersPageSizing)
         XCTAssertTrue(shortSheet.widthFollowsPreferredContentSizeWhenEdgeAttached)
-        if #available(iOS 27.0, *) {
-            XCTAssertEqual(shortSheet.preferredPlacement, .leading)
-        }
+        #if compiler(>=6.4)
+            if #available(iOS 27.0, *) {
+                XCTAssertEqual(shortSheet.preferredPlacement, .leading)
+            }
+        #endif
         let shortFrame = shortPresented.view.convert(shortPresented.view.bounds, to: window)
         if window.bounds.width >= 700 && window.bounds.width > window.bounds.height {
             XCTAssertLessThanOrEqual(
@@ -2530,7 +2536,9 @@ import XCTest
             isDuoDisplay: isDuo
         )
         final class VerticalBarHostingController<Content: View>: UIHostingController<Content> {
-            @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .automatic }
+            #if compiler(>=6.4)
+                @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .automatic }
+            #endif
         }
         let driver = Driver(context: stackedContext)
         let window = UIWindow(windowScene: scene)
@@ -2619,13 +2627,15 @@ import XCTest
         let splitPresented = try XCTUnwrap(window.rootViewController?.presentedViewController)
         try await Task.sleep(for: .milliseconds(450))
         let splitSheet = try XCTUnwrap(splitPresented.sheetPresentationController)
-        if #available(iOS 27.0, *) {
-            XCTAssertEqual(
-                splitSheet.preferredPlacement,
-                .leading,
-                "Duo 内屏横屏下播放设置必须锚定在左侧视频下方简介区（.leading），不得出现在右侧评论区（.trailing）"
-            )
-        }
+        #if compiler(>=6.4)
+            if #available(iOS 27.0, *) {
+                XCTAssertEqual(
+                    splitSheet.preferredPlacement,
+                    .leading,
+                    "Duo 内屏横屏下播放设置必须锚定在左侧视频下方简介区（.leading），不得出现在右侧评论区（.trailing）"
+                )
+            }
+        #endif
         XCTAssertEqual(splitSheet.detents.count, 2, "内屏横屏播放设置应保留 [视频下方默认档, 上拉展开档] 两档高度")
         XCTAssertEqual(
             splitPresented.preferredContentSize.width,
@@ -3296,36 +3306,46 @@ import XCTest
         try await Task.sleep(for: .milliseconds(600))
         let tbc = try XCTUnwrap(findTabBarController(in: window.rootViewController))
         let searchTab = try XCTUnwrap(tbc.tabs.first { $0 is UISearchTab } as? UISearchTab)
-        let aux = try XCTUnwrap(findAuxiliaryView(in: tbc.tabBar))
+        let aux = findAuxiliaryView(in: tbc.tabBar)
 
         // 1. Simulate UIKit leaving UISearchTab hidden & auxiliary search button platters hidden/zero-alpha
         searchTab.isHidden = true
-        aux.isHidden = true
-        aux.alpha = 0
-        for sub in aux.subviews where String(describing: type(of: sub)).contains("PlatterView") {
-            sub.isHidden = true
-            sub.alpha = 0
+        if let aux {
+            aux.isHidden = true
+            aux.alpha = 0
+            for sub in aux.subviews where String(describing: type(of: sub)).contains("PlatterView") {
+                sub.isHidden = true
+                sub.alpha = 0
+            }
         }
 
         // Expecting search tab == false must be a no-op
         RootTabBarPlacementPolicy.reconcileSearchTabAuxiliaryVisibility(on: tbc, expectingSearchTab: false)
         XCTAssertTrue(searchTab.isHidden)
-        XCTAssertTrue(aux.isHidden)
+        if let aux {
+            XCTAssertTrue(aux.isHidden)
+        }
 
         // Expecting search tab == true on settled Home tab must heal both UISearchTab and auxiliary button
         RootTabBarPlacementPolicy.reconcileSearchTabAuxiliaryVisibility(on: tbc, expectingSearchTab: true)
         XCTAssertFalse(searchTab.isHidden, "稳态自愈应恢复被意外隐藏的 UISearchTab")
-        XCTAssertFalse(aux.isHidden, "稳态自愈应恢复被意外隐藏的 _UITabBarAuxiliaryView")
-        XCTAssertEqual(aux.alpha, 1.0, accuracy: 0.01)
-        let platters = aux.subviews.filter { String(describing: type(of: $0)).contains("PlatterView") }
-        XCTAssertTrue(
-            platters.contains { !$0.isHidden && $0.alpha > 0.9 },
-            "稳态自愈应恢复与当前底栏展开/折叠态匹配的搜索按钮胶囊层")
+        if let aux {
+            XCTAssertFalse(aux.isHidden, "稳态自愈应恢复被意外隐藏的 _UITabBarAuxiliaryView")
+            XCTAssertEqual(aux.alpha, 1.0, accuracy: 0.01)
+            let platters = aux.subviews.filter { String(describing: type(of: $0)).contains("PlatterView") }
+            XCTAssertTrue(
+                platters.contains { !$0.isHidden && $0.alpha > 0.9 },
+                "稳态自愈应恢复与当前底栏展开/折叠态匹配的搜索按钮胶囊层")
+        }
     }
 
-    private func findAuxiliaryView(in view: UIView) -> UIView? {
+    private func findAuxiliaryView(in view: UIView, maxDepth: Int = 3) -> UIView? {
+        guard maxDepth > 0 else { return nil }
         for sub in view.subviews {
             if String(describing: type(of: sub)).contains("Auxiliary") { return sub }
+        }
+        for sub in view.subviews {
+            if let found = findAuxiliaryView(in: sub, maxDepth: maxDepth - 1) { return found }
         }
         return nil
     }

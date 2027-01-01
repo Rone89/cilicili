@@ -713,6 +713,7 @@ struct DynamicUPSelector: View {
     @Published private(set) var searchErrorMessage: String?
     private let api: BiliAPIClient
     private var identity: String?
+    private var loadedFollowingMIDs = Set<Int>()
     private var nextPage = 1
     private var nextSearchPage = 1
     private var searchRequestID: UUID?
@@ -744,9 +745,15 @@ struct DynamicUPSelector: View {
             try Task.checkCancellation()
             let context = await api.dynamicFeedRequestContext()
             guard context.cookieHeader == identity else { throw CancellationError() }
-            let addedCount = append(page.list.map(\.owner))
+            let incomingOwners = page.list.map(\.owner)
+            let newFollowingCount = incomingOwners.reduce(into: 0) { count, owner in
+                if owner.mid > 0, loadedFollowingMIDs.insert(owner.mid).inserted {
+                    count += 1
+                }
+            }
+            _ = append(incomingOwners)
             hasMore =
-                addedCount > 0 && !page.list.isEmpty
+                newFollowingCount > 0 && !page.list.isEmpty
                 && (page.total > 0 ? nextPage * 50 < page.total : page.list.count == 50)
             nextPage += 1
         } catch is CancellationError { return } catch { errorMessage = error.localizedDescription }

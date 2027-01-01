@@ -158,9 +158,19 @@ enum RootTabBarPlacementPolicy {
     }
 
     @MainActor private static func findAuxiliarySearchView(in tabBar: UITabBar) -> UIView? {
-        for subview in tabBar.subviews {
+        findAuxiliarySearchView(in: tabBar, maxDepth: 3)
+    }
+
+    @MainActor private static func findAuxiliarySearchView(in view: UIView, maxDepth: Int) -> UIView? {
+        guard maxDepth > 0 else { return nil }
+        for subview in view.subviews {
             if String(describing: type(of: subview)).contains("Auxiliary") {
                 return subview
+            }
+        }
+        for subview in view.subviews {
+            if let found = findAuxiliarySearchView(in: subview, maxDepth: maxDepth - 1) {
+                return found
             }
         }
         return nil
@@ -618,7 +628,7 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
             let nonSearchTabs = displayedTabs.filter { $0 != .search }
             let effectiveShowsLabels = showsTabBarLabels ?? true
             var nonSearchIndex = 0
-            for uiTab in tabBarController.tabs {
+            for (tabIndex, uiTab) in tabBarController.tabs.enumerated() {
                 if uiTab is UISearchTab { continue }
                 let matchedByText = AppTab.allCases.first {
                     $0 != .search && ($0.title == uiTab.title || $0.title == uiTab.accessibilityLabel)
@@ -642,9 +652,22 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
                 if uiTab.image !== unselected {
                     uiTab.image = unselected
                 }
-                if uiTab.selectedImage !== selected {
-                    uiTab.selectedImage = selected
-                }
+                #if compiler(>=6.4)
+                    if uiTab.selectedImage !== selected {
+                        uiTab.selectedImage = selected
+                    }
+                #else
+                    if let tabBarItem = uiTab.viewController?.tabBarItem, tabBarItem.selectedImage !== selected {
+                        tabBarItem.selectedImage = selected
+                    }
+                    if let items = tabBar.items, tabIndex < items.count, items[tabIndex].selectedImage !== selected {
+                        items[tabIndex].selectedImage = selected
+                    }
+                    let setSelectedImageSelector = NSSelectorFromString("setSelectedImage:")
+                    if uiTab.responds(to: setSelectedImageSelector) {
+                        _ = uiTab.perform(setSelectedImageSelector, with: selected)
+                    }
+                #endif
             }
             if tabBar.overrideUserInterfaceStyle != targetStyle {
                 UIView.performWithoutAnimation {

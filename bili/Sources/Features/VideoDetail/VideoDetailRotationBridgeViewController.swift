@@ -233,7 +233,7 @@ import UIKit
             [weak self] _ in
             self?.syncNavigationBarTouchPassthrough()
             self?.syncPortraitFeedDarkBarAppearance()
-            if #available(iOS 27.1, *) { self?.setNeedsUpdateOfVerticalBarConfiguration() }
+            self?.requestVerticalBarConfigurationUpdateIfSupported()
         }.store(in: &cancellables)
         viewModel.portraitFeedTopToolbarModel.$isPortraitFeedActive.removeDuplicates().receive(on: RunLoop.main).sink {
             [weak self] isActive in
@@ -241,7 +241,7 @@ import UIKit
             self.reconcileTransparentNavigationBarSafeAreaIfNeeded()
             self.syncNavigationBarTouchPassthrough()
             self.syncPortraitFeedDarkBarAppearance()
-            if #available(iOS 27.1, *) { self.setNeedsUpdateOfVerticalBarConfiguration() }
+            self.requestVerticalBarConfigurationUpdateIfSupported()
             if !isActive, self.isViewActive {
                 self.contentController.contentModel.contentState.sheetDriver.refreshBottomEdgeBindings(force: true)
             }
@@ -267,7 +267,7 @@ import UIKit
                         for: self.view.bounds.size, isLandscapeFullscreen: self.rotationCoordinator.layoutLandscape))
             }
             self.setNeedsStatusBarAppearanceUpdate()
-            if #available(iOS 27.1, *) { self.setNeedsUpdateOfVerticalBarConfiguration() }
+            self.requestVerticalBarConfigurationUpdateIfSupported()
         }.store(in: &cancellables)
         contentController.contentModel.$videoAspectRatio
             .map { $0 < 0.9 }
@@ -449,20 +449,27 @@ import UIKit
     }
     override var prefersHomeIndicatorAutoHidden: Bool { isImmersivePlayback }
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { isImmersivePlayback ? .bottom : [] }
-    @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior {
-        let allowsPortraitFeedVerticalBar = PortraitFeedChromePolicy.allowsDuoVerticalBar(
-            isPortraitFeedPresentationActive: isPortraitFeedPresentationActive,
-            isLayoutLandscape: rotationCoordinator.layoutLandscape,
-            isFullscreenStageActive: fullscreenStage.isActive,
-            isBottomBarVisible: contentController.viewModel.portraitFeedTopToolbarModel.isBottomBarVisible)
-        if (isImmersivePlayback && !allowsPortraitFeedVerticalBar)
-            || AdaptiveLayoutPolicy.disablesDuoVerticalBar(
-                for: view.window, containerSize: view.bounds.size,
-                userInterfaceIdiom: traitCollection.userInterfaceIdiom, barAxis: libraryStore.duoBarAxis)
-        {
-            return .disabled
+    #if compiler(>=6.4)
+        @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior {
+            let allowsPortraitFeedVerticalBar = PortraitFeedChromePolicy.allowsDuoVerticalBar(
+                isPortraitFeedPresentationActive: isPortraitFeedPresentationActive,
+                isLayoutLandscape: rotationCoordinator.layoutLandscape,
+                isFullscreenStageActive: fullscreenStage.isActive,
+                isBottomBarVisible: contentController.viewModel.portraitFeedTopToolbarModel.isBottomBarVisible)
+            if (isImmersivePlayback && !allowsPortraitFeedVerticalBar)
+                || AdaptiveLayoutPolicy.disablesDuoVerticalBar(
+                    for: view.window, containerSize: view.bounds.size,
+                    userInterfaceIdiom: traitCollection.userInterfaceIdiom, barAxis: libraryStore.duoBarAxis)
+            {
+                return .disabled
+            }
+            return .automatic
         }
-        return .automatic
+    #endif
+    private func requestVerticalBarConfigurationUpdateIfSupported() {
+        #if compiler(>=6.4)
+            if #available(iOS 27.1, *) { setNeedsUpdateOfVerticalBarConfiguration() }
+        #endif
     }
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -505,8 +512,8 @@ import UIKit
             setImmersivePlayback(
                 shouldUseImmersiveChrome(for: view.bounds.size, isLandscapeFullscreen: resolvedLandscapeForRecovery))
         }
-        if #available(iOS 27.1, *), isPortraitFeedPresentationActive {
-            setNeedsUpdateOfVerticalBarConfiguration()
+        if isPortraitFeedPresentationActive {
+            requestVerticalBarConfigurationUpdateIfSupported()
         }
     }
     override func viewDidLayoutSubviews() {
@@ -574,8 +581,8 @@ import UIKit
         }
         updateOrientationLock()
         reconcileTransparentNavigationBarSafeAreaIfNeeded()
-        if #available(iOS 27.1, *), isPortraitFeedPresentationActive {
-            setNeedsUpdateOfVerticalBarConfiguration()
+        if isPortraitFeedPresentationActive {
+            requestVerticalBarConfigurationUpdateIfSupported()
         }
         awaitsSystemBackTransitionCompletion = false
         contentController.setSystemBackGestureActive(false)
@@ -898,8 +905,8 @@ import UIKit
                 if statusBarChanged { self?.setNeedsStatusBarAppearanceUpdate() }
                 self?.setNeedsUpdateOfHomeIndicatorAutoHidden()
                 self?.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
-                if #available(iOS 27.1, *), self?.isPortraitFeedPresentationActive == true {
-                    self?.setNeedsUpdateOfVerticalBarConfiguration()
+                if self?.isPortraitFeedPresentationActive == true {
+                    self?.requestVerticalBarConfigurationUpdateIfSupported()
                 }
                 self?.contentController.view.layoutIfNeeded()
             },
@@ -923,8 +930,8 @@ import UIKit
                     }
                     self.setNeedsUpdateOfHomeIndicatorAutoHidden()
                     self.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
-                    if #available(iOS 27.1, *), self.isPortraitFeedPresentationActive {
-                        self.setNeedsUpdateOfVerticalBarConfiguration()
+                    if self.isPortraitFeedPresentationActive {
+                        self.requestVerticalBarConfigurationUpdateIfSupported()
                     }
                 }
             })
@@ -1123,7 +1130,7 @@ import UIKit
         }
         setNeedsUpdateOfHomeIndicatorAutoHidden()
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
-        if #available(iOS 27.1, *) { setNeedsUpdateOfVerticalBarConfiguration() }
+        requestVerticalBarConfigurationUpdateIfSupported()
     }
     private func bindApplicationLifecycleForRotationRecovery() {
         NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification).sink { [weak self] _ in

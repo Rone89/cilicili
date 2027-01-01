@@ -110,16 +110,23 @@ import UIKit
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
     override var prefersHomeIndicatorAutoHidden: Bool { hidesSystemChrome }
-    @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior {
-        if hidesSystemChrome
-            || AdaptiveLayoutPolicy.disablesDuoVerticalBar(
-                for: view.window, containerSize: view.bounds.size,
-                userInterfaceIdiom: traitCollection.userInterfaceIdiom,
-                barAxis: dependencies.libraryStore.duoBarAxis)
-        {
-            return .disabled
+    #if compiler(>=6.4)
+        @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior {
+            if hidesSystemChrome
+                || AdaptiveLayoutPolicy.disablesDuoVerticalBar(
+                    for: view.window, containerSize: view.bounds.size,
+                    userInterfaceIdiom: traitCollection.userInterfaceIdiom,
+                    barAxis: dependencies.libraryStore.duoBarAxis)
+            {
+                return .disabled
+            }
+            return .automatic
         }
-        return .automatic
+    #endif
+    private func requestVerticalBarConfigurationUpdateIfSupported() {
+        #if compiler(>=6.4)
+            if #available(iOS 27.1, *) { setNeedsUpdateOfVerticalBarConfiguration() }
+        #endif
     }
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -155,7 +162,7 @@ import UIKit
         dependencies.libraryStore.$duoBarAxis.receive(on: RunLoop.main).sink { [weak self] _ in
             guard let self else { return }
             self.setNeedsStatusBarAppearanceUpdate()
-            if #available(iOS 27.1, *) { self.setNeedsUpdateOfVerticalBarConfiguration() }
+            self.requestVerticalBarConfigurationUpdateIfSupported()
         }.store(in: &cancellables)
         dependencies.libraryStore.$liveRoomPortraitDefaultStandardAspectEnabled
             .removeDuplicates()
@@ -181,7 +188,7 @@ import UIKit
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         updatePlaybackSystemChrome()
-        if #available(iOS 27.1, *) { setNeedsUpdateOfVerticalBarConfiguration() }
+        requestVerticalBarConfigurationUpdateIfSupported()
     }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -271,7 +278,7 @@ import UIKit
                 self.refreshSurfaceLayoutImmediately()
                 if statusBarChanged { self.setNeedsStatusBarAppearanceUpdate() }
                 self.setNeedsUpdateOfHomeIndicatorAutoHidden()
-                if #available(iOS 27.1, *) { self.setNeedsUpdateOfVerticalBarConfiguration() }
+                self.requestVerticalBarConfigurationUpdateIfSupported()
                 self.rotationFrameProbe.mark("系统动画布局完成")
             }, completion: { [weak self] context in
                 guard let self, self.rotationGeneration == generation else { return }
@@ -358,7 +365,7 @@ import UIKit
             setNeedsStatusBarAppearanceUpdate()
         }
         setNeedsUpdateOfHomeIndicatorAutoHidden()
-        if #available(iOS 27.1, *) { setNeedsUpdateOfVerticalBarConfiguration() }
+        requestVerticalBarConfigurationUpdateIfSupported()
         reportSystemChromeHiddenIfNeeded()
     }
     private func applyAppearanceMode(_ mode: AppAppearanceMode) {
@@ -700,7 +707,7 @@ import UIKit
             self.view.layoutIfNeeded()
             if statusBarChanged { self.setNeedsStatusBarAppearanceUpdate() }
             self.setNeedsUpdateOfHomeIndicatorAutoHidden()
-            if #available(iOS 27.1, *) { self.setNeedsUpdateOfVerticalBarConfiguration() }
+            self.requestVerticalBarConfigurationUpdateIfSupported()
         }
         if UIAccessibility.isReduceMotionEnabled {
             applyTransition()
@@ -728,7 +735,7 @@ import UIKit
             self.applyLayout()
             if statusBarChanged { self.setNeedsStatusBarAppearanceUpdate() }
             self.setNeedsUpdateOfHomeIndicatorAutoHidden()
-            if #available(iOS 27.1, *) { self.setNeedsUpdateOfVerticalBarConfiguration() }
+            self.requestVerticalBarConfigurationUpdateIfSupported()
         }
     }
     private func startRotationFrameProbe(toLandscape: Bool, coordinator: UIViewControllerTransitionCoordinator) {

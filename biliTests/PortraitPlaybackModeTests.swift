@@ -652,10 +652,14 @@ final class PortraitPlaybackModeTests: XCTestCase {
     @MainActor
     func testSwipeFeedBottomToolbarRendersAllThreeGroupsWithoutOverflowWhenCountsAreVisible() async throws {
         final class HorizontalContainerVC: UIViewController {
-            @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+            #if compiler(>=6.4)
+                @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+            #endif
         }
         final class HorizontalHostingVC<Content: View>: UIHostingController<Content> {
-            @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+            #if compiler(>=6.4)
+                @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+            #endif
         }
         func findNavigationController(in vc: UIViewController) -> UINavigationController? {
             if let nav = vc as? UINavigationController { return nav }
@@ -1842,10 +1846,14 @@ final class PortraitPlaybackModeTests: XCTestCase {
     @MainActor
     func testLightModePushToPortraitFeedLocksToolbarDarkBeforeLoadedContentAndRestoresOnPop() async throws {
         final class HorizontalContainerVC: UIViewController {
-            @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+            #if compiler(>=6.4)
+                @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+            #endif
         }
         final class HorizontalHostingVC<Content: View>: UIHostingController<Content> {
-            @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+            #if compiler(>=6.4)
+                @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+            #endif
         }
         final class PushDriver: ObservableObject {
             @Published var path: [Int] = []

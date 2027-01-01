@@ -341,9 +341,11 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
         override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
         override var prefersHomeIndicatorAutoHidden: Bool { hidesHomeIndicator }
         override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { hidesHomeIndicator ? .bottom : [] }
-        @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior {
-            disablesVerticalBar ? .disabled : .automatic
-        }
+        #if compiler(>=6.4)
+            @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior {
+                disablesVerticalBar ? .disabled : .automatic
+            }
+        #endif
         private var activeTransitionCoordinator: UIViewControllerTransitionCoordinator? {
             if let transitionCoordinator { return transitionCoordinator }
             var cursor = parent
@@ -615,11 +617,13 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
                 }
             }
             if verticalBar {
-                if #available(iOS 27.1, *) {
-                    for controller in uniqueControllers {
-                        controller.setNeedsUpdateOfVerticalBarConfiguration()
+                #if compiler(>=6.4)
+                    if #available(iOS 27.1, *) {
+                        for controller in uniqueControllers {
+                            controller.setNeedsUpdateOfVerticalBarConfiguration()
+                        }
                     }
-                }
+                #endif
             }
         }
     }
