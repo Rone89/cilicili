@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import OSLog
 import Security
 
 nonisolated enum BiliRiskControlIdentity: Sendable {
@@ -30,6 +31,49 @@ nonisolated enum BiliRiskControlIdentity: Sendable {
 
     static func isValidAppBuvid(_ value: String) -> Bool {
         value.range(of: #"^XY[0-9A-F]{35}$"#, options: .regularExpression) != nil
+    }
+
+    static func generateWebUUID(now: Date = Date(), randomBytes: [UInt8]? = nil) -> String {
+        let uuidString: String
+        if let randomBytes, randomBytes.count >= 16 {
+            let tuple = (
+                randomBytes[0], randomBytes[1], randomBytes[2], randomBytes[3],
+                randomBytes[4], randomBytes[5], randomBytes[6], randomBytes[7],
+                randomBytes[8], randomBytes[9], randomBytes[10], randomBytes[11],
+                randomBytes[12], randomBytes[13], randomBytes[14], randomBytes[15]
+            )
+            uuidString = UUID(uuid: tuple).uuidString.uppercased()
+        } else {
+            uuidString = UUID().uuidString.uppercased()
+        }
+        let ms = abs(Int64(now.timeIntervalSince1970 * 1000))
+        let suffix = String(format: "%05lld", ms % 100_000)
+        return "\(uuidString)\(suffix)infoc"
+    }
+
+    static func isValidWebUUID(_ value: String) -> Bool {
+        value.range(
+            of: #"^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}[0-9]{5}infoc$"#,
+            options: .regularExpression) != nil
+    }
+
+    static func generateBLSID(now: Date = Date(), randomHex: String? = nil) -> String {
+        let prefix: String
+        if let randomHex, randomHex.count >= 8 {
+            prefix = String(randomHex.prefix(8)).uppercased()
+        } else {
+            var bytes = [UInt8](repeating: 0, count: 4)
+            if SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) != errSecSuccess {
+                bytes = (0..<4).map { _ in UInt8.random(in: 0...255) }
+            }
+            prefix = BiliFormatters.lowercaseHex(bytes).uppercased()
+        }
+        let ms = max(0, Int64(now.timeIntervalSince1970 * 1000))
+        return "\(prefix)_\(String(ms, radix: 16, uppercase: true))"
+    }
+
+    static func isValidBLSID(_ value: String) -> Bool {
+        value.range(of: #"^[0-9A-F]{8}_[0-9A-F]+$"#, options: .regularExpression) != nil
     }
 
     static func auroraEid(for mid: String) -> String {
@@ -132,6 +176,7 @@ private nonisolated struct WebTicketPayload: Decodable, Sendable {
 
 nonisolated extension BiliAPIClient {
     private static let webTicketRefreshLeadTime: TimeInterval = 6 * 60 * 60
+    private static let riskLogger = Logger(subsystem: "cc.bili", category: "RiskControl")
 
     func fetchFingerSPI() async -> [String: String] {
         let context = await transportRequestContext(purpose: .main)
@@ -161,24 +206,35 @@ nonisolated extension BiliAPIClient {
     func fetchWebTicket(csrf: String, now: Date = Date(), cookieHeader: String? = nil) async -> [String: String] {
         let timestamp = Int64(now.timeIntervalSince1970)
         let hexSign = BiliRiskControlIdentity.webTicketHexSign(timestamp: timestamp)
-        let form = [
+        let query = [
             "key_id": "ec02",
             "hexsign": hexSign,
             "context[ts]": String(timestamp),
             "csrf": csrf,
         ]
         do {
-            let response: BiliResponse<WebTicketPayload> = try await postForm(
+            var request = try await makeRequest(
                 base: baseURL,
                 path: "/bapis/bilibili.api.ticket.v1.Ticket/GenWebTicket",
-                body: form,
+                query: query,
                 referer: "https://www.bilibili.com/",
                 userAgent: Self.webUserAgent,
                 cookieHeader: cookieHeader,
-                retryPolicy: .api)
+                cachePolicy: .reloadIgnoringLocalCacheData)
+            request.httpMethod = "POST"
+            request.httpBody = Data()
+            let (data, _) = try await data(for: request, priority: URLSessionTask.defaultPriority, retryPolicy: .api)
+            guard !data.isEmpty else { return [:] }
+            let response: BiliResponse<WebTicketPayload> = try await Self.decode(
+                data, priority: URLSessionTask.defaultPriority)
             guard response.code == 0, let payload = response.payload,
                 let ticket = payload.ticket?.trimmedNil
-            else { return [:] }
+            else {
+                Self.riskLogger.notice(
+                    "GenWebTicket rejected code=\(response.code, privacy: .public) hasTicket=\(response.payload?.ticket?.trimmedNil != nil, privacy: .public)"
+                )
+                return [:]
+            }
             let createdAt = payload.createdAt ?? timestamp
             let ttl = payload.ttl ?? 259_200
             return [
@@ -186,6 +242,7 @@ nonisolated extension BiliAPIClient {
                 "bili_ticket_expires": String(createdAt + ttl),
             ]
         } catch {
+            Self.riskLogger.notice("GenWebTicket error")
             return [:]
         }
     }
@@ -236,9 +293,10 @@ nonisolated extension BiliAPIClient {
         let needsSPI = !SessionStore.isStandardBuvid3(buvid3)
             || cookies["buvid4"]?.trimmedNil == nil
             || cookies["b_nut"]?.trimmedNil == nil
+        let needsWebIDs = cookies["_uuid"]?.trimmedNil == nil || cookies["b_lsid"]?.trimmedNil == nil
         let needsTicket = Self.needsWebTicketRefresh(cookies: cookies, now: Date())
         let isActivated = await state.isRiskControlActivated(for: activationKey)
-        if !needsSPI && !needsTicket && isActivated {
+        if !needsSPI && !needsWebIDs && !needsTicket && isActivated {
             return
         }
         await ensureRiskControlSessionReady(force: false)
@@ -250,13 +308,17 @@ nonisolated extension BiliAPIClient {
         let mid = Self.cookieValue(named: "DedeUserID", in: initialContext.cookieHeader)
         var cookies = sessionStore.threadSafeCookieSnapshot(forAccountMID: mid)
 
+        var spiAttempted = false
+        var spiOK = false
         let needsSPI = force
             || !SessionStore.isStandardBuvid3(cookies["buvid3"] ?? "")
             || cookies["buvid4"]?.trimmedNil == nil
             || cookies["b_nut"]?.trimmedNil == nil
         if needsSPI {
+            spiAttempted = true
             let spiCookies = await fetchFingerSPI()
             if !spiCookies.isEmpty {
+                spiOK = true
                 var toMerge = spiCookies
                 let latestCookies = sessionStore.threadSafeCookieSnapshot(forAccountMID: mid)
                 if let existingBNut = latestCookies["b_nut"]?.trimmedNil, !existingBNut.isEmpty {
@@ -267,24 +329,50 @@ nonisolated extension BiliAPIClient {
             }
         }
 
+        var missingWebIDs = [String: String]()
+        if cookies["_uuid"]?.trimmedNil == nil {
+            missingWebIDs["_uuid"] = BiliRiskControlIdentity.generateWebUUID(now: now)
+        }
+        if cookies["b_lsid"]?.trimmedNil == nil {
+            missingWebIDs["b_lsid"] = BiliRiskControlIdentity.generateBLSID(now: now)
+        }
+        if !missingWebIDs.isEmpty {
+            await sessionStore.mergeDeviceFingerprintCookies(missingWebIDs, forAccountMID: mid)
+            cookies = sessionStore.threadSafeCookieSnapshot(forAccountMID: mid)
+        }
+
+        // Re-read context after merging SPI and web IDs so GenWebTicket sends the freshest cookies.
+        let postSPIContext = await transportRequestContext(purpose: .main)
+        var ticketAttempted = false
+        var ticketOK = false
         if force || Self.needsWebTicketRefresh(cookies: cookies, now: now) {
-            let csrf = initialContext.csrfToken ?? cookies["bili_jct"] ?? ""
-            let ticketCookieHeader = initialContext.isLoggedIn ? initialContext.cookieHeader : initialContext.anonymousCookieHeader
+            ticketAttempted = true
+            let csrf = postSPIContext.csrfToken ?? cookies["bili_jct"] ?? ""
+            let ticketCookieHeader =
+                postSPIContext.isLoggedIn ? postSPIContext.cookieHeader : postSPIContext.anonymousCookieHeader
             let ticketCookies = await fetchWebTicket(csrf: csrf, now: now, cookieHeader: ticketCookieHeader)
             if !ticketCookies.isEmpty {
+                ticketOK = true
                 await sessionStore.mergeResponseCookies(ticketCookies, forAccountMID: mid)
                 cookies = sessionStore.threadSafeCookieSnapshot(forAccountMID: mid)
             }
         }
 
+        var wuzhiAttempted = false
+        var wuzhiOK = false
         let finalBuvid3 = cookies["buvid3"] ?? ""
         let activationKey = "\(mid ?? "anon")|\(finalBuvid3)"
         let alreadyActivated = await state.isRiskControlActivated(for: activationKey)
         if force || !alreadyActivated {
+            wuzhiAttempted = true
             if await activateBuvidWithExClimbWuzhi() {
+                wuzhiOK = true
                 await state.markRiskControlActivated(for: activationKey)
             }
         }
+        Self.riskLogger.notice(
+            "bootstrap force=\(force, privacy: .public) spiAttempted=\(spiAttempted, privacy: .public) spiOK=\(spiOK, privacy: .public) ticketAttempted=\(ticketAttempted, privacy: .public) ticketOK=\(ticketOK, privacy: .public) wuzhiAttempted=\(wuzhiAttempted, privacy: .public) wuzhiOK=\(wuzhiOK, privacy: .public) hasBuvid3=\(SessionStore.isStandardBuvid3(cookies["buvid3"] ?? ""), privacy: .public) hasBuvid4=\(cookies["buvid4"]?.trimmedNil != nil, privacy: .public) hasBNut=\(cookies["b_nut"]?.trimmedNil != nil, privacy: .public) hasTicket=\(cookies["bili_ticket"]?.trimmedNil != nil, privacy: .public) hasUUID=\(cookies["_uuid"]?.trimmedNil != nil, privacy: .public) hasBLSID=\(cookies["b_lsid"]?.trimmedNil != nil, privacy: .public)"
+        )
     }
 
     static func needsWebTicketRefresh(cookies: [String: String], now: Date) -> Bool {

@@ -98,6 +98,20 @@ final class RiskControlAndCookieWritebackTests: XCTestCase {
         XCTAssertFalse(BiliRiskControlIdentity.isValidAppBuvid(buvid.lowercased()))
     }
 
+    func testGenerateWebUUIDAndBLSIDMatchExpectedFormats() {
+        let now = Date(timeIntervalSince1970: 1_700_000_123.456)
+        let bytes = Array(UInt8(0)...UInt8(15))
+        let webUUID = BiliRiskControlIdentity.generateWebUUID(now: now, randomBytes: bytes)
+        XCTAssertTrue(BiliRiskControlIdentity.isValidWebUUID(webUUID), "Unexpected _uuid: \(webUUID)")
+        XCTAssertTrue(webUUID.hasSuffix("23456infoc"))
+        XCTAssertFalse(BiliRiskControlIdentity.isValidWebUUID("not-a-uuid"))
+
+        let bLSID = BiliRiskControlIdentity.generateBLSID(now: now, randomHex: "deadbeef")
+        XCTAssertTrue(BiliRiskControlIdentity.isValidBLSID(bLSID), "Unexpected b_lsid: \(bLSID)")
+        XCTAssertEqual(bLSID, "DEADBEEF_\(String(Int64(now.timeIntervalSince1970 * 1000), radix: 16, uppercase: true))")
+        XCTAssertFalse(BiliRiskControlIdentity.isValidBLSID("bad"))
+    }
+
     func testStableFingerprintHexAndAppHeadersPopulateAuroraEidAndMid() {
         let fp = BiliRiskControlIdentity.stableFingerprintHex(seed: "ABCDE", length: 64)
         XCTAssertEqual(fp.count, 64)
@@ -130,10 +144,12 @@ final class RiskControlAndCookieWritebackTests: XCTestCase {
         let officialBuvid4 = "BUVID4-OFFICIAL-TOKEN"
         let expiresBase = Int64(Date().timeIntervalSince1970)
         let counters = RiskControlRequestCounters()
+        let recordedRequests = OSAllocatedUnfairLock(initialState: [URLRequest]())
 
         let session = makeSession { request in
             let path = request.url?.path ?? ""
             counters.record(path)
+            recordedRequests.withLock { $0.append(request) }
             if path == "/x/frontend/finger/spi" {
                 Thread.sleep(forTimeInterval: 0.05)
                 let body = """
@@ -178,12 +194,31 @@ final class RiskControlAndCookieWritebackTests: XCTestCase {
         XCTAssertEqual(counters.count(for: "/bapis/bilibili.api.ticket.v1.Ticket/GenWebTicket"), 1)
         XCTAssertEqual(counters.count(for: "/x/internal/gaia-gateway/ExClimbWuzhi"), 1)
 
+        // Verify GenWebTicket sends parameters in URL query with empty POST body and refreshed SPI cookies.
+        let ticketRequest = try XCTUnwrap(
+            recordedRequests.withLock { $0.first { $0.url?.path == "/bapis/bilibili.api.ticket.v1.Ticket/GenWebTicket" } })
+        XCTAssertEqual(ticketRequest.httpMethod, "POST")
+        XCTAssertTrue((ticketRequest.httpBody ?? Data()).isEmpty, "GenWebTicket POST body must be empty")
+        let ticketURL = try XCTUnwrap(ticketRequest.url)
+        let ticketQueryItems = URLComponents(url: ticketURL, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let ticketQuery = Dictionary(uniqueKeysWithValues: ticketQueryItems.map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(ticketQuery["key_id"], "ec02")
+        XCTAssertEqual(ticketQuery["hexsign"]?.count, 64)
+        XCTAssertFalse((ticketQuery["context[ts]"] ?? "").isEmpty)
+        XCTAssertEqual(ticketQuery["csrf"], "csrf-1001")
+        let ticketCookieHeader = ticketRequest.value(forHTTPHeaderField: "Cookie") ?? ""
+        XCTAssertTrue(ticketCookieHeader.contains("buvid3=\(officialBuvid3)"))
+        XCTAssertTrue(ticketCookieHeader.contains("buvid4=\(officialBuvid4)"))
+        XCTAssertTrue(ticketCookieHeader.contains("b_nut=1700000123"))
+
         let snapshot = store.threadSafeCookieSnapshot(forAccountMID: "1001")
         XCTAssertEqual(snapshot["buvid3"], officialBuvid3)
         XCTAssertEqual(snapshot["buvid4"], officialBuvid4)
         XCTAssertEqual(snapshot["b_nut"], "1700000123")
         XCTAssertEqual(snapshot["bili_ticket"], "ticket-xyz")
         XCTAssertEqual(snapshot["bili_ticket_expires"], String(expiresBase + 259_200))
+        XCTAssertTrue(BiliRiskControlIdentity.isValidWebUUID(snapshot["_uuid"] ?? ""))
+        XCTAssertTrue(BiliRiskControlIdentity.isValidBLSID(snapshot["b_lsid"] ?? ""))
         XCTAssertEqual(store.playbackCredentialVersion, versionBefore, "Must not bump playbackCredentialVersion")
 
         // Write guard should now be a zero-request fast path.

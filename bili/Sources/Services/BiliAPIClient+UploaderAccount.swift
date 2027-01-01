@@ -811,7 +811,7 @@ extension BiliAPIClient {
         guard !data.isEmpty else { throw BiliAPIError.emptyData }
         return try await Self.decode(data, priority: URLSessionTask.highPriority)
     }
-    private static func appPassportLoginHeaders(buvid: String, profile: BiliAppSigner.Profile) -> [String: String] {
+    static func appPassportLoginHeaders(buvid: String, profile: BiliAppSigner.Profile) -> [String: String] {
         [
             "buvid": buvid,
             "env": "prod",
@@ -823,7 +823,19 @@ extension BiliAPIClient {
             "bili-http-engine": "cronet",
         ]
     }
-    private static func appLoginBuvid() -> String {
+    static func appSignedHeaders(buvid: String, profile: BiliAppSigner.Profile, mid: String? = nil) -> [String: String] {
+        var headers = appPassportLoginHeaders(buvid: buvid, profile: profile)
+        headers["x-bili-aurora-zone"] = "sh001"
+        if let trimmedMID = mid?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !trimmedMID.isEmpty, trimmedMID != "0"
+        {
+            headers["x-bili-mid"] = trimmedMID
+            let eid = BiliRiskControlIdentity.auroraEid(for: trimmedMID)
+            if !eid.isEmpty { headers["x-bili-aurora-eid"] = eid }
+        }
+        return headers
+    }
+    static func appLoginBuvid() -> String {
         let key = "BiliAppLoginBuvid"
         if let existing = UserDefaults.standard.string(forKey: key), BiliRiskControlIdentity.isValidAppBuvid(existing) {
             return existing

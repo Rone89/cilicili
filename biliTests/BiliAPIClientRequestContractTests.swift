@@ -2024,6 +2024,11 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
             XCTAssertEqual(request.value(forHTTPHeaderField: "Referer"), "https://t.bilibili.com/")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Origin"), "https://t.bilibili.com")
             XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), BiliAPIClient.webUserAgent)
+            XCTAssertNil(request.value(forHTTPHeaderField: "env"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "app-key"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "x-bili-aurora-zone"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "x-bili-mid"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "x-bili-aurora-eid"))
             XCTAssertEqual(
                 request.value(forHTTPHeaderField: "Content-Type"), "application/x-www-form-urlencoded; charset=UTF-8")
         }
@@ -2086,7 +2091,72 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
             XCTAssertEqual(request.value(forHTTPHeaderField: "Referer"), item.referer)
             XCTAssertEqual(request.value(forHTTPHeaderField: "Origin"), item.origin)
             XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), BiliAPIClient.webUserAgent)
+            if item.path == "/x/v2/reply/add" {
+                XCTAssertNil(request.value(forHTTPHeaderField: "env"))
+                XCTAssertNil(request.value(forHTTPHeaderField: "app-key"))
+                XCTAssertNil(request.value(forHTTPHeaderField: "x-bili-aurora-zone"))
+                XCTAssertNil(request.value(forHTTPHeaderField: "x-bili-mid"))
+                XCTAssertNil(request.value(forHTTPHeaderField: "x-bili-aurora-eid"))
+            }
         }
+    }
+    @MainActor func testDynamicCommentAddUsesSignedAppChannelWhenAccessKeyIsPresent() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+        let recorder = RequestContractRecorder()
+        let requestExpectation = expectation(description: "app comment request captured")
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            requestExpectation.fulfill()
+            return Self.response(for: request, body: #"{"code":0,"data":{}}"#)
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let api = try makeAPI(
+            cookieHeader: "SESSDATA=session-value; bili_jct=csrf-value; DedeUserID=209513198",
+            accessKey: "app-access-key")
+        _ = try await api.addDynamicComment(
+            oid: "1706703200", type: 1, message: "App通道评论", root: 11, parent: 22,
+            referer: "https://www.bilibili.com/video/BV11T421z7e7/")
+        await fulfillment(of: [requestExpectation], timeout: 2)
+        let request = try XCTUnwrap(recorder.requests.first)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.host, "api.bilibili.com")
+        XCTAssertEqual(request.url?.path, "/x/v2/reply/add")
+        XCTAssertEqual(
+            request.value(forHTTPHeaderField: "Content-Type"), "application/x-www-form-urlencoded; charset=utf-8")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), BiliAppSigner.Profile.androidHD.userAgent)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "env"), "prod")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "app-key"), BiliAppSigner.Profile.androidHD.mobiApp)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-bili-aurora-zone"), "sh001")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-bili-mid"), "209513198")
+        XCTAssertEqual(
+            request.value(forHTTPHeaderField: "x-bili-aurora-eid"),
+            BiliRiskControlIdentity.auroraEid(for: "209513198"))
+        XCTAssertEqual(request.value(forHTTPHeaderField: "bili-http-engine"), "cronet")
+        XCTAssertNotNil(request.value(forHTTPHeaderField: "x-bili-trace-id"))
+        let buvid = try XCTUnwrap(request.value(forHTTPHeaderField: "buvid"))
+        XCTAssertTrue(BiliRiskControlIdentity.isValidAppBuvid(buvid), "unexpected buvid=\(buvid)")
+        XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+        XCTAssertNil(request.value(forHTTPHeaderField: "Referer"))
+        XCTAssertNil(request.value(forHTTPHeaderField: "Origin"))
+        let form = formValues(in: request)
+        XCTAssertEqual(form["access_key"], "app-access-key")
+        XCTAssertEqual(form["oid"], "1706703200")
+        XCTAssertEqual(form["type"], "1")
+        XCTAssertEqual(form["message"], "App通道评论")
+        XCTAssertEqual(form["plat"], "2")
+        XCTAssertEqual(form["root"], "11")
+        XCTAssertEqual(form["parent"], "22")
+        XCTAssertEqual(form["build"], BiliAppSigner.Profile.androidHD.build)
+        XCTAssertEqual(form["mobi_app"], BiliAppSigner.Profile.androidHD.mobiApp)
+        XCTAssertEqual(form["platform"], BiliAppSigner.Profile.androidHD.platform)
+        XCTAssertEqual(form["channel"], BiliAppSigner.Profile.androidHD.channel)
+        XCTAssertEqual(form["c_locale"], "zh_CN")
+        XCTAssertEqual(form["s_locale"], "zh_CN")
+        XCTAssertEqual(form["statistics"], BiliAppSigner.Profile.androidHD.statistics)
+        XCTAssertEqual(form["appkey"], BiliAppSigner.Profile.androidHD.appKey)
+        XCTAssertNotNil(form["ts"])
+        XCTAssertNotNil(form["sign"])
+        XCTAssertNil(form["csrf"])
     }
     @MainActor func testDynamicCommentAddReturnsDecodedReplyForOptimisticInsertion() async throws {
         await BiliAPIResponseMemoryCache.shared.clear()
