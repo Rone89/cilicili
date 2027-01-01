@@ -154,23 +154,35 @@ final class AppleHIGPartTwoNavigationAndGlassTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(200))
 
         let tabs = tabBarController.tabs
-        XCTAssertEqual(tabs.count, 3)
+        if !tabs.isEmpty {
+            XCTAssertEqual(tabs.count, 3)
 
-        // Verify UIKit UITabBar keeps distinct outline image and filled selectedImage without auto-filling unselected tabs.
-        let homeUnselected = try XCTUnwrap(tabs[0].image)
-        let dynamicUnselected = try XCTUnwrap(tabs[1].image)
-        let mineUnselected = try XCTUnwrap(tabs[2].image)
-        XCTAssertFalse(homeUnselected.isSymbolImage)
-        XCTAssertFalse(dynamicUnselected.isSymbolImage)
-        XCTAssertFalse(mineUnselected.isSymbolImage)
-        #if compiler(>=6.4)
-            let homeSelected = try XCTUnwrap(tabs[0].selectedImage)
-            let dynamicSelected = try XCTUnwrap(tabs[1].selectedImage)
-            let mineSelected = try XCTUnwrap(tabs[2].selectedImage)
-            XCTAssertGreaterThan(try opaquePixelCount(of: homeSelected), try opaquePixelCount(of: homeUnselected))
-            XCTAssertGreaterThan(try opaquePixelCount(of: dynamicSelected), try opaquePixelCount(of: dynamicUnselected))
-            XCTAssertGreaterThan(try opaquePixelCount(of: mineSelected), try opaquePixelCount(of: mineUnselected))
-        #endif
+            // Verify UIKit UITabBar keeps distinct outline image and filled selectedImage without auto-filling unselected tabs.
+            let homeUnselected = try XCTUnwrap(tabs[0].image)
+            let dynamicUnselected = try XCTUnwrap(tabs[1].image)
+            let mineUnselected = try XCTUnwrap(tabs[2].image)
+            XCTAssertFalse(homeUnselected.isSymbolImage)
+            XCTAssertFalse(dynamicUnselected.isSymbolImage)
+            XCTAssertFalse(mineUnselected.isSymbolImage)
+            #if compiler(>=6.4)
+                let homeSelected = try XCTUnwrap(tabs[0].selectedImage)
+                let dynamicSelected = try XCTUnwrap(tabs[1].selectedImage)
+                let mineSelected = try XCTUnwrap(tabs[2].selectedImage)
+                XCTAssertGreaterThan(try opaquePixelCount(of: homeSelected), try opaquePixelCount(of: homeUnselected))
+                XCTAssertGreaterThan(
+                    try opaquePixelCount(of: dynamicSelected), try opaquePixelCount(of: dynamicUnselected))
+                XCTAssertGreaterThan(try opaquePixelCount(of: mineSelected), try opaquePixelCount(of: mineUnselected))
+            #endif
+        } else {
+            let items = try XCTUnwrap(tabBarController.tabBar.items)
+            XCTAssertEqual(items.count, 3)
+            for idx in 0..<3 {
+                let unselected = try XCTUnwrap(items[idx].image)
+                let selected = try XCTUnwrap(items[idx].selectedImage)
+                XCTAssertFalse(unselected.isSymbolImage)
+                XCTAssertGreaterThan(try opaquePixelCount(of: selected), try opaquePixelCount(of: unselected))
+            }
+        }
 
         if let items = tabBarController.tabBar.items, items.count >= 3 {
             let dynamicItemImg = try XCTUnwrap(items[1].image)
@@ -301,28 +313,53 @@ final class AppleHIGPartTwoNavigationAndGlassTests: XCTestCase {
         let tabBarController = try XCTUnwrap(findTabBarController(from: host))
         try await Task.sleep(for: .milliseconds(200))
 
-        func selectedTabImage(for uiTab: UITab, at idx: Int) -> UIImage? {
-            #if compiler(>=6.4)
-                return uiTab.selectedImage
-            #else
-                if let itemImage = uiTab.viewController?.tabBarItem.selectedImage { return itemImage }
-                if let items = tabBarController.tabBar.items, idx < items.count { return items[idx].selectedImage }
-                return nil
-            #endif
+        struct TabSlotSnapshot {
+            let title: String
+            let accessibilityLabel: String?
+            let image: UIImage?
+            let selectedImage: UIImage?
+        }
+        func currentTabSnapshots() -> [TabSlotSnapshot] {
+            if !tabBarController.tabs.isEmpty {
+                return tabBarController.tabs.enumerated().map { idx, uiTab in
+                    let selImg: UIImage?
+                    #if compiler(>=6.4)
+                        selImg = uiTab.selectedImage
+                    #else
+                        selImg =
+                            uiTab.viewController?.tabBarItem.selectedImage
+                            ?? (tabBarController.tabBar.items.flatMap { idx < $0.count ? $0[idx].selectedImage : nil })
+                    #endif
+                    return TabSlotSnapshot(
+                        title: uiTab.title,
+                        accessibilityLabel: uiTab.accessibilityLabel,
+                        image: uiTab.image,
+                        selectedImage: selImg)
+                }
+            }
+            let items = tabBarController.tabBar.items ?? tabBarController.viewControllers?.compactMap(\.tabBarItem) ?? []
+            return items.map { item in
+                TabSlotSnapshot(
+                    title: item.title ?? "",
+                    accessibilityLabel: item.accessibilityLabel,
+                    image: item.image,
+                    selectedImage: item.selectedImage)
+            }
         }
 
         // Icon-only default state: titles empty, accessibility labels preserved, enlarged 31x28 template bitmaps synced.
         XCTAssertEqual(AppTabBarIconRenderer.iconOnlySymbolPointSize, 25)
         XCTAssertEqual(AppTabBarIconRenderer.iconOnlyCanvasSize, CGSize(width: 31, height: 28))
-        XCTAssertEqual(tabBarController.tabs.count, 3)
+        let initialSnapshots = currentTabSnapshots()
+        XCTAssertEqual(initialSnapshots.count, 3)
         let expectedTitles = [AppTab.home.title, AppTab.dynamic.title, AppTab.mine.title]
-        for (idx, uiTab) in tabBarController.tabs.enumerated() {
-            XCTAssertEqual(uiTab.title, "", "Icon-only mode must hide visible title for tab \(idx)")
+        for (idx, slot) in initialSnapshots.enumerated() {
+            XCTAssertEqual(slot.title, "", "Icon-only mode must hide visible title for tab \(idx)")
             XCTAssertEqual(
-                uiTab.accessibilityLabel, expectedTitles[idx],
+                slot.accessibilityLabel, expectedTitles[idx],
                 "Icon-only mode must preserve VoiceOver accessibilityLabel for tab \(idx)")
-            let img = try XCTUnwrap(uiTab.image)
-            let selImg = try XCTUnwrap(selectedTabImage(for: uiTab, at: idx))
+            let img = try XCTUnwrap(slot.image)
+            let selImg = try XCTUnwrap(slot.selectedImage)
             XCTAssertFalse(img.isSymbolImage)
             XCTAssertFalse(selImg.isSymbolImage)
             XCTAssertTrue(img !== selImg)
@@ -334,23 +371,22 @@ final class AppleHIGPartTwoNavigationAndGlassTests: XCTestCase {
         driver.showsLabels = true
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertTrue(findTabBarController(from: host) === tabBarController)
-        for (idx, uiTab) in tabBarController.tabs.enumerated() {
-            XCTAssertEqual(uiTab.title, expectedTitles[idx])
-            XCTAssertEqual(uiTab.accessibilityLabel, expectedTitles[idx])
-            XCTAssertEqual(try XCTUnwrap(uiTab.image).size, AppTabBarIconRenderer.canvasSize)
-            XCTAssertEqual(try XCTUnwrap(selectedTabImage(for: uiTab, at: idx)).size, AppTabBarIconRenderer.canvasSize)
+        for (idx, slot) in currentTabSnapshots().enumerated() {
+            XCTAssertEqual(slot.title, expectedTitles[idx])
+            XCTAssertEqual(slot.accessibilityLabel, expectedTitles[idx])
+            XCTAssertEqual(try XCTUnwrap(slot.image).size, AppTabBarIconRenderer.canvasSize)
+            XCTAssertEqual(try XCTUnwrap(slot.selectedImage).size, AppTabBarIconRenderer.canvasSize)
         }
 
         // Toggle back OFF in-place: titles hidden again, accessibility labels preserved, icons enlarge back to 31x28.
         driver.showsLabels = false
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertTrue(findTabBarController(from: host) === tabBarController)
-        for (idx, uiTab) in tabBarController.tabs.enumerated() {
-            XCTAssertEqual(uiTab.title, "")
-            XCTAssertEqual(uiTab.accessibilityLabel, expectedTitles[idx])
-            XCTAssertEqual(try XCTUnwrap(uiTab.image).size, AppTabBarIconRenderer.iconOnlyCanvasSize)
-            XCTAssertEqual(
-                try XCTUnwrap(selectedTabImage(for: uiTab, at: idx)).size, AppTabBarIconRenderer.iconOnlyCanvasSize)
+        for (idx, slot) in currentTabSnapshots().enumerated() {
+            XCTAssertEqual(slot.title, "")
+            XCTAssertEqual(slot.accessibilityLabel, expectedTitles[idx])
+            XCTAssertEqual(try XCTUnwrap(slot.image).size, AppTabBarIconRenderer.iconOnlyCanvasSize)
+            XCTAssertEqual(try XCTUnwrap(slot.selectedImage).size, AppTabBarIconRenderer.iconOnlyCanvasSize)
         }
     }
 

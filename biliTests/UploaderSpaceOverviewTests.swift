@@ -131,6 +131,7 @@ final class UploaderSpaceOverviewTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         for oldValue in [false, true] {
+            defaults.removeObject(forKey: LibraryStore.coldLaunchMigrationVersionKey)
             defaults.set(oldValue, forKey: "cc.bili.experimental.personalSpaceEnhancement.v1")
             defaults.set(false, forKey: "cc.bili.appearance.followsSystemFontSize.v1")
             defaults.set("preserved", forKey: "unrelated.user.data")

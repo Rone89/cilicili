@@ -67,25 +67,38 @@ enum RootTabBarPlacementPolicy {
         guard !tabBar.isHidden, tabBar.alpha > 0.01 else { return }
 
         let searchTabs = tabBarController.tabs.compactMap { $0 as? UISearchTab }
-        guard !searchTabs.isEmpty else { return }
-
         var didMutateSearchState = false
         for searchTab in searchTabs where searchTab.isHidden {
             searchTab.isHidden = false
             didMutateSearchState = true
         }
 
-        let isSearchTabSelected = tabBarController.selectedTab is UISearchTab
-        if !isSearchTabSelected {
-            for searchTab in searchTabs {
-                if let rootVC = searchTab.viewController,
-                    let nav = findNavigationController(in: rootVC),
-                    let searchController = nav.topViewController?.navigationItem.searchController,
-                    searchController.isActive
-                {
-                    searchController.isActive = false
-                    didMutateSearchState = true
+        let isSearchTabSelected: Bool
+        if !searchTabs.isEmpty {
+            isSearchTabSelected = tabBarController.selectedTab is UISearchTab
+            if !isSearchTabSelected {
+                for searchTab in searchTabs {
+                    if let rootVC = searchTab.viewController,
+                        let nav = findNavigationController(in: rootVC),
+                        let searchController = nav.topViewController?.navigationItem.searchController,
+                        searchController.isActive
+                    {
+                        searchController.isActive = false
+                        didMutateSearchState = true
+                    }
                 }
+            }
+        } else {
+            let controllers = tabBarController.viewControllers ?? []
+            let selectedVC = tabBarController.selectedViewController
+            isSearchTabSelected = selectedVC != nil && selectedVC === controllers.last
+            if !isSearchTabSelected, let candidateSearchVC = controllers.last,
+                let nav = findNavigationController(in: candidateSearchVC),
+                let searchController = nav.topViewController?.navigationItem.searchController,
+                searchController.isActive
+            {
+                searchController.isActive = false
+                didMutateSearchState = true
             }
         }
 
@@ -108,12 +121,22 @@ enum RootTabBarPlacementPolicy {
                 || tabBar.superview.map { hasVisibleHostedSearchContainer(in: $0) } == true
         }
         if isSearchTabSelected {
-            let hasActiveSearchController = searchTabs.contains { searchTab in
-                guard let rootVC = searchTab.viewController,
-                    let nav = findNavigationController(in: rootVC),
-                    let searchController = nav.topViewController?.navigationItem.searchController
-                else { return false }
-                return searchController.isActive
+            let hasActiveSearchController: Bool
+            if !searchTabs.isEmpty {
+                hasActiveSearchController = searchTabs.contains { searchTab in
+                    guard let rootVC = searchTab.viewController,
+                        let nav = findNavigationController(in: rootVC),
+                        let searchController = nav.topViewController?.navigationItem.searchController
+                    else { return false }
+                    return searchController.isActive
+                }
+            } else if let selectedVC = tabBarController.selectedViewController,
+                let nav = findNavigationController(in: selectedVC),
+                let searchController = nav.topViewController?.navigationItem.searchController
+            {
+                hasActiveSearchController = searchController.isActive
+            } else {
+                hasActiveSearchController = false
             }
             if hasVisibleHostedSearch || hasActiveSearchController {
                 return
@@ -628,46 +651,81 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
             let nonSearchTabs = displayedTabs.filter { $0 != .search }
             let effectiveShowsLabels = showsTabBarLabels ?? true
             var nonSearchIndex = 0
-            for (tabIndex, uiTab) in tabBarController.tabs.enumerated() {
-                if uiTab is UISearchTab { continue }
-                let matchedByText = AppTab.allCases.first {
-                    $0 != .search && ($0.title == uiTab.title || $0.title == uiTab.accessibilityLabel)
+            if !tabBarController.tabs.isEmpty {
+                for (tabIndex, uiTab) in tabBarController.tabs.enumerated() {
+                    if uiTab is UISearchTab { continue }
+                    let matchedByText = AppTab.allCases.first {
+                        $0 != .search && ($0.title == uiTab.title || $0.title == uiTab.accessibilityLabel)
+                    }
+                    let positionalTab = nonSearchIndex < nonSearchTabs.count ? nonSearchTabs[nonSearchIndex] : nil
+                    nonSearchIndex += 1
+                    guard let appTab = matchedByText ?? positionalTab else {
+                        continue
+                    }
+                    if uiTab.accessibilityLabel != appTab.title {
+                        uiTab.accessibilityLabel = appTab.title
+                    }
+                    if let showsTabBarLabels {
+                        let targetTitle = showsTabBarLabels ? appTab.title : ""
+                        if uiTab.title != targetTitle {
+                            uiTab.title = targetTitle
+                        }
+                    }
+                    let unselected = appTab.tabBarIconImage(isSelected: false, showsLabel: effectiveShowsLabels)
+                    let selected = appTab.tabBarIconImage(isSelected: true, showsLabel: effectiveShowsLabels)
+                    if uiTab.image !== unselected {
+                        uiTab.image = unselected
+                    }
+                    #if compiler(>=6.4)
+                        _ = tabIndex
+                        if uiTab.selectedImage !== selected {
+                            uiTab.selectedImage = selected
+                        }
+                    #else
+                        if let tabBarItem = uiTab.viewController?.tabBarItem, tabBarItem.selectedImage !== selected {
+                            tabBarItem.selectedImage = selected
+                        }
+                        if let items = tabBar.items, tabIndex < items.count, items[tabIndex].selectedImage !== selected {
+                            items[tabIndex].selectedImage = selected
+                        }
+                        let setSelectedImageSelector = NSSelectorFromString("setSelectedImage:")
+                        if uiTab.responds(to: setSelectedImageSelector) {
+                            _ = uiTab.perform(setSelectedImageSelector, with: selected)
+                        }
+                    #endif
                 }
-                let positionalTab = nonSearchIndex < nonSearchTabs.count ? nonSearchTabs[nonSearchIndex] : nil
-                nonSearchIndex += 1
-                guard let appTab = matchedByText ?? positionalTab else {
-                    continue
-                }
-                if uiTab.accessibilityLabel != appTab.title {
-                    uiTab.accessibilityLabel = appTab.title
-                }
-                if let showsTabBarLabels {
-                    let targetTitle = showsTabBarLabels ? appTab.title : ""
-                    if uiTab.title != targetTitle {
-                        uiTab.title = targetTitle
+            } else {
+                // On iOS 26.5, SwiftUI TabView(.tabBarOnly) populates `viewControllers` / `tabBar.items`
+                // while leaving `UITabBarController.tabs` empty.
+                let items = tabBar.items ?? tabBarController.viewControllers?.compactMap(\.tabBarItem) ?? []
+                let hasTrailingSearchSlot = displayedTabs.contains(.search) && items.count > nonSearchTabs.count
+                let syncCount = hasTrailingSearchSlot ? max(0, items.count - 1) : items.count
+                for idx in 0..<syncCount {
+                    let item = items[idx]
+                    let matchedByText = AppTab.allCases.first {
+                        $0 != .search && ($0.title == item.title || $0.title == item.accessibilityLabel)
+                    }
+                    let positionalTab = nonSearchIndex < nonSearchTabs.count ? nonSearchTabs[nonSearchIndex] : nil
+                    nonSearchIndex += 1
+                    guard let appTab = matchedByText ?? positionalTab else { continue }
+                    if item.accessibilityLabel != appTab.title {
+                        item.accessibilityLabel = appTab.title
+                    }
+                    if let showsTabBarLabels {
+                        let targetTitle = showsTabBarLabels ? appTab.title : ""
+                        if item.title != targetTitle {
+                            item.title = targetTitle
+                        }
+                    }
+                    let unselected = appTab.tabBarIconImage(isSelected: false, showsLabel: effectiveShowsLabels)
+                    let selected = appTab.tabBarIconImage(isSelected: true, showsLabel: effectiveShowsLabels)
+                    if item.image !== unselected {
+                        item.image = unselected
+                    }
+                    if item.selectedImage !== selected {
+                        item.selectedImage = selected
                     }
                 }
-                let unselected = appTab.tabBarIconImage(isSelected: false, showsLabel: effectiveShowsLabels)
-                let selected = appTab.tabBarIconImage(isSelected: true, showsLabel: effectiveShowsLabels)
-                if uiTab.image !== unselected {
-                    uiTab.image = unselected
-                }
-                #if compiler(>=6.4)
-                    if uiTab.selectedImage !== selected {
-                        uiTab.selectedImage = selected
-                    }
-                #else
-                    if let tabBarItem = uiTab.viewController?.tabBarItem, tabBarItem.selectedImage !== selected {
-                        tabBarItem.selectedImage = selected
-                    }
-                    if let items = tabBar.items, tabIndex < items.count, items[tabIndex].selectedImage !== selected {
-                        items[tabIndex].selectedImage = selected
-                    }
-                    let setSelectedImageSelector = NSSelectorFromString("setSelectedImage:")
-                    if uiTab.responds(to: setSelectedImageSelector) {
-                        _ = uiTab.perform(setSelectedImageSelector, with: selected)
-                    }
-                #endif
             }
             if tabBar.overrideUserInterfaceStyle != targetStyle {
                 UIView.performWithoutAnimation {

@@ -211,9 +211,9 @@ final class SheetAppearanceAndTitleWrapTests: XCTestCase {
             "实际渲染首行最右可见像素应至少到达 385pt（实际：\(paintedLine1MaxX)pt）"
         )
 
-        // 415pt 下应进一步排到「试」，不因 1 字尾行把整词推下
+        // 422pt 下应进一步排到「试」，不因 1 字尾行把整词推下（兼容 iOS 26/27 PingFang 字宽微差）
         XCTAssertEqual(
-            reportedView.renderedLines(fittingWidth: 415),
+            reportedView.renderedLines(fittingWidth: 422),
             ["麻枝准《AIR》神尾 观铃角色曲「夏影」百万级录音棚试", "听"]
         )
 

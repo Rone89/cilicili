@@ -159,6 +159,7 @@ import XCTest
         defer { window.isHidden = true }
 
         let scrollView = DraggingStubScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.contentSize = CGSize(width: 390, height: 2000)
         hostController.view.addSubview(scrollView)
         hostController.view.layoutIfNeeded()

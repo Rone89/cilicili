@@ -276,8 +276,8 @@ import XCTest
         let referenceSHA = sha.map { String(format: "%02x", $0) }.joined()
         XCTAssertEqual(BiliFormatters.lowercaseHex(sha), referenceSHA)
 
-        XCTAssertEqual(BiliAPIClient.stableHexToken(seed: "", length: 16), "0123456789abcdef")
-        XCTAssertEqual(BiliAPIClient.stableHexToken(seed: "AB", length: 8), "41424142")
-        XCTAssertEqual(BiliAPIClient.stableHexToken(seed: "0123456789abcdef", length: 10), "3031323334")
+        XCTAssertEqual(BiliAPIClient.stableHexToken(seed: "", length: 16), "e3b0c44298fc1c14")
+        XCTAssertEqual(BiliAPIClient.stableHexToken(seed: "AB", length: 8), "38164fbd")
+        XCTAssertEqual(BiliAPIClient.stableHexToken(seed: "0123456789abcdef", length: 10), "9f9f5111f7")
     }
 }

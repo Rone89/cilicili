@@ -508,7 +508,7 @@ extension AVPlayerHLSBridgeEngine {
                 publishPlaybackState(.buffering)
                 scheduleTerminalStallWatchdog(reason: "timeControl-waiting")
             }
-        case .playing: guard player.rate > 0 else { return }
+        case .playing: guard player.timeControlStatus == .playing, player.rate > 0 else { return }
             hasObservedActivePlaybackForCurrentIntent = true
             cancelTerminalStallWatchdog()
             updatePlaybackIntent(true)

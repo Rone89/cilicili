@@ -310,11 +310,9 @@ final class HLSBridgePlaylistRenderingTests: XCTestCase {
         XCTAssertEqual(rendered.masterPlaylistURL.absoluteString, "http://127.0.0.1:49152/master.m3u8")
         XCTAssertEqual(
             Set(rendered.routes.keys),
-            Set([
-                "/master.m3u8", "/video.m3u8", "/audio.m3u8", "/media/video/init.mp4", "/media/video/segment-0.m4s",
-                "/media/video/segment-1.m4s", "/media/audio/init.mp4", "/media/audio/segment-0.m4s",
-                "/media/audio/segment-1.m4s",
-            ]))
+            Set(["/master.m3u8", "/video.m3u8", "/audio.m3u8", "/media/video/init.mp4", "/media/audio/init.mp4"]))
+        XCTAssertEqual(Set(rendered.dynamicSegmentTracks.keys), Set(["video", "audio"]))
+        XCTAssertEqual(rendered.totalRouteCount, 9)
         let master = try dataRouteString("/master.m3u8", in: rendered.routes)
         XCTAssertEqual(master.contentType, "application/vnd.apple.mpegurl")
         XCTAssertTrue(
@@ -337,13 +335,13 @@ final class HLSBridgePlaylistRenderingTests: XCTestCase {
         XCTAssertTrue(audio.playlist.contains("#EXT-X-MAP:URI=\"http://127.0.0.1:49152/media/audio/init.mp4\""))
         XCTAssertTrue(audio.playlist.contains("#EXTINF:1.000000,\nhttp://127.0.0.1:49152/media/audio/segment-0.m4s"))
         try assertRemoteRoute(
-            "/media/video/init.mp4", in: rendered.routes, url: videoURL, fallbackURLs: [videoBackupURL],
+            "/media/video/init.mp4", in: rendered, url: videoURL, fallbackURLs: [videoBackupURL],
             range: HTTPByteRange(start: 0, endInclusive: 999), contentType: "video/mp4")
         try assertRemoteRoute(
-            "/media/video/segment-1.m4s", in: rendered.routes, url: videoURL, fallbackURLs: [videoBackupURL],
+            "/media/video/segment-1.m4s", in: rendered, url: videoURL, fallbackURLs: [videoBackupURL],
             range: HTTPByteRange(start: 2_000, endInclusive: 3_999), contentType: "video/mp4")
         try assertRemoteRoute(
-            "/media/audio/segment-0.m4s", in: rendered.routes, url: audioURL, fallbackURLs: [],
+            "/media/audio/segment-0.m4s", in: rendered, url: audioURL, fallbackURLs: [],
             range: HTTPByteRange(start: 300, endInclusive: 699), contentType: "audio/mp4")
     }
     @MainActor func testRendersDolbyVisionCompatibleBaseLayerPlaylist() throws {
@@ -388,7 +386,7 @@ final class HLSBridgePlaylistRenderingTests: XCTestCase {
         let video = try dataRouteString("/video.m3u8", in: rendered.routes)
         XCTAssertTrue(video.playlist.contains("#EXT-X-MAP:URI=\"http://127.0.0.1:50123/media/video/init.mp4\""))
         try assertRemoteRoute(
-            "/media/video/segment-0.m4s", in: rendered.routes, url: videoURL, fallbackURLs: [],
+            "/media/video/segment-0.m4s", in: rendered, url: videoURL, fallbackURLs: [],
             range: HTTPByteRange(start: 1_000, endInclusive: 1_999), contentType: "video/mp4")
     }
     @MainActor func testRendersAudioOnlyPlaylistWithoutVideoRoutes() throws {
@@ -407,7 +405,9 @@ final class HLSBridgePlaylistRenderingTests: XCTestCase {
         let rendered = LocalHLSBridge.renderAudioOnlyPlaylists(rendition: rendition, baseURL: baseURL)
         XCTAssertEqual(
             Set(rendered.routes.keys),
-            Set(["/master.m3u8", "/audio.m3u8", "/media/audio/init.mp4", "/media/audio/segment-0.m4s"]))
+            Set(["/master.m3u8", "/audio.m3u8", "/media/audio/init.mp4"]))
+        XCTAssertEqual(Set(rendered.dynamicSegmentTracks.keys), Set(["audio"]))
+        XCTAssertEqual(rendered.totalRouteCount, 4)
         XCTAssertFalse(rendered.routes.keys.contains(where: { $0.contains("video") }))
         let master = try dataRouteString("/master.m3u8", in: rendered.routes)
         XCTAssertTrue(master.playlist.contains("CODECS=\"mp4a.40.2\""))
@@ -416,7 +416,7 @@ final class HLSBridgePlaylistRenderingTests: XCTestCase {
         let audio = try dataRouteString("/audio.m3u8", in: rendered.routes)
         XCTAssertTrue(audio.playlist.contains("/media/audio/init.mp4"))
         try assertRemoteRoute(
-            "/media/audio/segment-0.m4s", in: rendered.routes, url: audioURL, fallbackURLs: [],
+            "/media/audio/segment-0.m4s", in: rendered, url: audioURL, fallbackURLs: [],
             range: HTTPByteRange(start: 300, endInclusive: 699), contentType: "audio/mp4")
     }
     private func dataRouteString(
@@ -433,10 +433,20 @@ final class HLSBridgePlaylistRenderingTests: XCTestCase {
         return (playlist, contentType)
     }
     private func assertRemoteRoute(
-        _ path: String, in routes: [String: HLSProxyRoute], url: URL, fallbackURLs: [URL], range: HTTPByteRange,
+        _ path: String, in rendered: HLSBridgeRenderedPlaylists, url: URL, fallbackURLs: [URL], range: HTTPByteRange,
         contentType: String, file: StaticString = #filePath, line: UInt = #line
     ) throws {
-        guard let route = routes[path] else {
+        let resolvedRoute: HLSProxyRoute? =
+            if let staticRoute = rendered.routes[path] {
+                staticRoute
+            } else if let parsed = HLSDynamicSegmentRouteParser.parse(path),
+                let track = rendered.dynamicSegmentTracks[parsed.trackPrefix]
+            {
+                track.route(forSegmentIndex: parsed.segmentIndex)
+            } else {
+                nil
+            }
+        guard let route = resolvedRoute else {
             XCTFail("Missing route \(path)", file: file, line: line)
             throw TestFailure.missingRoute
         }

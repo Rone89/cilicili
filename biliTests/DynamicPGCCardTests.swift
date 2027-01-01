@@ -11,6 +11,7 @@ import XCTest
         store.setFollowsSystemFontSize(false)
         let item = try decode(pgc: #"{"title":"第1集","epid":101}"#)
         for legacyValue in [false, true] {
+            defaults.removeObject(forKey: LibraryStore.coldLaunchMigrationVersionKey)
             defaults.set(legacyValue, forKey: "cc.bili.dynamic.pgcCardExperimentEnabled.v1")
             let restored = LibraryStore(userDefaults: defaults)
             XCTAssertNil(defaults.object(forKey: "cc.bili.dynamic.pgcCardExperimentEnabled.v1"))

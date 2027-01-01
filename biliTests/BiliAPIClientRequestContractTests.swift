@@ -6356,7 +6356,8 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
     }
 
     @MainActor func testSessionStorePrecomputedSnapshotsMatchMainActorResolution() throws {
-        let store = SessionStore(keychain: KeychainStore(service: "SessionStorePrecomputedTests.\(UUID().uuidString)"))
+        let store = SessionStore(
+            keychain: KeychainStore.inMemory(service: "SessionStorePrecomputedTests.\(UUID().uuidString)"))
         func assertSnapshotsConsistent() {
             for multiAccount in [false, true] {
                 for purpose in BiliAccountPurpose.allCases {

@@ -2357,6 +2357,7 @@ import XCTest
             rotationCoordinator: coordinator, initialContentTab: .detail)
         let overlay = VideoDetailSplitColumnOverlayController()
         containerModel.bindSplitColumnOverlay(overlay)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         containerModel.updatePlaybackActivityForTesting(true)
         XCTAssertTrue(containerModel.isInteractiveScrollCollapseActive)
 

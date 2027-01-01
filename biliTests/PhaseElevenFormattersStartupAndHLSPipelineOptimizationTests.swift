@@ -102,13 +102,13 @@ import XCTest
             withUnsafeBytes(of: &be) { data.append(contentsOf: $0) }
         }
 
-        // Leading dummy 16-byte "free" box followed by v0 "sidx" box with 3 entries (middle one is subsegment).
+        // Leading dummy 16-byte "free" box followed by v0 "sidx" box with 2 media entries.
         var payload = Data()
         appendBE32(16, to: &payload)
         payload.append(contentsOf: "free".utf8)
         payload.append(Data(repeating: 0, count: 8))
 
-        let sidxV0Size: UInt32 = 12 + 8 + 8 + 4 + 3 * 12  // 68 bytes
+        let sidxV0Size: UInt32 = 12 + 8 + 8 + 4 + 2 * 12  // 56 bytes
         appendBE32(sidxV0Size, to: &payload)
         payload.append(contentsOf: "sidx".utf8)
         payload.append(contentsOf: [0, 0, 0, 0])  // version 0 + flags
@@ -117,30 +117,43 @@ import XCTest
         appendBE32(2000, to: &payload)  // earliest_presentation_time = 2.0s
         appendBE32(100, to: &payload)  // first_offset = 100
         appendBE16(0, to: &payload)  // reserved
-        appendBE16(3, to: &payload)  // reference_count = 3
+        appendBE16(2, to: &payload)  // reference_count = 2
         // Entry 0: media, size 500, duration 3000 (3.0s)
         appendBE32(500, to: &payload)
         appendBE32(3000, to: &payload)
         appendBE32(0, to: &payload)
-        // Entry 1: subsegment (top bit set) -> skipped
-        appendBE32(0x8000_0000 | 250, to: &payload)
-        appendBE32(1000, to: &payload)
-        appendBE32(0, to: &payload)
-        // Entry 2: media, size 700, duration 4000 (4.0s)
+        // Entry 1: media, size 700, duration 4000 (4.0s)
         appendBE32(700, to: &payload)
         appendBE32(4000, to: &payload)
         appendBE32(0, to: &payload)
 
         let refs = try SIDXParser.parseReferences(from: payload, sidxStartOffset: 1000)
         XCTAssertEqual(refs.count, 2)
-        XCTAssertEqual(refs[0].range, HTTPByteRange(start: 1168, endInclusive: 1667))
+        XCTAssertEqual(refs[0].range, HTTPByteRange(start: 1172, endInclusive: 1671))
         XCTAssertEqual(refs[0].duration, 3.0, accuracy: 0.0001)
         XCTAssertEqual(refs[0].startTime, 2.0, accuracy: 0.0001)
         XCTAssertEqual(refs[0].startTimeTicks, 2000)
-        XCTAssertEqual(refs[1].range, HTTPByteRange(start: 1668, endInclusive: 2367))
+        XCTAssertEqual(refs[1].range, HTTPByteRange(start: 1672, endInclusive: 2371))
         XCTAssertEqual(refs[1].duration, 4.0, accuracy: 0.0001)
         XCTAssertEqual(refs[1].startTime, 5.0, accuracy: 0.0001)
         XCTAssertEqual(refs[1].startTimeTicks, 5000)
+
+        // Subsegment entries (top bit set) are rejected as unsupportedMedia.
+        var subsegmentPayload = Data()
+        let subSize: UInt32 = 12 + 8 + 8 + 4 + 12
+        appendBE32(subSize, to: &subsegmentPayload)
+        subsegmentPayload.append(contentsOf: "sidx".utf8)
+        subsegmentPayload.append(contentsOf: [0, 0, 0, 0])
+        appendBE32(1, to: &subsegmentPayload)
+        appendBE32(1000, to: &subsegmentPayload)
+        appendBE32(0, to: &subsegmentPayload)
+        appendBE32(0, to: &subsegmentPayload)
+        appendBE16(0, to: &subsegmentPayload)
+        appendBE16(1, to: &subsegmentPayload)
+        appendBE32(0x8000_0000 | 250, to: &subsegmentPayload)
+        appendBE32(1000, to: &subsegmentPayload)
+        appendBE32(0, to: &subsegmentPayload)
+        XCTAssertThrowsError(try SIDXParser.parseReferences(from: subsegmentPayload, sidxStartOffset: 0))
 
         // Version 1 box (64-bit EPT and first_offset)
         var v1 = Data()

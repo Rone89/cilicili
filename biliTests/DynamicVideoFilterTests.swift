@@ -10,6 +10,7 @@ import XCTest
         defer { defaults.removePersistentDomain(forName: suite) }
         let key = "cc.bili.dynamic.videoFilterExperimentEnabled.v1"
         for previousValue in [false, true] {
+            defaults.removeObject(forKey: LibraryStore.coldLaunchMigrationVersionKey)
             defaults.set(previousValue, forKey: key)
             let store = LibraryStore(userDefaults: defaults)
             XCTAssertNil(defaults.object(forKey: key))

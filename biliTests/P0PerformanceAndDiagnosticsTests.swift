@@ -142,8 +142,8 @@ final class P0PerformanceAndDiagnosticsTests: XCTestCase {
             String.biliThumbnailMaxPixelSide(fitting: sizeB, scale: 3)
         )
 
-        let metricsA = HomeFeedLayoutMetrics(mode: .doubleColumn, containerWidth: 374, coverAspectRatio: .sixteenByNine)
-        let metricsB = HomeFeedLayoutMetrics(mode: .doubleColumn, containerWidth: 382, coverAspectRatio: .sixteenByNine)
+        let metricsA = HomeFeedLayoutMetrics(mode: .doubleColumn, containerWidth: 368, coverAspectRatio: .sixteenByNine)
+        let metricsB = HomeFeedLayoutMetrics(mode: .doubleColumn, containerWidth: 374, coverAspectRatio: .sixteenByNine)
         let profileA = HomeFeedCoverPrefetchProfile.make(layout: .doubleColumn, metrics: metricsA, displayScale: 3)
         let profileB = HomeFeedCoverPrefetchProfile.make(layout: .doubleColumn, metrics: metricsB, displayScale: 3)
         XCTAssertEqual(profileA.cacheIdentity, profileB.cacheIdentity)

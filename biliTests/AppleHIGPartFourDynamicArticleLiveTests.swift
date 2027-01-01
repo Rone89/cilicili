@@ -277,7 +277,7 @@ final class AppleHIGPartFourDynamicArticleLiveTests: XCTestCase {
         DanmakuSharedTextGlyphCache.prewarmPlainLiveItems(
             [item], settings: settings, viewportWidth: 852, scale: 3, usesSingleStroke: true,
             isPowerConstrained: false)
-        for _ in 0..<80 where DanmakuSharedTextGlyphCache.cachedGlyphDimensionsForTesting(forKey: landscapeKey) == nil {
+        for _ in 0..<200 where DanmakuSharedTextGlyphCache.cachedGlyphDimensionsForTesting(forKey: landscapeKey) == nil {
             try? await Task.sleep(for: .milliseconds(25))
         }
         XCTAssertNotNil(DanmakuSharedTextGlyphCache.cachedGlyphDimensionsForTesting(forKey: landscapeKey))

@@ -99,6 +99,7 @@ extension AVPlayerHLSBridgeEngine {
         guard !isStopped else { return }
         PlaybackHitchMonitor.shared.stop(owner: self)
         resetActivePlaybackIntentState()
+        player.rate = 0
         player.pause()
         if deactivatesAudioSession { deactivateAudioSessionIfPossible() }
         if notifiesStateChange { publishPlaybackState(.paused) } else { lastPlaybackState = .paused }

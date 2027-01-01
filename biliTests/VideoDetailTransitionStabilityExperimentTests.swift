@@ -10,6 +10,7 @@ final class VideoDetailFormalPerformancePolicyTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let key = "cc.bili.videoDetail.nativeToolbarPickerExperimentEnabled.v1"
         for previousValue in [false, true] {
+            defaults.removeObject(forKey: LibraryStore.coldLaunchMigrationVersionKey)
             defaults.set(previousValue, forKey: key)
             let store = LibraryStore(userDefaults: defaults)
             XCTAssertNil(defaults.object(forKey: key))

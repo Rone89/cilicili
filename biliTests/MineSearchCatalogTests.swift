@@ -12,7 +12,7 @@ final class MineSearchCatalogTests: XCTestCase {
         XCTAssertEqual(MineSearchCatalog.search("应用图标").map(\.id), ["interface-settings"])
         XCTAssertEqual(MineSearchCatalog.search("热门 搜索").map(\.id), ["home-search-settings"])
         XCTAssertEqual(MineSearchCatalog.search("首页自定义").map(\.id), ["home-search-settings"])
-        XCTAssertEqual(MineSearchCatalog.search("视频流").map(\.id), ["home-search-settings"])
+        XCTAssertEqual(MineSearchCatalog.search("视频流").map(\.id), ["home-search-settings", "playback-settings"])
         XCTAssertEqual(MineSearchCatalog.search("刷视频").map(\.id), ["home-search-settings"])
         XCTAssertEqual(MineSearchCatalog.search("默认打开页面").map(\.id), ["home-search-settings"])
         XCTAssertEqual(MineSearchCatalog.search("默认首页").map(\.id), ["home-search-settings"])

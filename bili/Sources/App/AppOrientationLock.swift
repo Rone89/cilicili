@@ -409,7 +409,8 @@ struct NavigationHistoryContext {
         if let target = controller.popTargetViewController(for: entry, pathDepth: pathDepth),
             let navigation = controller.navigationController
         {
-            navigation.popToViewController(target, animated: true)
+            let shouldAnimate = navigation.viewIfLoaded?.window != nil
+            navigation.popToViewController(target, animated: shouldAnimate)
             controller.scheduleRefresh(pathDepth: path.wrappedValue.count, rootTitle: rootTitle)
         }
     }
@@ -419,7 +420,8 @@ struct NavigationHistoryContext {
             navigation.transitionCoordinator == nil,
             navigation.viewControllers.count > pathDepth + 1
         {
-            navigation.popViewController(animated: true)
+            let shouldAnimate = navigation.viewIfLoaded?.window != nil
+            navigation.popViewController(animated: shouldAnimate)
             controller.scheduleRefresh(pathDepth: path.wrappedValue.count, rootTitle: rootTitle)
             return
         }

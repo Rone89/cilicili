@@ -337,10 +337,7 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
     }
     private func syncThreadSafeSnapshot() {
         let fallbackBuvid = buvid3()
-        var effectiveDeviceCookies = anonymousDeviceCookies
-        if effectiveDeviceCookies["buvid3"]?.isEmpty != false {
-            effectiveDeviceCookies["buvid3"] = fallbackBuvid
-        }
+        let effectiveDeviceCookies = resolvedEffectiveDeviceCookies(fallbackBuvid: fallbackBuvid)
         let mainHeader = Self.resolvedCookieHeader(
             from: loginCookieHeader, fallbackSESSDATA: sessdata, fallbackBuvid3: fallbackBuvid)
         let mainBuvid = Self.cookieValues(in: mainHeader)["buvid3"] ?? fallbackBuvid
@@ -361,21 +358,9 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
         for purpose in BiliAccountPurpose.allCases {
             let resolution = accountResolution(for: purpose)
             if resolution.isEnabled, let mid = resolution.mid, let credentials = credentialsByMID[mid] {
-                let header = Self.resolvedCookieHeader(
-                    from: credentials.cookieHeader,
-                    fallbackSESSDATA: Self.cookieValue(named: "SESSDATA", in: credentials.cookieHeader),
-                    fallbackBuvid3: fallbackBuvid)
-                let parsedCookies = Self.cookieValues(in: header)
-                let buvid = parsedCookies["buvid3"] ?? fallbackBuvid
-                var purposeAnon = effectiveDeviceCookies
-                purposeAnon["buvid3"] = buvid
-                snapshotsByPurpose[purpose] = BiliAccountCredentialSnapshot(
-                    accountMID: mid, cookieHeader: header,
-                    anonymousCookieHeader: Self.cookieHeader(from: purposeAnon, allowedNames: Self.deviceFingerprintCookieNames),
-                    accessKey: credentials.accessKey?.trimmedNil, credentialKind: credentials.credentialKind,
-                    isLoggedIn: parsedCookies["SESSDATA"]?.isEmpty == false,
-                    csrfToken: parsedCookies["bili_jct"], version: resolution.version,
-                    isPurposeEnabled: true)
+                snapshotsByPurpose[purpose] = Self.buildCredentialSnapshot(
+                    mid: mid, credentials: credentials, version: resolution.version, isPurposeEnabled: true,
+                    fallbackBuvid: fallbackBuvid, effectiveDeviceCookies: effectiveDeviceCookies)
             } else {
                 snapshotsByPurpose[purpose] = BiliAccountCredentialSnapshot(
                     accountMID: nil, cookieHeader: anonHeader, anonymousCookieHeader: anonHeader,
@@ -825,16 +810,39 @@ nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
                 historyAccountCredentialVersion, true)
         }
     }
+    private func resolvedEffectiveDeviceCookies(fallbackBuvid: String) -> [String: String] {
+        var effectiveDeviceCookies = anonymousDeviceCookies
+        if effectiveDeviceCookies["buvid3"]?.isEmpty != false {
+            effectiveDeviceCookies["buvid3"] = fallbackBuvid
+        }
+        return effectiveDeviceCookies
+    }
     private func credentialSnapshot(mid: Int, credentials: StoredBiliAccountCredentials, version: Int,
         isPurposeEnabled: Bool) -> BiliAccountCredentialSnapshot {
-        let header = resolvedCookieHeader(from: credentials.cookieHeader,
-            fallbackSESSDATA: Self.cookieValue(named: "SESSDATA", in: credentials.cookieHeader))
-        let buvid = Self.cookieValue(named: "buvid3", in: header) ?? buvid3()
+        let fallbackBuvid = buvid3()
+        return Self.buildCredentialSnapshot(
+            mid: mid, credentials: credentials, version: version, isPurposeEnabled: isPurposeEnabled,
+            fallbackBuvid: fallbackBuvid,
+            effectiveDeviceCookies: resolvedEffectiveDeviceCookies(fallbackBuvid: fallbackBuvid))
+    }
+    private nonisolated static func buildCredentialSnapshot(
+        mid: Int, credentials: StoredBiliAccountCredentials, version: Int, isPurposeEnabled: Bool,
+        fallbackBuvid: String, effectiveDeviceCookies: [String: String]
+    ) -> BiliAccountCredentialSnapshot {
+        let header = Self.resolvedCookieHeader(
+            from: credentials.cookieHeader,
+            fallbackSESSDATA: Self.cookieValue(named: "SESSDATA", in: credentials.cookieHeader),
+            fallbackBuvid3: fallbackBuvid)
+        let parsedCookies = Self.cookieValues(in: header)
+        let buvid = parsedCookies["buvid3"] ?? fallbackBuvid
+        var purposeAnon = effectiveDeviceCookies
+        purposeAnon["buvid3"] = buvid
         return BiliAccountCredentialSnapshot(
-            accountMID: mid, cookieHeader: header, anonymousCookieHeader: "buvid3=\(buvid)",
+            accountMID: mid, cookieHeader: header,
+            anonymousCookieHeader: Self.cookieHeader(from: purposeAnon, allowedNames: Self.deviceFingerprintCookieNames),
             accessKey: credentials.accessKey?.trimmedNil, credentialKind: credentials.credentialKind,
-            isLoggedIn: Self.cookieValue(named: "SESSDATA", in: header)?.isEmpty == false,
-            csrfToken: Self.cookieValue(named: "bili_jct", in: header), version: version,
+            isLoggedIn: parsedCookies["SESSDATA"]?.isEmpty == false,
+            csrfToken: parsedCookies["bili_jct"], version: version,
             isPurposeEnabled: isPurposeEnabled)
     }
     private func resolvedCookieHeader(from header: String?, fallbackSESSDATA: String?) -> String {
