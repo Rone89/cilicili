@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.2`（Build `1375`，领先 `origin/main` Build `1358` 未推送）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.2`（Build `1376`，领先 `origin/main` Build `1358` 未推送）
 - **最新已发布版本**：`2.3.2`（Build `1358`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.66 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`dbaebf9ecd7db78060bcd5dcc4bd4cc1be04b1dfb58bd91df0e8ac812346d6c3`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.2）
+
+### 修复底部搜索按钮偶发消失与搜索态切换残留（2027-01-01，2.3.2 Build 1376 · 本地 main，单测通过待真机实测）
+- **分支与基线**　在 `main`（功能提交 `c7b9e825`，接续 `3c167979` Build `1375`）针对用户反馈「底部搜索按钮有时候会消失」完成全链路排查与修复：在 `iPhone Duo` 横向底栏下定位并复现了三处叠加诱因：① `NativeRootTabBarTransitionSource.Controller.update()` 与 `reconcileSoon()` 在返回转场期间未检查 `isRevealingForPopTransition`，直接在 `coordinator.animate(alongsideTransition:)` 外部调用 `setRootTabBarHidden(false, animated: true)`，与 `viewWillAppear` 的 `alongsideTransition` 产生竞态并打断 iOS 26/27 `UISearchTab` / `_UITabBarAuxiliaryView` 借用容器状态；② `update()` 未限制仅当前选中 Tab 执行 `syncTabBarInterfaceStyle`，导致未选中 Tab 在每次 SwiftUI 刷新时重复改写 `UITabBar` 图标/标题并触发 trait 刷新；③ 从搜索 Tab 详情返回后切回非搜索根 Tab 时，未选中的 `UISearchTab` 其 `UISearchController` 仍保持 `isActive == true` 且 `_UITabHostedSearchContainer` 残留叠加在首页底栏与搜索按钮上方，同时缺乏对 `UISearchTab.isHidden` 与 `_UITabBarAuxiliaryView` 隐藏/透明卡死态的稳态自愈。6 项构建配置同步递增至 `CURRENT_PROJECT_VERSION = 1376`、`MARKETING_VERSION = 2.3.2`，保持本地未推送。
+- **已实现**　① **统一返回转场 `alongsideTransition` 恢复与防重入**（`bili/Sources/App/NativeBottomBarVisibility.swift`）：抽离 `revealTabBarAlongsidePopTransition(using:animated:settleWithFullCheck:)`，将 `viewWillAppear`、`update()`、`reconcileSoon()` 三条返回恢复路径统一收口至 `coordinator.animate(alongsideTransition:)` 内执行并受 `isRevealingForPopTransition` 去重守卫，取消手势时在 completion 中还原隐藏态；② **收敛 `syncTabBarInterfaceStyle` 归属**（`bili/Sources/App/NativeBottomBarVisibility.swift`）：`update()` 中仅在 `isInSelectedTab(of: tabBarController)` 成立时执行 `syncPadBottomTabBarPlacementIfNeeded` 与 `syncTabBarInterfaceStyle`，消除未选中 Tab 后台干扰；③ **根页稳态 `UISearchTab` / `_UITabBarAuxiliaryView` 自愈与残留搜索态清理**（`bili/Sources/App/NativeBottomBarVisibility.swift`）：在 `RootTabBarPlacementPolicy` 新增 `reconcileSearchTabAuxiliaryVisibility(on:expectingSearchTab:)` 并接入 `reconcile`、`reconcileSettledState`、`reconcileSoon`（无转场态）与 `enforceHiddenTabBarIfNeeded`——仅在根页稳态（`!isTabBarHidden`、无进行中转场、`viewControllers.count <= 1`）执行：① 恢复意外 `isHidden == true` 的 `UISearchTab`；② 切离搜索 Tab 后自动失活未选中 `UISearchTab` 的残留 `UISearchController` 并刷新 `UITabBar` 布局/trait 清除残留 `_UITabHostedSearchContainer`；③ 若无停靠搜索框时 `_UITabBarAuxiliaryView` 或其全部胶囊子视图仍处于隐藏/透明态，按主底栏当前展开/折叠态恢复对应搜索按钮胶囊可见性（严格遵守不新增 `.toolbarVisibility(.hidden, for: .tabBar)` 红线，保留 `_observingScrollView` 与 `.onScrollDown` 折叠）；④ **单元测试新增**（`biliTests/RootTabBarVisibilityTests.swift`）：新增 `testSearchTabPopRevealRunsAlongsideTransitionAndKeepsBottomSearchVisible` 与 `testReconcileSearchTabAuxiliaryVisibilityHealsHiddenSearchTabAndAuxiliaryButton`。
+- **已验证（静态红线与 `iPhone Duo` 模拟器定向单测）**　`git diff --check` 通过、新增行 **0 处** tabBar 隐藏红线、6 处 `CURRENT_PROJECT_VERSION = 1376`、`NativeBottomBarVisibility.swift` **0 error / 0 warning**；共享缓存 `build/DerivedData/Xcode-27` 于 `iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）执行 `RootTabBarVisibilityTests` 定向 12 条（日志 `/tmp/cilicili_tabbar_verify.log`，`** TEST SUCCEEDED **`）：**11 passed / 1 skipped（iPad 专用用例） / 0 failed**（含全部 2 条新增用例及既有 pop 转场、`_observingScrollView` 保留、搜索 Tab 增删重建与自定义排序用例）。
+- **待验证（真机实测）**　待安装 Build `1376` 至真机实测（iPhone 标准底部悬浮 TabBar 形态）：验证首页/动态/我的滚动折叠底栏后进出视频详情、搜索页进视频详情点击返回/侧滑返回（含半途取消侧滑）、切回首页后右下角独立圆形搜索按钮全程稳定显示且无残留搜索框遮挡。
 
 ### 落地首页推荐 P2：桌面端推荐源、下拉刷新 `pull=true` 协议修正与多账号独立推荐用途（2027-01-01，2.3.2 Build 1375 · 本地 main，单测通过待真机实测）
 - **分支与基线**　在 `main`（功能提交 `78658c23`，接续 `3995412a` Build `1374`）完成对照 PiliPlus 梳理的 3 项 P2 优化：新增「桌面端（Windows 客户端 V1）」推荐源、修正 App 推荐下拉补拉保持 `pull=true`，以及多账号支持独立的 `.recommend` 首页推荐用途；6 项构建配置同步递增至 `CURRENT_PROJECT_VERSION = 1375`、`MARKETING_VERSION = 2.3.2`，保持本地未推送。
