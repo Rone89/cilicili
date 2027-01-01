@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.2`（Build `1377`，领先 `origin/main` Build `1376` 未推送）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.2`（Build `1378`，领先 `origin/main` Build `1377` 未推送）
 - **最新已发布版本**：`2.3.2`（Build `1358`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.66 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`dbaebf9ecd7db78060bcd5dcc4bd4cc1be04b1dfb58bd91df0e8ac812346d6c3`）
 - **开发环境与约束**：
@@ -16,6 +16,12 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.2）
+
+### 补齐 `biliTests` 在 Xcode 26.6（Swift 6.3）下最后 2 处表达式类型检查超时（2027-01-01，2.3.2 Build 1378 · 本地 main，待推送触发 CI 复核）
+- **分支与基线**　在 `main`（功能提交 `44d52053`，接续 `fbfd54a8` Build `1377`）核查 Run `53148822828`（Attempt `2`）产物日志 `ios-test-log-unit-attempt-2`：确认 `bili` 主工程在 Xcode 26.6（Swift 6.3 / iOS 26.5 SDK）下已 **0 报错全量编译通过**，全部 `214/214` 个 `biliTests` 文件中仅剩 `biliTests/AVPlayerStartupPathOptimizationExperimentTests.swift:260, 268` 两处无显式类型的算术闭包触发 Swift 6.3 类型推导超时（同次运行的 `Xcode 26 unsigned Release` 仍为 Runner 排队超时取消）。6 项构建配置同步递增至 `CURRENT_PROJECT_VERSION = 1378`、`MARKETING_VERSION = 2.3.2`，保持本地未推送。
+- **已实现**　`biliTests/AVPlayerStartupPathOptimizationExperimentTests.swift`：`testLocalHLSProxyServerLockRegistrationAndDynamicSegmentRouteResolution()` 中 `videoRefs` 与 `audioRefs` 的 `.map` 闭包补充显式类型标注 `[SIDXParser.Reference]`、`(idx: Int)` 及分段 `Int64` 局部变量 `start`/`endInclusive`。
+- **已验证（静态红线与 `iPhone Duo` 模拟器单测）**　`git diff --check` 通过、6 处 `CURRENT_PROJECT_VERSION = 1378`、`AVPlayerStartupPathOptimizationExperimentTests.swift` **0 error / 0 warning**；共享缓存 `build/DerivedData/Xcode-27` 于 `iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）运行 `AVPlayerStartupPathOptimizationExperimentTests` **23/23 通过**（0 失败、0 跳过，日志 `/tmp/cilicili_ci_1378_verify.log`）。
+- **待验证（云端 CI 复跑）**　待用户确认推送 `main` 至 `origin/main`，在 GitHub Actions `macos-26` Runner 上完整验证 `unit`、`interaction-regression`、`ui-1..4` 与 `Xcode 26 unsigned Release`。
 
 ### 修复 `iOS CI` 在 Xcode 26.6（Swift 6.3 / iOS 26.5 SDK）下的编译失败与两项存量单测阻断（2027-01-01，2.3.2 Build 1377 · 本地 main，本地单测通过待推送触发 CI 复核）
 - **分支与基线**　在 `main`（功能提交 `bcfee2e6`，接续 `1927c32c` Build `1376`）拉取 GitHub Actions `iOS CI` 失败运行 `53130678739` 的完整产物日志（`ios-release-log` 与 `ios-test-log-unit-attempt-1`），定位 `Xcode 26 unsigned Release` 与 `Xcode 26 unit tests` 均因 Xcode 26.6（Swift 6.3 / iOS 26.5 SDK）编译失败而中断，具体包含三类问题：① 多处生产源码与测试文件直接引用了仅 iOS 27 / Xcode 27（Swift 6.4）SDK 提供的符号（`UITab.selectedImage`、`toolbarVerticalBehavior`、`UISheetPresentationController.Placement`/`preferredPlacement`、`presentationPlacement`、`UIVerticalBarBehavior`、`setNeedsUpdateOfVerticalBarConfiguration()`），仅有运行时 `#available` 而缺少编译期 `#if compiler(>=6.4)` 守卫；② `HomeViewModel.swift:81`（嵌套 `CombineLatest4` + `CombineLatest` + 多字段 `.removeDuplicates` 闭包）与 `VideoDetailCommentStoreAndActions.swift:542`（多重载 `String.init` 数组字面量）在 Swift 6.3 下触发表达式类型推导超时；③ 同步清除了会阻断全量 `biliTests` 的两项存量单测失败（`AppleHIGPartEightCraftTests` 的 `MineSearchCatalog.search("视频播放")` 断言未随 `3c383f68` 同步，以及 `DynamicUPSelectionModel.loadMore()` 用含 `recentOwners` 的 `owners` 去重计次导致首页关注列表提前截断 `hasMore = false`）。6 项构建配置同步递增至 `CURRENT_PROJECT_VERSION = 1377`、`MARKETING_VERSION = 2.3.2`，保持本地未推送。
