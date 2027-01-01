@@ -679,9 +679,8 @@ extension BiliAPIClient {
     }
     func sendAppSMSCode(phone: String, countryCode: String = "86") async throws -> AppSMSCodeInfo {
         let profile = BiliAppSigner.Profile.androidHD
-        let cookieHeader = await anonymousCookieHeader()
-        let buvid = Self.cookieValue(named: "buvid3", in: cookieHeader) ?? "0"
-        let headerContext = Self.piliPodStyleAppRecommendHeaders(cookieHeader: cookieHeader, profile: profile)
+        let buvid = Self.appLoginBuvid()
+        let headers = Self.appPassportLoginHeaders(buvid: buvid, profile: profile)
         let now = Date()
         let fields = BiliAppSigner.sign(
             [
@@ -692,8 +691,8 @@ extension BiliAPIClient {
                 "statistics": profile.statistics, "tel": phone,
             ], profile: profile, timestamp: Int(now.timeIntervalSince1970))
         let response: BiliResponse<AppSMSCodeInfo> = try await postSignedAppForm(
-            path: "/x/passport-login/sms/send", fields: fields, profile: profile, cookieHeader: cookieHeader,
-            additionalHeaders: headerContext.headers)
+            path: "/x/passport-login/sms/send", fields: fields, profile: profile,
+            additionalHeaders: headers)
         let info = try response.unwrap()
         if let recaptchaURL = info.recaptchaURL, !recaptchaURL.isEmpty {
             throw BiliAPIError.api(code: -105, message: "需要人机验证，请先使用 App 扫码登录。")
@@ -704,13 +703,12 @@ extension BiliAPIClient {
     func loginWithAppSMS(phone: String, countryCode: String = "86", code: String, captchaKey: String) async throws
         -> AppQRCodeLoginPollData {
         let profile = BiliAppSigner.Profile.androidHD
-        let cookieHeader = await anonymousCookieHeader()
-        let buvid = Self.cookieValue(named: "buvid3", in: cookieHeader) ?? "0"
-        let headerContext = Self.piliPodStyleAppRecommendHeaders(cookieHeader: cookieHeader, profile: profile)
+        let buvid = Self.appLoginBuvid()
+        let headers = Self.appPassportLoginHeaders(buvid: buvid, profile: profile)
         let webKey: AppLoginWebKeyData = try await getPayload(
             base: accountPassportURL, path: "/x/passport-login/web/key", query: [:],
             referer: "https://passport.bilibili.com/login", userAgent: Self.mobileUserAgent,
-            cachePolicy: .reloadIgnoringLocalCacheData)
+            cookieHeader: "", cachePolicy: .reloadIgnoringLocalCacheData)
         let encryptedDeviceToken = try Self.rsaEncryptedComponent(
             Self.randomAlphaNumeric(length: 16), publicKeyPEM: webKey.key)
         let deviceID = Self.appLoginDeviceID()
@@ -724,8 +722,8 @@ extension BiliAPIClient {
                 "mobi_app": profile.mobiApp, "platform": profile.platform, "s_locale": "zh_CN",
                 "statistics": profile.statistics, "tel": phone, ], profile: profile)
         let response: BiliResponse<AppQRCodeLoginPollData> = try await postSignedAppForm(
-            path: "/x/passport-login/login/sms", fields: fields, profile: profile, cookieHeader: cookieHeader,
-            additionalHeaders: headerContext.headers)
+            path: "/x/passport-login/login/sms", fields: fields, profile: profile,
+            additionalHeaders: headers)
         return try response.unwrap()
     }
     func pollQRCodeLogin(qrcodeKey: String) async throws -> QRCodeLoginPollResult {
@@ -791,17 +789,48 @@ extension BiliAPIClient {
         return info
     }
     private func postSignedAppForm<T: Decodable & Sendable>(
-        path: String, fields: [String: String], profile: BiliAppSigner.Profile, cookieHeader: String,
+        path: String, fields: [String: String], profile: BiliAppSigner.Profile,
         additionalHeaders: [String: String]) async throws -> T {
-        var request = try await makeRequest(base: accountPassportURL, path: path, query: [:],
-            referer: "https://www.bilibili.com", userAgent: profile.userAgent, cookieHeader: cookieHeader,
-            additionalHeaders: additionalHeaders, cachePolicy: .reloadIgnoringLocalCacheData)
+        guard var components = URLComponents(url: accountPassportURL, resolvingAgainstBaseURL: false) else {
+            throw BiliAPIError.invalidURL
+        }
+        components.path = path
+        guard let url = components.url else { throw BiliAPIError.invalidURL }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        request.setValue(BiliURLSessionFactory.responseCompressionHeader, forHTTPHeaderField: "Accept-Encoding")
+        request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        request.setValue("no-cache", forHTTPHeaderField: "Pragma")
+        request.setValue(profile.userAgent, forHTTPHeaderField: "User-Agent")
+        for (key, value) in additionalHeaders { request.setValue(value, forHTTPHeaderField: key) }
         request.httpBody = Self.formBody(from: fields)
         let (data, _) = try await data(for: request, priority: URLSessionTask.highPriority)
         guard !data.isEmpty else { throw BiliAPIError.emptyData }
         return try await Self.decode(data, priority: URLSessionTask.highPriority)
+    }
+    private static func appPassportLoginHeaders(buvid: String, profile: BiliAppSigner.Profile) -> [String: String] {
+        [
+            "buvid": buvid,
+            "env": "prod",
+            "app-key": profile.mobiApp,
+            "user-agent": profile.userAgent,
+            "x-bili-trace-id": piliPlusTraceID(),
+            "x-bili-aurora-eid": "",
+            "x-bili-aurora-zone": "",
+            "bili-http-engine": "cronet",
+        ]
+    }
+    private static func appLoginBuvid() -> String {
+        let key = "BiliAppLoginBuvid"
+        if let existing = UserDefaults.standard.string(forKey: key), BiliRiskControlIdentity.isValidAppBuvid(existing) {
+            return existing
+        }
+        let value = BiliRiskControlIdentity.generateAppBuvid()
+        UserDefaults.standard.set(value, forKey: key)
+        return value
     }
     private static func appLoginDeviceID() -> String {
         let key = "BiliAppLoginDeviceID"

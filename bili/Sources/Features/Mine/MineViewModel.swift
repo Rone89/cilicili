@@ -581,7 +581,6 @@ import Foundation
     }
     func sendAppSMSCode(phone: String, countryCode: String) async throws -> String {
         cancelQRCodeLogin()
-        await api.ensureRiskControlSessionReady(force: false)
         let info = try await api.sendAppSMSCode(
             phone: Self.normalizedPhone(phone), countryCode: Self.normalizedCountryCode(countryCode))
         guard let captchaKey = info.captchaKey, !captchaKey.isEmpty else { throw BiliAPIError.missingPayload }

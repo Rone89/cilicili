@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Security
 import XCTest
 import os
 
@@ -80,9 +81,21 @@ final class RiskControlAndCookieWritebackTests: XCTestCase {
         XCTAssertEqual(object["3064"] as? Int, 1)
         XCTAssertEqual(object["39c8"] as? String, "333.1387.fp.risk")
         let inner = try XCTUnwrap(object["3c43"] as? [String: Any])
-        XCTAssertEqual(inner["adca"] as? String, "MacIntel")
+        XCTAssertEqual(inner["adca"] as? String, "Win32")
         let bfe9 = try XCTUnwrap(inner["bfe9"] as? String)
         XCTAssertEqual(bfe9.count, 50)
+    }
+
+    func testGenerateAppBuvidMatchesXY37Format() {
+        let seed = Array(UInt8(0)...UInt8(15))
+        let buvid = BiliRiskControlIdentity.generateAppBuvid(randomBytes: seed)
+        XCTAssertTrue(BiliRiskControlIdentity.isValidAppBuvid(buvid), "Unexpected App buvid: \(buvid)")
+        XCTAssertEqual(buvid.count, 37)
+        let md5Str = BiliFormatters.lowercaseHex(Insecure.MD5.hash(data: Data(seed))).uppercased()
+        let chars = Array(md5Str)
+        XCTAssertEqual(buvid, "XY\(chars[2])\(chars[12])\(chars[22])\(md5Str)")
+        XCTAssertFalse(BiliRiskControlIdentity.isValidAppBuvid("11111111-2222-3333-4444-55555555555567890infoc"))
+        XCTAssertFalse(BiliRiskControlIdentity.isValidAppBuvid(buvid.lowercased()))
     }
 
     func testStableFingerprintHexAndAppHeadersPopulateAuroraEidAndMid() {
@@ -349,6 +362,127 @@ final class RiskControlAndCookieWritebackTests: XCTestCase {
         let snapshot = store.threadSafeCookieSnapshot(forAccountMID: "1001")
         XCTAssertEqual(snapshot["buvid3"], officialBuvid3)
         XCTAssertEqual(snapshot["bili_ticket"], "ticket-prewarm")
+    }
+
+    @MainActor func testPrewarmStartupResourcesSkipsRiskControlWhenLoggedOut() async throws {
+        defer { RiskControlTestURLProtocol.reset() }
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let counters = RiskControlRequestCounters()
+        let session = makeSession { request in
+            let path = request.url?.path ?? ""
+            counters.record(path)
+            if path == "/x/web-interface/nav" {
+                let body = """
+                    {"code":0,"data":{"isLogin":false,"wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png","sub_url":"https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"}}}
+                    """
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])!,
+                    Data(body.utf8))
+            }
+            return (
+                HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: [:])!,
+                Data())
+        }
+        let store = SessionStore(
+            keychain: KeychainStore.inMemory(service: "cc.bili.tests.prewarm.anon.\(UUID().uuidString)"),
+            defaults: defaults)
+        let api = BiliAPIClient(
+            session: session, sessionStore: store, libraryStore: LibraryStore(userDefaults: defaults),
+            homeRecommendDiagnosticsStore: HomeRecommendDiagnosticsStore.shared,
+            autoEnsureRiskControlBeforeWrite: true)
+        await api.prewarmStartupResources()
+
+        XCTAssertEqual(counters.count(for: "/x/web-interface/nav"), 1)
+        XCTAssertEqual(counters.count(for: "/x/frontend/finger/spi"), 0)
+        XCTAssertEqual(counters.count(for: "/bapis/bilibili.api.ticket.v1.Ticket/GenWebTicket"), 0)
+        XCTAssertEqual(counters.count(for: "/x/internal/gaia-gateway/ExClimbWuzhi"), 0)
+    }
+
+    @MainActor func testSMSCodeAndLoginUseIndependentXYBuvidWithoutWebHeadersOrCookies() async throws {
+        defer { RiskControlTestURLProtocol.reset() }
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let keychain = KeychainStore.inMemory(service: "cc.bili.tests.sms.\(UUID().uuidString)")
+        let store = SessionStore(keychain: keychain, defaults: defaults)
+        store.mergeDeviceFingerprintCookies([
+            "buvid3": "11111111-2222-3333-4444-55555555555567890infoc",
+            "buvid4": "WEB-BUVID4",
+            "b_nut": "1700000123",
+        ])
+
+        let recordedLock = OSAllocatedUnfairLock(initialState: [URLRequest]())
+        let session = makeSession { request in
+            recordedLock.withLock { $0.append(request) }
+            let path = request.url?.path ?? ""
+            if path == "/x/passport-login/sms/send" {
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])!,
+                    Data(#"{"code":0,"data":{"captcha_key":"cap-123"}}"#.utf8))
+            }
+            if path == "/x/passport-login/web/key" {
+                let pem = try Self.makeTestRSAPublicKeyPEM()
+                let escaped = pem.replacingOccurrences(of: "\n", with: "\\n")
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])!,
+                    Data(#"{"code":0,"data":{"hash":"h","key":"\#(escaped)"}}"#.utf8))
+            }
+            if path == "/x/passport-login/login/sms" {
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])!,
+                    Data(
+                        #"{"code":0,"data":{"token_info":{"access_token":"ak"},"cookie_info":{"cookies":[{"name":"SESSDATA","value":"s"},{"name":"DedeUserID","value":"1001"}]}}}"#
+                            .utf8))
+            }
+            return (
+                HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: [:])!,
+                Data())
+        }
+
+        let api = BiliAPIClient(
+            session: session, sessionStore: store, libraryStore: LibraryStore(userDefaults: defaults),
+            homeRecommendDiagnosticsStore: HomeRecommendDiagnosticsStore.shared,
+            autoEnsureRiskControlBeforeWrite: true)
+
+        _ = try await api.sendAppSMSCode(phone: "13800138000", countryCode: "86")
+        _ = try await api.loginWithAppSMS(phone: "13800138000", countryCode: "86", code: "123456", captchaKey: "cap-123")
+
+        let requests = recordedLock.withLock { $0 }
+        let sendReq = try XCTUnwrap(requests.first { $0.url?.path == "/x/passport-login/sms/send" })
+        let keyReq = try XCTUnwrap(requests.first { $0.url?.path == "/x/passport-login/web/key" })
+        let loginReq = try XCTUnwrap(requests.first { $0.url?.path == "/x/passport-login/login/sms" })
+
+        for req in [sendReq, loginReq] {
+            let buvid = try XCTUnwrap(req.value(forHTTPHeaderField: "buvid"))
+            XCTAssertTrue(BiliRiskControlIdentity.isValidAppBuvid(buvid))
+            XCTAssertNil(req.value(forHTTPHeaderField: "Cookie"))
+            XCTAssertNil(req.value(forHTTPHeaderField: "Referer"))
+            XCTAssertNil(req.value(forHTTPHeaderField: "Origin"))
+            XCTAssertEqual(req.value(forHTTPHeaderField: "app-key"), "android_hd")
+            XCTAssertEqual(req.value(forHTTPHeaderField: "env"), "prod")
+            XCTAssertEqual(req.value(forHTTPHeaderField: "bili-http-engine"), "cronet")
+        }
+        XCTAssertEqual(sendReq.value(forHTTPHeaderField: "buvid"), loginReq.value(forHTTPHeaderField: "buvid"))
+        XCTAssertTrue((keyReq.value(forHTTPHeaderField: "Cookie") ?? "").isEmpty)
+        XCTAssertEqual(requests.filter { $0.url?.path.contains("finger/spi") == true || $0.url?.path.contains("ExClimbWuzhi") == true || $0.url?.path.contains("GenWebTicket") == true }.count, 0)
+    }
+
+    private static func makeTestRSAPublicKeyPEM() throws -> String {
+        let attributes: [String: Any] = [
+            kSecAttrKeyType as String: kSecAttrKeyTypeRSA,
+            kSecAttrKeySizeInBits as String: 1024,
+        ]
+        var error: Unmanaged<CFError>?
+        guard let privateKey = SecKeyCreateRandomKey(attributes as CFDictionary, &error),
+            let publicKey = SecKeyCopyPublicKey(privateKey),
+            let keyData = SecKeyCopyExternalRepresentation(publicKey, &error) as Data?
+        else {
+            throw NSError(domain: "TestRSA", code: -1)
+        }
+        let base64 = keyData.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
+        return "-----BEGIN PUBLIC KEY-----\n\(base64)\n-----END PUBLIC KEY-----"
     }
 }
 

@@ -647,8 +647,14 @@ nonisolated extension BiliAPIClient {
         BiliRiskControlIdentity.stableFingerprintHex(seed: seed, length: length)
     }
     func prewarmStartupResources() async {
+        let shouldWarmRiskControl: Bool
+        if autoEnsureRiskControlBeforeWrite {
+            shouldWarmRiskControl = await transportRequestContext().isLoggedIn
+        } else {
+            shouldWarmRiskControl = false
+        }
         let riskControlTask: Task<Void, Never>? =
-            autoEnsureRiskControlBeforeWrite
+            shouldWarmRiskControl
             ? Task { [self] in await self.ensureRiskControlSessionReady(force: false) }
             : nil
         _ = try? await fetchNavUser()

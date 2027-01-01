@@ -2943,8 +2943,12 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         XCTAssertEqual(request.httpMethod, "POST")
         XCTAssertEqual(
             request.value(forHTTPHeaderField: "Content-Type"), "application/x-www-form-urlencoded; charset=utf-8")
-        let requestBuvid = cookieValues(in: request.value(forHTTPHeaderField: "Cookie"))["buvid3"]
-        XCTAssertFalse((requestBuvid ?? "").isEmpty)
+        XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+        XCTAssertNil(request.value(forHTTPHeaderField: "Referer"))
+        XCTAssertNil(request.value(forHTTPHeaderField: "Origin"))
+        XCTAssertEqual(request.value(forHTTPHeaderField: "app-key"), "android_hd")
+        let requestBuvid = try XCTUnwrap(request.value(forHTTPHeaderField: "buvid"))
+        XCTAssertTrue(BiliRiskControlIdentity.isValidAppBuvid(requestBuvid), "Expected XY App buvid, got \(requestBuvid)")
         let values = formValues(in: request)
         XCTAssertEqual(values["appkey"], "dfca71928277209b")
         XCTAssertEqual(values["buvid"], requestBuvid)

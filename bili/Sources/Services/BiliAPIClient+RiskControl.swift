@@ -7,6 +7,31 @@ nonisolated enum BiliRiskControlIdentity: Sendable {
     private static let webTicketKey = SymmetricKey(data: Data("XgwSnGZ1p".utf8))
     private static let pngIENDBytes: [UInt8] = [0, 0, 0, 0, 73, 69, 78, 68]
 
+    static func generateAppBuvid(randomBytes: [UInt8]? = nil) -> String {
+        let bytes: [UInt8]
+        if let randomBytes, randomBytes.count >= 16 {
+            bytes = Array(randomBytes.prefix(16))
+        } else if let randomBytes, !randomBytes.isEmpty {
+            var padded = [UInt8]()
+            padded.reserveCapacity(16)
+            while padded.count < 16 { padded.append(contentsOf: randomBytes) }
+            bytes = Array(padded.prefix(16))
+        } else {
+            var generated = [UInt8](repeating: 0, count: 16)
+            if SecRandomCopyBytes(kSecRandomDefault, generated.count, &generated) != errSecSuccess {
+                generated = (0..<16).map { _ in UInt8.random(in: 0...255) }
+            }
+            bytes = generated
+        }
+        let md5Str = BiliFormatters.lowercaseHex(Insecure.MD5.hash(data: Data(bytes))).uppercased()
+        let chars = Array(md5Str)
+        return "XY\(chars[2])\(chars[12])\(chars[22])\(md5Str)"
+    }
+
+    static func isValidAppBuvid(_ value: String) -> Bool {
+        value.range(of: #"^XY[0-9A-F]{35}$"#, options: .regularExpression) != nil
+    }
+
     static func auroraEid(for mid: String) -> String {
         let trimmed = mid.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != "0" else { return "" }
@@ -58,7 +83,7 @@ nonisolated enum BiliRiskControlIdentity: Sendable {
             "3064": 1,
             "39c8": "333.1387.fp.risk",
             "3c43": [
-                "adca": "MacIntel",
+                "adca": "Win32",
                 "bfe9": randPngEnd,
             ],
         ]
@@ -67,7 +92,7 @@ nonisolated enum BiliRiskControlIdentity: Sendable {
         {
             return json
         }
-        return #"{"3064":1,"39c8":"333.1387.fp.risk","3c43":{"adca":"MacIntel","bfe9":"\#(randPngEnd)"}}"#
+        return #"{"3064":1,"39c8":"333.1387.fp.risk","3c43":{"adca":"Win32","bfe9":"\#(randPngEnd)"}}"#
     }
 
     static func stableFingerprintHex(seed: String, length: Int) -> String {
