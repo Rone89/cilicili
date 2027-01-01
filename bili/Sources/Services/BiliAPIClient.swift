@@ -615,10 +615,10 @@ nonisolated extension BiliAPIClient {
             html.range(of: marker).flatMap { extractBalancedJSONObject(from: html[$0.upperBound...]) }?.data(using: .utf8)
         }.first
     }
-    static func piliPodStyleAppRecommendHeaders(cookieHeader: String, profile: BiliAppSigner.Profile)
-        -> AppRecommendHeaderContext {
-        let buvid = cookieValue(named: "buvid3", in: cookieHeader) ?? cookieValue(named: "buvid4", in: cookieHeader)
-            ?? "11111111111111111111111111111111"
+    static func piliPodStyleAppRecommendHeaders(
+        cookieHeader: String, profile: BiliAppSigner.Profile, appBuvid: String? = nil
+    ) -> AppRecommendHeaderContext {
+        let buvid = appBuvid.flatMap { BiliRiskControlIdentity.isValidAppBuvid($0) ? $0 : nil } ?? Self.appLoginBuvid()
         let cookieFingerprint =
             cookieValue(named: "buvid_fp", in: cookieHeader) ?? cookieValue(named: "buvid_fp_plain", in: cookieHeader)
         let fingerprint = cookieFingerprint ?? stableHexToken(seed: buvid, length: 64)
@@ -627,7 +627,7 @@ nonisolated extension BiliAPIClient {
         let mid = cookieValue(named: "DedeUserID", in: cookieHeader) ?? ""
         var headers = ["buvid": buvid, "fp_local": fingerprint, "fp_remote": fingerprint, "session_id": sessionID,
             "env": "prod", "app-key": profile.appKeyHeader, "x-bili-trace-id": piliPlusTraceID(),
-            "x-bili-aurora-eid": BiliRiskControlIdentity.auroraEid(for: mid), "x-bili-aurora-zone": "",
+            "x-bili-aurora-eid": BiliRiskControlIdentity.auroraEid(for: mid), "x-bili-aurora-zone": "sh001",
             "bili-http-engine": "cronet"]
         if !mid.isEmpty { headers["x-bili-mid"] = mid }
         return AppRecommendHeaderContext(
@@ -831,6 +831,41 @@ nonisolated extension BiliAPIClient {
             base: base ?? baseURL, path: path, body: body, referer: referer, userAgent: userAgent,
             cookieHeader: cookieHeader, additionalHeaders: additionalHeaders, retryPolicy: retryPolicy)
         try response.checkCode()
+    }
+    func getAppSigned<T: Decodable & Sendable>(
+        base: URL, path: String, query: [String: String], userAgent: String,
+        additionalHeaders: [String: String] = [:], cachePolicy: URLRequest.CachePolicy = .reloadIgnoringLocalCacheData,
+        priority: Float = URLSessionTask.defaultPriority, timeoutInterval: TimeInterval? = nil
+    ) async throws -> T {
+        let url: URL
+        if let fastURL = Self.fastResolvedRequestURL(base: base, path: path, query: query) {
+            url = fastURL
+        } else {
+            guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
+                throw BiliAPIError.invalidURL
+            }
+            components.path = path
+            if !query.isEmpty {
+                components.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+            }
+            guard let resolved = components.url else { throw BiliAPIError.invalidURL }
+            url = resolved
+        }
+        var request = URLRequest(url: url, cachePolicy: cachePolicy)
+        request.networkServiceType = priority >= URLSessionTask.highPriority ? .responsiveData : .default
+        if let timeoutInterval { request.timeoutInterval = timeoutInterval }
+        request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        request.setValue(BiliURLSessionFactory.responseCompressionHeader, forHTTPHeaderField: "Accept-Encoding")
+        request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
+        if cachePolicy != .useProtocolCachePolicy {
+            request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+            request.setValue("no-cache", forHTTPHeaderField: "Pragma")
+        }
+        for (key, value) in additionalHeaders { request.setValue(value, forHTTPHeaderField: key) }
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        let data = try await readData(for: request, priority: priority)
+        guard !data.isEmpty else { throw BiliAPIError.emptyData }
+        return try await Self.decode(data, priority: priority)
     }
     func get<T: Decodable & Sendable>(base: URL, path: String, query: [String: String],
         referer: String = "https://www.bilibili.com", userAgent: String? = nil, cookieHeader: String? = nil,

@@ -67,6 +67,8 @@ private enum RecommendationUndoRecord {
             libraryStore: libraryStore, sessionStore: sessionStore, storage: snapshotStorage)
         mediaPreloadCoordinator = HomeFeedMediaPreloadCoordinator(api: api, libraryStore: libraryStore)
         mode = initialMode
+        hiddenRecommendationIDs = libraryStore.hiddenHomeRecommendationIDs(
+            for: sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled))
         recommendContextCancellable = Publishers.CombineLatest4(
             libraryStore.$guestModeEnabled, libraryStore.$homeRecommendFeedSourcePreference, sessionStore.$sessdata,
             sessionStore.$accessKey
@@ -281,7 +283,8 @@ private enum RecommendationUndoRecord {
         await refresh(resetCursor: true)
     }
     func reloadForRecommendContextChange() async {
-        hiddenRecommendationIDs.removeAll()
+        hiddenRecommendationIDs = libraryStore.hiddenHomeRecommendationIDs(
+            for: sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled))
         retainedRecommendVideos.removeAll()
         retainedRecommendLastSeenMarkerIndex = nil
         guard mode == .recommend else { return }
@@ -399,6 +402,7 @@ private enum RecommendationUndoRecord {
                     == sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
             else { return }
             hiddenRecommendationIDs.insert(video.id)
+            libraryStore.hideHomeRecommendation(id: video.id, for: accountIdentity)
             if !pendingColdStartFreshVideos.isEmpty { pendingColdStartFreshVideos.removeAll { $0.id == video.id } }
             retainedRecommendLastSeenMarkerIndex = retainedRecommendLastSeenMarkerIndex.map { index in
                 retainedRecommendVideos.prefix(index).filter { $0.id != video.id }.count
@@ -468,6 +472,7 @@ private enum RecommendationUndoRecord {
                     return
                 }
                 hiddenRecommendationIDs.remove(video.id)
+                libraryStore.unhideHomeRecommendation(id: video.id, for: accountIdentity)
                 restoreVideo(
                     video, at: retainedIndex,
                     shiftsMarker: retainedIndex.map { idx in markerBeforeRetained.map { idx < $0 } ?? false } ?? false,

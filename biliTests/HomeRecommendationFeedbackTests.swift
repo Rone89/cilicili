@@ -40,6 +40,9 @@ import XCTest
         let metadata = try XCTUnwrap(video.recommendationFeedback)
         XCTAssertEqual(metadata.goto, "av")
         XCTAssertEqual(metadata.targetID, 1001)
+        XCTAssertEqual(metadata.upMID, 123)
+        XCTAssertEqual(metadata.rid, 21)
+        XCTAssertEqual(metadata.tagID, 12345)
         let dislike = metadata.reasons(for: .dislike)
         XCTAssertEqual(dislike.map(\.id), [7])
         XCTAssertEqual(dislike.first?.name, "不想看此类内容")
@@ -69,12 +72,43 @@ import XCTest
         _ = cells.update(with: [without])
         XCTAssertEqual(cells.update(with: [video]).first?.video.recommendationFeedback, video.recommendationFeedback)
     }
+    func testHiddenRecommendationsPersistPerAccountWithTTLAndUndo() {
+        let suite = "HomeHiddenFeedbackTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LibraryStore(userDefaults: defaults)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        store.hideHomeRecommendation(id: "BV1Keep", for: "mid-1001|login-appSMS", now: now)
+        store.hideHomeRecommendation(
+            id: "BV1Expired", for: "mid-1001|login-appSMS",
+            now: now.addingTimeInterval(-(LibraryStore.hiddenHomeRecommendationTTL + 60)))
+        store.hideHomeRecommendation(id: "BV2Other", for: "mid-2002|login-appQRCodeTV", now: now)
+
+        let restored = LibraryStore(userDefaults: defaults)
+        XCTAssertEqual(restored.hiddenHomeRecommendationIDs(for: "mid-1001|login-appQRCodeTV", now: now), ["BV1Keep"])
+        XCTAssertEqual(restored.hiddenHomeRecommendationIDs(for: "mid-2002|login-appSMS", now: now), ["BV2Other"])
+        restored.unhideHomeRecommendation(id: "BV1Keep", for: "mid-1001|login-appSMS", now: now)
+        XCTAssertTrue(LibraryStore(userDefaults: defaults).hiddenHomeRecommendationIDs(for: "mid-1001", now: now).isEmpty)
+    }
+    func testAppRecommendItemFiltersAdInfoAndUnplayableCards() throws {
+        let adJSON = #"{"id":1,"bvid":"BV1Ad","title":"广告","goto":"av","card_goto":"av","can_play":1,"ad_info":{"creative_id":9}}"#
+        let adCardGotoJSON = #"{"id":2,"bvid":"BV1AdCard","title":"广告卡","goto":"av","card_goto":"ad_av","can_play":1}"#
+        let unplayableJSON = #"{"id":3,"bvid":"BV1NoPlay","title":"不可播","goto":"av","card_goto":"av","can_play":0}"#
+        let organicJSON = #"{"id":4,"bvid":"BV1Play","title":"正常","goto":"av","card_goto":"av","can_play":1,"ad_info":null}"#
+        XCTAssertNil(try JSONDecoder.bili.decode(RecommendFeedItem.self, from: Data(adJSON.utf8)).asVideoItem())
+        XCTAssertNil(try JSONDecoder.bili.decode(RecommendFeedItem.self, from: Data(adCardGotoJSON.utf8)).asVideoItem())
+        XCTAssertNil(try JSONDecoder.bili.decode(RecommendFeedItem.self, from: Data(unplayableJSON.utf8)).asVideoItem())
+        XCTAssertEqual(
+            try JSONDecoder.bili.decode(RecommendFeedItem.self, from: Data(organicJSON.utf8)).asVideoItem()?.bvid,
+            "BV1Play")
+    }
 }
 
 nonisolated enum HomeFeedbackTestData {
-    static func video(id: Int = 1, mid: Int = 123) throws -> VideoItem {
+    static func video(id: Int = 1, mid: Int = 123, rid: Int = 21, tid: Int = 12345) throws -> VideoItem {
         let json = """
             {"id":9999,"param":"\(1000 + id)","bvid":"BV\(id)","card_goto":"av","goto":"av","title":"推荐\(id)","owner":{"mid":\(mid),"name":"UP\(mid)"},
+             "args":{"up_id":\(mid),"up_name":"UP\(mid)","rid":\(rid),"rname":"日常","tid":\(tid),"tname":"测试标签"},
              "three_point_v2":[
                {"type":"dislike","reasons":[{"id":"7","name":"不想看此类内容","toast":"将减少此类推荐"},{"id":7,"name":"重复"},{"id":9},{"name":"无 ID"}]},
                {"type":"feedback","reasons":[{"id":8,"name":"看过了","toast":"已反馈"}]},

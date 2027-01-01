@@ -281,4 +281,94 @@ extension LibraryStore {
         userDefaults.set(
             blockedHomeRecommendationUPMIDs.sorted().map(String.init), forKey: Self.blockedHomeRecommendationUPMIDsKey)
     }
+
+    static let hiddenHomeRecommendationTTL: TimeInterval = 30 * 24 * 60 * 60
+    static let hiddenHomeRecommendationMaxCountPerAccount = 500
+    static let hiddenHomeRecommendationMaxAccountBuckets = 8
+
+    nonisolated struct HomeHiddenRecommendationEntry: Codable, Equatable, Sendable {
+        let id: String
+        let hiddenAt: Date
+    }
+
+    static func normalizedHiddenHomeRecommendationBucketKey(for accountIdentity: String) -> String {
+        let base = accountIdentity.split(separator: "|", maxSplits: 1).first.map(String.init) ?? accountIdentity
+        return base.trimmedNil ?? "default"
+    }
+
+    func hiddenHomeRecommendationIDs(for accountIdentity: String, now: Date = Date()) -> Set<String> {
+        let bucketKey = Self.normalizedHiddenHomeRecommendationBucketKey(for: accountIdentity)
+        let (buckets, didPrune) = loadPrunedHiddenHomeRecommendationBuckets(now: now)
+        if didPrune { persistHiddenHomeRecommendationBuckets(buckets) }
+        return Set((buckets[bucketKey] ?? []).map(\.id))
+    }
+
+    func hideHomeRecommendation(id: String, for accountIdentity: String, now: Date = Date()) {
+        guard let normalizedID = id.trimmedNil else { return }
+        let bucketKey = Self.normalizedHiddenHomeRecommendationBucketKey(for: accountIdentity)
+        var (buckets, _) = loadPrunedHiddenHomeRecommendationBuckets(now: now)
+        var entries = (buckets[bucketKey] ?? []).filter { $0.id != normalizedID }
+        entries.append(HomeHiddenRecommendationEntry(id: normalizedID, hiddenAt: now))
+        if entries.count > Self.hiddenHomeRecommendationMaxCountPerAccount {
+            entries = Array(entries.suffix(Self.hiddenHomeRecommendationMaxCountPerAccount))
+        }
+        buckets[bucketKey] = entries
+        if buckets.count > Self.hiddenHomeRecommendationMaxAccountBuckets {
+            let keepKeys = Set(
+                buckets.sorted { ($0.value.last?.hiddenAt ?? .distantPast) > ($1.value.last?.hiddenAt ?? .distantPast) }
+                    .prefix(Self.hiddenHomeRecommendationMaxAccountBuckets)
+                    .map(\.key))
+            buckets = buckets.filter { keepKeys.contains($0.key) }
+        }
+        persistHiddenHomeRecommendationBuckets(buckets)
+    }
+
+    func unhideHomeRecommendation(id: String, for accountIdentity: String, now: Date = Date()) {
+        guard let normalizedID = id.trimmedNil else { return }
+        let bucketKey = Self.normalizedHiddenHomeRecommendationBucketKey(for: accountIdentity)
+        var (buckets, didPrune) = loadPrunedHiddenHomeRecommendationBuckets(now: now)
+        let beforeCount = buckets[bucketKey]?.count ?? 0
+        let filtered = (buckets[bucketKey] ?? []).filter { $0.id != normalizedID }
+        guard filtered.count != beforeCount || didPrune else { return }
+        if filtered.isEmpty {
+            buckets.removeValue(forKey: bucketKey)
+        } else {
+            buckets[bucketKey] = filtered
+        }
+        persistHiddenHomeRecommendationBuckets(buckets)
+    }
+
+    private func loadPrunedHiddenHomeRecommendationBuckets(now: Date)
+        -> ([String: [HomeHiddenRecommendationEntry]], Bool)
+    {
+        guard let data = userDefaults.data(forKey: Self.hiddenHomeRecommendationEntriesKey),
+            let decoded = try? JSONDecoder.bili.decode([String: [HomeHiddenRecommendationEntry]].self, from: data)
+        else { return ([:], false) }
+        var pruned: [String: [HomeHiddenRecommendationEntry]] = [:]
+        var changed = false
+        for (bucketKey, entries) in decoded {
+            let valid = entries.filter { entry in
+                !entry.id.isEmpty && now.timeIntervalSince(entry.hiddenAt) < Self.hiddenHomeRecommendationTTL
+            }
+            let capped =
+                valid.count > Self.hiddenHomeRecommendationMaxCountPerAccount
+                ? Array(valid.suffix(Self.hiddenHomeRecommendationMaxCountPerAccount))
+                : valid
+            if capped.count != entries.count { changed = true }
+            if !capped.isEmpty {
+                pruned[bucketKey] = capped
+            } else {
+                changed = true
+            }
+        }
+        return (pruned, changed)
+    }
+
+    private func persistHiddenHomeRecommendationBuckets(_ buckets: [String: [HomeHiddenRecommendationEntry]]) {
+        if buckets.isEmpty {
+            userDefaults.removeObject(forKey: Self.hiddenHomeRecommendationEntriesKey)
+        } else if let data = try? JSONEncoder.bili.encode(buckets) {
+            userDefaults.set(data, forKey: Self.hiddenHomeRecommendationEntriesKey)
+        }
+    }
 }

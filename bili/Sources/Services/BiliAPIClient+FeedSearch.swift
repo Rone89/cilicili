@@ -201,6 +201,17 @@ extension BiliAPIClient {
                 )
                 return videos
             case .app:
+                if context.isLoggedIn && !context.guestModeEnabled && (context.appAccessKey?.isEmpty != false) {
+                    Self.recommendLogger.info(
+                        "source=app fallback=web reason=missing-access-key freshIndex=\(freshIndex, privacy: .public)"
+                    )
+                    let fallbackContext = RecommendFallbackContext(
+                        fromSource: .app, reason: "missing-access-key", errorMessage: nil)
+                    let fallbackFreshIndex = await state.nextAppFallbackWebFreshIndex(
+                        for: freshIndex, scope: cursorScope)
+                    return try await fetchWebRecommendFeed(
+                        freshIndex: fallbackFreshIndex, limit: requestLimit, fallbackContext: fallbackContext)
+                }
                 let fallbackContext: RecommendFallbackContext
                 do {
                     let videos = try await fetchAppRecommendFeed(
@@ -310,9 +321,10 @@ extension BiliAPIClient {
         let context = await homeRecommendRequestContext()
         let cookieHeader = context.guestModeEnabled ? context.anonymousCookieHeader : context.cookieHeader
         let accessKey = context.guestModeEnabled ? nil : context.appAccessKey
+        let appBuvid = Self.appLoginBuvid()
         let authDiagnostics = Self.recommendAuthDiagnostics(
             cookieHeader: cookieHeader, accessKey: accessKey, isLoggedIn: context.isLoggedIn,
-            guestModeEnabled: context.guestModeEnabled)
+            guestModeEnabled: context.guestModeEnabled, appBuvid: appBuvid)
         let requestedIndex: Int
         if freshIndex <= 0 {
             await setHomeRecommendAppFeedIndex(nil, scope: cursorScope)
@@ -344,8 +356,13 @@ extension BiliAPIClient {
         profile: BiliAppSigner.Profile, fallbackProfile: BiliAppSigner.Profile?, cursorScope: RecommendFeedCursorScope
     ) async throws -> [VideoItem] {
         let query = Self.piliPlusStyleAppRecommendQuery(
-            freshIndex: requestedIndex, accessKey: accessKey, limit: limit, profile: profile)
-        let headerContext = Self.piliPodStyleAppRecommendHeaders(cookieHeader: cookieHeader, profile: profile)
+            freshIndex: requestedIndex, accessKey: accessKey, profile: profile)
+        let appBuvid = Self.appLoginBuvid()
+        let headerContext = Self.piliPodStyleAppRecommendHeaders(
+            cookieHeader: cookieHeader, profile: profile, appBuvid: appBuvid)
+        let resolvedAppVersion =
+            profile == .androidHD ? BiliAppSigner.Profile.androidLogin.appVersion : profile.appVersion
+        let resolvedBuild = query["build"] ?? profile.build
         let diagnosticsRequestID = UUID()
         homeRecommendDiagnosticsStore.recordRequest(
             HomeRecommendDiagnosticsSnapshot(
@@ -356,8 +373,8 @@ extension BiliAPIClient {
                 hasBuvid: authDiagnostics.hasBuvid, hasBuvidFP: authDiagnostics.hasBuvidFP,
                 identityKey: context.identityKey, requestedIndex: requestedIndex, nextIndex: nil, nextIndexSource: nil,
                 fingerprintSource: headerContext.fingerprintSource, sessionSource: headerContext.sessionSource,
-                appKeyHeader: headerContext.appKeyHeader, signedAppKey: profile.appKey, appVersion: profile.appVersion,
-                build: profile.build, network: query["network"],
+                appKeyHeader: headerContext.appKeyHeader, signedAppKey: profile.appKey, appVersion: resolvedAppVersion,
+                build: resolvedBuild, network: query["network"],
                 requestProfile: Self.appRecommendRequestProfileSummary(
                     query: query, headerContext: headerContext, profile: profile, fallbackProfile: fallbackProfile),
                 requestStartedAt: Date(), responseFinishedAt: nil, rawCount: nil, videoCardCount: nil, videoCount: nil,
@@ -368,9 +385,10 @@ extension BiliAPIClient {
         )
         let response: BiliResponse<RecommendFeedData>
         do {
-            response = try await get(base: appURL, path: "/x/v2/feed/index",
-                query: BiliAppSigner.sign(query, profile: profile), referer: "https://www.bilibili.com",
-                userAgent: profile.userAgent, cookieHeader: cookieHeader, additionalHeaders: headerContext.headers,
+            response = try await getAppSigned(
+                base: appURL, path: "/x/v2/feed/index",
+                query: BiliAppSigner.sign(query, profile: profile),
+                userAgent: profile.userAgent, additionalHeaders: headerContext.headers,
                 cachePolicy: .reloadIgnoringLocalCacheData, priority: URLSessionTask.highPriority)
         } catch {
             recordRecommendFailure(error.localizedDescription, requestID: diagnosticsRequestID)
@@ -493,24 +511,21 @@ extension BiliAPIClient {
         return []
     }
     private static func piliPlusStyleAppRecommendQuery(
-        freshIndex: Int, accessKey: String?, limit: Int?, profile: BiliAppSigner.Profile) -> [String: String] {
+        freshIndex: Int, accessKey: String?, profile: BiliAppSigner.Profile
+    ) -> [String: String] {
+        let appProfile = BiliAppSigner.Profile.androidLogin
         var query: [String: String] = profile == .androidHD
-            ? ["build": profile.build, "c_locale": "zh_CN", "channel": profile.channel, "column": "4",
-                "device": profile.device, "device_name": "android", "device_type": "0", "disable_rcmd": "0",
-                "flush": "5", "fnval": "976", "fnver": "0", "force_host": "2", "fourk": "1", "guidance": "0",
-                "https_url_req": "0", "idx": String(freshIndex), "login_event": accessKey == nil ? "0" : "1",
-                "mobi_app": profile.mobiApp, "network": "wifi", "platform": profile.platform, "player_net": "1",
-                "pull": freshIndex == 0 ? "true" : "false", "qn": "32", "recsys_mode": "0", "s_locale": "zh_CN",
-                "splash_id": "", "statistics": profile.statistics, "voice_balance": "0"]
-            : ["idx": String(freshIndex), "flush": "5", "pull": freshIndex == 0 ? "true" : "false",
-                "device": profile.device, "login_event": accessKey == nil ? "0" : "1", "network": "wifi",
-                "mobi_app": profile.mobiApp, "platform": profile.platform, "build": profile.build]
-        if let limit {
-            let pageSize = String(recommendRequestPageSize(limit))
-            query["ps"] = pageSize
-            query["page_size"] = pageSize
-        }
-        if let accessKey { query["access_key"] = accessKey }
+            ? ["build": appProfile.build, "c_locale": "zh_CN", "channel": appProfile.channel, "column": "2",
+                "device": "phone", "device_name": "android", "device_type": "0", "disable_rcmd": "0",
+                "flush": "8", "fnval": "976", "fnver": "0", "force_host": "2", "fourk": "1", "guidance": "1",
+                "https_url_req": "1", "idx": String(freshIndex), "mobi_app": "android_i", "network": "wifi",
+                "platform": appProfile.platform, "player_net": "1", "pull": freshIndex == 0 ? "true" : "false",
+                "qn": "32", "recsys_mode": "0", "s_locale": "zh_CN", "splash_id": "",
+                "statistics": appProfile.statistics, "voice_balance": "0"]
+            : ["idx": String(freshIndex), "flush": "8", "pull": freshIndex == 0 ? "true" : "false",
+                "device": profile.device, "network": "wifi", "mobi_app": profile.mobiApp,
+                "platform": profile.platform, "build": profile.build]
+        if let accessKey, !accessKey.isEmpty { query["access_key"] = accessKey }
         return query
     }
     private static func normalizedRecommendLimit(_ limit: Int?) -> Int? { limit.map { max(1, min($0, 50)) } }
@@ -522,20 +537,24 @@ extension BiliAPIClient {
     private static func appRecommendRequestProfileSummary(
         query: [String: String], headerContext: AppRecommendHeaderContext, profile: BiliAppSigner.Profile,
         fallbackProfile: BiliAppSigner.Profile?) -> String {
-        ["profile=\(profile.displayName)", "fallbackFrom=\(fallbackProfile?.displayName ?? "-")",
-            "mobi_app=\(profile.mobiApp)", "platform=\(profile.platform)", "appver=\(profile.appVersion)",
-            "build=\(profile.build)", "channel=\(profile.channel)", "device=\(query["device"] ?? "-")",
-            "column=\(query["column"] ?? "-")", "disableRcmd=\(query["disable_rcmd"] ?? "-")",
-            "network=\(query["network"] ?? "-")", "headerAppKey=\(headerContext.appKeyHeader)",
-            "signedAppKey=\(profile.appKey)", "accessKey=\(query["access_key"] == nil ? "0" : "1")",
+        let resolvedAppVersion =
+            profile == .androidHD ? BiliAppSigner.Profile.androidLogin.appVersion : profile.appVersion
+        return ["profile=\(profile.displayName)", "fallbackFrom=\(fallbackProfile?.displayName ?? "-")",
+            "mobi_app=\(query["mobi_app"] ?? profile.mobiApp)", "platform=\(query["platform"] ?? profile.platform)",
+            "appver=\(resolvedAppVersion)", "build=\(query["build"] ?? profile.build)", "channel=\(profile.channel)",
+            "device=\(query["device"] ?? "-")", "column=\(query["column"] ?? "-")",
+            "disableRcmd=\(query["disable_rcmd"] ?? "-")", "network=\(query["network"] ?? "-")",
+            "headerAppKey=\(headerContext.appKeyHeader)", "signedAppKey=\(profile.appKey)",
+            "accessKey=\(query["access_key"] == nil ? "0" : "1")",
             "statistics=\(query["statistics"] == nil ? "0" : "1")"].joined(separator: " ")
     }
     private static func recommendAuthDiagnostics(cookieHeader: String, accessKey: String?, isLoggedIn: Bool,
-        guestModeEnabled: Bool) -> RecommendAuthDiagnostics {
+        guestModeEnabled: Bool, appBuvid: String? = nil) -> RecommendAuthDiagnostics {
         let hasAccessKey = accessKey?.isEmpty == false
         let hasSESSDATA = cookieValue(named: "SESSDATA", in: cookieHeader) != nil
         let hasDedeUserID = cookieValue(named: "DedeUserID", in: cookieHeader) != nil
-        let hasBuvid = cookieValue(named: "buvid3", in: cookieHeader) != nil
+        let hasBuvid = (appBuvid?.isEmpty == false)
+            || cookieValue(named: "buvid3", in: cookieHeader) != nil
             || cookieValue(named: "buvid4", in: cookieHeader) != nil
         let hasBuvidFP = cookieValue(named: "buvid_fp", in: cookieHeader) != nil
             || cookieValue(named: "buvid_fp_plain", in: cookieHeader) != nil
@@ -605,12 +624,24 @@ extension BiliAPIClient {
         guard !context.guestModeEnabled, let accessKey = context.appAccessKey, !accessKey.isEmpty else {
             throw BiliAPIError.api(code: -101, message: "推荐反馈需要 APP 登录凭据，请重新登录或选择仅本机屏蔽")
         }
-        let response: BiliResponse<EmptyBiliPayload> = try await get(
-            base: appURL, path: cancel ? "/x/feed/dislike/cancel" : "/x/feed/dislike", query: BiliAppSigner.sign(
-                [
-                    "goto": metadata.goto, "id": String(metadata.targetID), kind.requestKey: String(reasonID),
-                    "access_key": accessKey, "build": "1", "mobi_app": "android", ], profile: .androidHD),
-            userAgent: BiliAppSigner.Profile.androidHD.userAgent, cookieHeader: context.cookieHeader,
+        let signingProfile = BiliAppSigner.Profile.androidHD
+        let appProfile = BiliAppSigner.Profile.androidLogin
+        let buvid = Self.appLoginBuvid()
+        let userMID = Self.cookieValue(named: "DedeUserID", in: context.cookieHeader)
+        var query: [String: String] = [
+            "goto": metadata.goto, "id": String(metadata.targetID), kind.requestKey: String(reasonID),
+            "access_key": accessKey, "build": appProfile.build, "mobi_app": "android_i",
+            "platform": appProfile.platform, "device": "phone",
+        ]
+        if let upMID = metadata.upMID, upMID > 0 { query["mid"] = String(upMID) }
+        if let rid = metadata.rid, rid > 0 { query["rid"] = String(rid) }
+        if let tagID = metadata.tagID, tagID > 0 { query["tag_id"] = String(tagID) }
+        var headers = Self.appSignedHeaders(buvid: buvid, profile: signingProfile, mid: userMID)
+        headers["app-key"] = "android64"
+        let response: BiliResponse<EmptyBiliPayload> = try await getAppSigned(
+            base: appURL, path: cancel ? "/x/feed/dislike/cancel" : "/x/feed/dislike",
+            query: BiliAppSigner.sign(query, profile: signingProfile),
+            userAgent: appProfile.userAgent, additionalHeaders: headers,
             cachePolicy: .reloadIgnoringLocalCacheData)
         try response.checkCode()
     }

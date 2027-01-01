@@ -28,6 +28,20 @@ nonisolated struct HomeRecommendationFeedbackMetadata: Codable, Hashable, Sendab
     let goto: String
     let targetID: Int
     let threePointV2: [RecommendationThreePoint]
+    let upMID: Int?
+    let rid: Int?
+    let tagID: Int?
+    init(
+        goto: String, targetID: Int, threePointV2: [RecommendationThreePoint],
+        upMID: Int? = nil, rid: Int? = nil, tagID: Int? = nil
+    ) {
+        self.goto = goto
+        self.targetID = targetID
+        self.threePointV2 = threePointV2
+        self.upMID = upMID
+        self.rid = rid
+        self.tagID = tagID
+    }
     func reasons(for kind: RecommendationFeedbackKind) -> [RecommendationFeedbackReason] {
         var seen = Set<Int>()
         return threePointV2.filter { $0.type == kind.rawValue }.flatMap { $0.reasons ?? [] }
@@ -120,17 +134,22 @@ nonisolated struct RecommendFeedItem: Identifiable, Decodable, Hashable, Sendabl
     let dimension: VideoDimension?
     let threePointV2: [RecommendationThreePoint]?
     let staff: [VideoStaffMember]?
+    let hasAdInfo: Bool
+    let canPlay: Int?
     let isCooperation: Bool
     let isChargingExclusive: Bool
     nonisolated var resolvedCardKind: String { goto ?? cardGoto ?? "-" }
     nonisolated var isVideoCard: Bool {
+        if hasAdInfo { return false }
+        if let canPlay, canPlay != 1 { return false }
+        if let cardGoto, cardGoto == "ad_av" || cardGoto == "ad_web_s" { return false }
         let target = goto ?? cardGoto
         return target == nil || target == "av" || target == "video"
     }
     enum CodingKeys: String, CodingKey {
         case aid, bvid, cid, title, pic, cover, uri, param, goto, idx, duration, pubdate, ctime, owner, args, desc
         case stat, dimension, badge, staff, rights, threePointV2 = "three_point_v2", idValue = "id"
-        case cardGoto = "card_goto", isCooperation = "is_cooperation"
+        case cardGoto = "card_goto", isCooperation = "is_cooperation", adInfo = "ad_info", canPlay = "can_play"
         case ownerInfo = "owner_info", descButton = "desc_button", recommendReason = "rcmd_reason"
         case bottomRecommendReason = "bottom_rcmd_reason", topRecommendReason = "top_rcmd_reason"
         case recommendReasonStyle = "rcmd_reason_style", bottomRecommendReasonStyle = "bottom_rcmd_reason_style"
@@ -183,6 +202,12 @@ nonisolated struct RecommendFeedItem: Identifiable, Decodable, Hashable, Sendabl
         dimension = try c.opt(.dimension)
         threePointV2 = try c.opt(.threePointV2)
         staff = try c.opt(.staff)
+        if c.contains(.adInfo) {
+            hasAdInfo = (try? c.decodeNil(forKey: .adInfo)) == false
+        } else {
+            hasAdInfo = false
+        }
+        canPlay = c.lossyInt(.canPlay)
         let rights: StoryFeedRights? = c.soft(.rights)
         isCooperation = (rights?.isCooperation == true) || (c.lossyBool(.isCooperation) == true)
             || ((staff?.count ?? 0) >= 2)
@@ -213,7 +238,13 @@ nonisolated struct RecommendFeedItem: Identifiable, Decodable, Hashable, Sendabl
             guard let points = threePointV2, !points.isEmpty, let target = cardGoto ?? goto,
                 let id = param.flatMap(Int.init) ?? idValue ?? aid, id > 0
             else { return nil }
-            return HomeRecommendationFeedbackMetadata(goto: target, targetID: id, threePointV2: points)
+            let resolvedUPMID = mergedOwner.flatMap { $0.mid > 0 ? $0.mid : nil }
+                ?? args?.upID.flatMap { $0 > 0 ? $0 : nil }
+            let resolvedRID = args?.rid.flatMap { $0 > 0 ? $0 : nil }
+            let resolvedTagID = args?.tid.flatMap { $0 > 0 ? $0 : nil }
+            return HomeRecommendationFeedbackMetadata(
+                goto: target, targetID: id, threePointV2: points,
+                upMID: resolvedUPMID, rid: resolvedRID, tagID: resolvedTagID)
         }()
         let reason = [
             recommendReason?.content, bottomRecommendReason?.content, topRecommendReason?.content,
@@ -235,17 +266,21 @@ nonisolated struct RecommendFeedItem: Identifiable, Decodable, Hashable, Sendabl
 }
 
 nonisolated struct RecommendFeedItemArgs: Decodable, Hashable, Sendable {
-    let upID: Int?
-    let upName, upFace: String?
+    let upID, rid, tid: Int?
+    let upName, upFace, rname, tname: String?
     enum CodingKeys: String, CodingKey {
-        case mid, uid, uname, name, author, face, avatar, upID = "up_id", upMID = "up_mid", upName = "up_name"
-        case upFace = "up_face"
+        case mid, uid, uname, name, author, face, avatar, rid, rname, tid, tname
+        case upID = "up_id", upMID = "up_mid", upName = "up_name", upFace = "up_face", tagID = "tag_id"
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         upID = c.lossyInt(.upID, .upMID, .mid, .uid)
+        rid = c.lossyInt(.rid)
+        tid = c.lossyInt(.tid, .tagID)
         upName = c.lossyStr(.upName, .uname, .name, .author)
         upFace = c.lossyStr(.upFace, .face, .avatar)
+        rname = c.lossyStr(.rname)
+        tname = c.lossyStr(.tname)
     }
     nonisolated var owner: VideoOwner? {
         guard upID != nil || upName != nil || upFace != nil else { return nil }

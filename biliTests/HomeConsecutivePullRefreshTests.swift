@@ -192,7 +192,10 @@ final class HomeConsecutivePullRefreshTests: XCTestCase {
         let keychain = KeychainStore.inMemory(service: "HomeConsecutivePullRefreshTests-\(UUID().uuidString)")
         let sessionStore = SessionStore(keychain: keychain)
         try? sessionStore.saveLoginCookies(
-            ["SESSDATA": "refresh-test", "DedeUserID": "1001", "buvid3": "buvid-test"],
+            [
+                "SESSDATA": "refresh-test", "DedeUserID": "1001", "buvid3": "buvid-test",
+                "access_key": "refresh-access-key",
+            ],
             credentialKind: .appQRCodeTV)
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [PullRefreshMockURLProtocol.self]

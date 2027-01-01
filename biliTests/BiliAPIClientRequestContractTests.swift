@@ -4190,11 +4190,23 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         for request in appRequests {
             let query = Self.queryValues(for: request)
             XCTAssertEqual(query["idx"], "4")
-            XCTAssertEqual(query["ps"], "3")
-            XCTAssertEqual(query["page_size"], "3")
-            XCTAssertEqual(query["login_event"], "0")
+            XCTAssertNil(query["ps"])
+            XCTAssertNil(query["page_size"])
+            XCTAssertNil(query["login_event"])
             XCTAssertNil(query["access_key"])
+            XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "Origin"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "Referer"))
+            XCTAssertTrue(BiliRiskControlIdentity.isValidAppBuvid(request.value(forHTTPHeaderField: "buvid") ?? ""))
         }
+        let primaryQuery = Self.queryValues(for: try XCTUnwrap(appRequests.first))
+        XCTAssertEqual(primaryQuery["mobi_app"], "android_i")
+        XCTAssertEqual(primaryQuery["build"], "8430300")
+        XCTAssertEqual(primaryQuery["device"], "phone")
+        XCTAssertEqual(primaryQuery["column"], "2")
+        XCTAssertEqual(primaryQuery["flush"], "8")
+        XCTAssertEqual(primaryQuery["guidance"], "1")
+        XCTAssertEqual(primaryQuery["https_url_req"], "1")
         XCTAssertNotNil(recorder.requests.first(where: { $0.url?.path == "/x/web-interface/wbi/index/top/feed/rcmd" }))
     }
     @MainActor func testHomeRecommendAppReturnsPrimaryProfileResultWithoutWebFallback() async throws {
@@ -4215,8 +4227,50 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         XCTAssertEqual(videos.map(\.bvid), ["BV1HomeFeedTest"])
         let appRequests = recorder.requests.filter { $0.url?.path == "/x/v2/feed/index" }
         XCTAssertEqual(appRequests.count, 1)
-        XCTAssertEqual(Self.queryValues(for: try XCTUnwrap(appRequests.first))["access_key"], "app-access-key")
+        let appRequest = try XCTUnwrap(appRequests.first)
+        let appQuery = Self.queryValues(for: appRequest)
+        XCTAssertEqual(appQuery["access_key"], "app-access-key")
+        XCTAssertEqual(appQuery["mobi_app"], "android_i")
+        XCTAssertEqual(appQuery["build"], "8430300")
+        XCTAssertNil(appQuery["login_event"])
+        XCTAssertNil(appQuery["ps"])
+        XCTAssertNil(appRequest.value(forHTTPHeaderField: "Cookie"))
+        XCTAssertNil(appRequest.value(forHTTPHeaderField: "Origin"))
+        XCTAssertNil(appRequest.value(forHTTPHeaderField: "Referer"))
+        XCTAssertEqual(appRequest.value(forHTTPHeaderField: "x-bili-mid"), "1001")
+        XCTAssertEqual(appRequest.value(forHTTPHeaderField: "x-bili-aurora-zone"), "sh001")
+        XCTAssertTrue(BiliRiskControlIdentity.isValidAppBuvid(appRequest.value(forHTTPHeaderField: "buvid") ?? ""))
         XCTAssertNil(recorder.requests.first(where: { $0.url?.path == "/x/web-interface/wbi/index/top/feed/rcmd" }))
+    }
+    @MainActor func testHomeRecommendAppLoggedInWithoutAccessKeyAutomaticallyFallsBackToWeb() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            if request.url?.path == "/x/web-interface/nav" {
+                return Self.response(
+                    for: request,
+                    body:
+                        #"{"code":0,"data":{"wbi_img":{"img_url":"https://i.example.com/abc.png","sub_url":"https://i.example.com/def.png"}}}"#
+                )
+            }
+            return Self.response(
+                for: request,
+                body:
+                    #"{"code":0,"data":{"item":[{"id":789,"bvid":"BV1WebAccountFallback","title":"网页账号推荐","goto":"av"}]}}"#
+            )
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let api = try makeAPI(
+            cookieHeader: "SESSDATA=session-value; DedeUserID=1001", accessKey: nil, recommendSource: .app)
+        let videos = try await api.fetchRecommendFeed(freshIndex: 0, limit: 1)
+        XCTAssertEqual(videos.map(\.bvid), ["BV1WebAccountFallback"])
+        XCTAssertTrue(recorder.requests.filter { $0.url?.path == "/x/v2/feed/index" }.isEmpty)
+        let webRequest = try XCTUnwrap(
+            recorder.requests.first(where: { $0.url?.path == "/x/web-interface/wbi/index/top/feed/rcmd" }))
+        XCTAssertEqual(cookieValues(in: webRequest.value(forHTTPHeaderField: "Cookie"))["SESSDATA"], "session-value")
+        XCTAssertEqual(HomeRecommendDiagnosticsStore.shared.snapshot.fallbackFromSource, .app)
+        XCTAssertEqual(HomeRecommendDiagnosticsStore.shared.snapshot.fallbackReason, "missing-access-key")
     }
     @MainActor func testHomeRecommendAppAPIErrorsFallBackToWeb() async throws {
         await BiliAPIResponseMemoryCache.shared.clear()
@@ -4589,8 +4643,24 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
                 XCTAssertNil(query[kind == .dislike ? "feedback_id" : "reason_id"])
                 XCTAssertEqual(query["access_key"], "main-access-key")
                 XCTAssertEqual(query["appkey"], BiliAppSigner.Profile.androidHD.appKey)
-                XCTAssertEqual(query["build"], "1")
-                XCTAssertEqual(query["mobi_app"], "android")
+                XCTAssertEqual(query["build"], BiliAppSigner.Profile.androidLogin.build)
+                XCTAssertEqual(query["mobi_app"], "android_i")
+                XCTAssertEqual(query["platform"], "android")
+                XCTAssertEqual(query["device"], "phone")
+                XCTAssertEqual(query["mid"], "123")
+                XCTAssertEqual(query["rid"], "21")
+                XCTAssertEqual(query["tag_id"], "12345")
+                XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+                XCTAssertNil(request.value(forHTTPHeaderField: "Origin"))
+                XCTAssertNil(request.value(forHTTPHeaderField: "Referer"))
+                XCTAssertEqual(request.value(forHTTPHeaderField: "env"), "prod")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "app-key"), "android64")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "x-bili-mid"), "1001")
+                XCTAssertEqual(
+                    request.value(forHTTPHeaderField: "x-bili-aurora-eid"),
+                    BiliRiskControlIdentity.auroraEid(for: "1001"))
+                XCTAssertEqual(request.value(forHTTPHeaderField: "x-bili-aurora-zone"), "sh001")
+                XCTAssertTrue(BiliRiskControlIdentity.isValidAppBuvid(request.value(forHTTPHeaderField: "buvid") ?? ""))
                 var unsigned = query
                 unsigned.removeValue(forKey: "sign")
                 let timestamp = try XCTUnwrap(query["ts"].flatMap(Int.init))
@@ -4791,6 +4861,9 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         model.updateFeed(videos)  // Response started before feedback completed.
         XCTAssertEqual(model.videos.map(\.id), ["BV2", "BV3"])
         XCTAssertFalse(model.isSubmittingRecommendationFeedback)
+        let relaunchedModel = HomeViewModel(api: api, libraryStore: api.libraryStore, sessionStore: api.sessionStore)
+        relaunchedModel.updateFeed(videos)
+        XCTAssertEqual(relaunchedModel.videos.map(\.id), ["BV2", "BV3"])
     }
     @MainActor func testHomeFeedbackAndRemoteBlockFailureDoNotMutateFeedOrBlocks() async throws {
         RequestContractURLProtocol.install { request in
@@ -4913,6 +4986,10 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         XCTAssertEqual(model.retainedRecommendVideos.map(\.id), ["BV1", "BV2", "BV3"])
         XCTAssertEqual(model.lastSeenMarkerIndex, 2)
         XCTAssertEqual(model.retainedRecommendLastSeenMarkerIndex, 2)
+        let relaunchedAfterUndo = HomeViewModel(
+            api: api, libraryStore: api.libraryStore, sessionStore: api.sessionStore)
+        relaunchedAfterUndo.updateFeed(videos)
+        XCTAssertEqual(relaunchedAfterUndo.videos.map(\.id), ["BV1", "BV2", "BV3"])
     }
     @MainActor func testHomeBlockUPUndoSupportsLocalAndRemoteUnblockWithExactMarker() async throws {
         let recorder = RequestContractRecorder()

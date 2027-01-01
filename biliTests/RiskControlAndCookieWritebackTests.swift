@@ -123,6 +123,8 @@ final class RiskControlAndCookieWritebackTests: XCTestCase {
             profile: .androidHD)
         XCTAssertEqual(ctx.headers["x-bili-mid"], "12345678")
         XCTAssertEqual(ctx.headers["x-bili-aurora-eid"], BiliRiskControlIdentity.auroraEid(for: "12345678"))
+        XCTAssertEqual(ctx.headers["x-bili-aurora-zone"], "sh001")
+        XCTAssertTrue(BiliRiskControlIdentity.isValidAppBuvid(ctx.headers["buvid"] ?? ""))
         XCTAssertEqual(ctx.headers["fp_local"]?.count, 64)
         XCTAssertEqual(ctx.headers["session_id"]?.count, 8)
     }
