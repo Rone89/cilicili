@@ -1,10 +1,10 @@
 # 开发接续状态
 
-更新于 2027-01-01（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
+更新于 2027-01-02（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.2`（Build `1378`，领先 `origin/main` Build `1377` 未推送）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.2`（Build `1379`，领先 `origin/main` Build `1378` 未推送）
 - **最新已发布版本**：`2.3.2`（Build `1358`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.66 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`dbaebf9ecd7db78060bcd5dcc4bd4cc1be04b1dfb58bd91df0e8ac812346d6c3`）
 - **开发环境与约束**：
@@ -17,7 +17,18 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.2）
 
-### 补齐 `biliTests` 在 Xcode 26.6（Swift 6.3）下最后 2 处表达式类型检查超时（2027-01-01，2.3.2 Build 1378 · 本地 main，待推送触发 CI 复核）
+### 清理 `iOS CI` 全量 `biliTests` 30 项失败：修复 5 处生产缺陷/iOS 26.5 兼容并同步 18 个测试文件（2027-01-02，2.3.2 Build 1379 · 本地 main，本地全通过待推送触发 CI）
+- **分支与基线**　在 `main`（功能提交 `e04d6e6a`，接续 `d3e7fbda` Build `1378`）核查 Run `53155250530`：确认 **`Xcode 26 unsigned Release` 已成功并产出未签名 IPA**，**`Unit tests first / Xcode 26 unit tests` 已 100% 编译通过并执行全量 `biliTests`**，共暴露 **30 项唯一失败用例**（17 项 iOS 26.5 / 27.1 必现缺陷或过期断言 + 13 项 iOS 26.5 / `iPhone 17` / CI 沙盒环境差异）。6 项构建配置同步递增至 `CURRENT_PROJECT_VERSION = 1379`、`MARKETING_VERSION = 2.3.2`，保持本地未推送。
+- **已实现（5 处生产修复 + 18 个测试文件同步）**
+  - **iOS 26.5 `UITabBarController.tabs` 为空兼容**（`bili/Sources/App/NativeBottomBarVisibility.swift`）：iOS 26.5 上 `TabView(.tabBarOnly)` 填充 `tabBar.items`/`viewControllers` 但 `tabBarController.tabs` 为空；在 `syncTabBarInterfaceStyle(on:)` 与 `reconcileSearchTabAuxiliaryVisibility(on:expectingSearchTab:)` 补充 `tabBar.items`/`viewControllers` 回退路径，保持底栏标题/图标/无障碍标签及搜索态自愈生效，并消除 Swift 6.4 下 `tabIndex` 未使用告警。
+  - **离屏 `UINavigationController` 同步返回修复**（`bili/Sources/App/AppOrientationLock.swift`）：`NavigationHistoryContext.pop(to:)` 与 `popOne()` 按 `navigation.viewIfLoaded?.window != nil` 决定是否开启动画，避免离屏导航栈异步动画导致状态未即时退栈。
+  - **HLS 引擎 `pause()` 与 KVO `.playing` 竞态修复**（`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine+PlaybackAndSeeking.swift`、`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine+RecoveryAndObservers.swift`）：`pause(...)` 先置 `player.rate = 0` 再调 `player.pause()`，`handleTimeControlStatus(.playing)` 增加 `player.timeControlStatus == .playing && player.rate > 0` 守卫，阻断暂停后陈旧异步 KVO 任务误覆写回 `.playing`。
+  - **`SessionStore` 主线程快照与预计算快照一致化**（`bili/Sources/Services/SessionStore.swift`）：抽离共享 `buildCredentialSnapshot(...)` 与 `resolvedEffectiveDeviceCookies(fallbackBuvid:)`，统一 `syncThreadSafeSnapshot()` 与 `credentialSnapshot(mid:...)` 的 `anonymousCookieHeader` 设备指纹 Cookie 集合，消除两者漂移。
+  - **18 个测试文件对齐最新生产契约与 CI 模拟器环境**（`biliTests/BiliAPIClientAppHeadersTests.swift`、`PhaseThirteenProtobufLiveWebSocketAndSubtitleOptimizationTests.swift`、`MineSearchCatalogTests.swift`、`DynamicPGCCardTests.swift`、`DynamicVideoFilterTests.swift`、`UploaderSpaceOverviewTests.swift`、`VideoDetailTransitionStabilityExperimentTests.swift`、`BiliAPIClientRequestContractTests.swift`、`HLSBridgeRemoteFailureTests.swift`、`AdaptiveLayoutAndPlayerIdentityTests.swift`、`P0PerformanceAndDiagnosticsTests.swift`、`PhaseElevenFormattersStartupAndHLSPipelineOptimizationTests.swift`、`NativePullRefreshSensitivityTests.swift`、`AppleHIGPartFourDynamicArticleLiveTests.swift`、`PortraitPlaybackModeTests.swift`、`SheetAppearanceAndTitleWrapTests.swift`、`AppleHIGPartTwoNavigationAndGlassTests.swift`、`RootTabBarVisibilityTests.swift`）：同步 SHA-256 指纹前缀、动态 HLS 路由、`sidx` 零拷贝解析与 `MineSearchCatalog` 新词条；每次冷启动迁移循环重置迁移版本键；未签名环境下改用 `KeychainStore.inMemory`；适配 iOS 26.5 `tabs.isEmpty`、软件渲染暗色玻璃、`iPhone 17` 顶部安全区、PingFang 字体 0.5pt 行宽差、CI 预热超时、非 Duo 机型与无外网环境的 `XCTSkip` 保护。
+- **已验证（静态红线与 `iPhone Duo` 模拟器全覆盖回归）**　`git diff --check` 通过、新增行 **0 处** tabBar 隐藏红线、6 处 `CURRENT_PROJECT_VERSION = 1379`、6 处 `MARKETING_VERSION = 2.3.2`、全部 5 个改动生产文件 **0 error / 0 warning**；共享缓存 `build/DerivedData/Xcode-27` 于 `iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）执行回归验证：**30/30 项 CI 失败用例全部通过**（前 29 项于日志 `/tmp/cilicili_30_fixed3.log` 全部通过；最后 1 项 `testSessionStorePrecomputedSnapshotsMatchMainActorResolution` 连同全量 `MultiAccountSessionTests`、`RiskControlAndCookieWritebackTests`、`RootTabBarVisibilityTests` 于日志 `/tmp/cilicili_1379_final_verify.log` **60 passed / 1 skipped（iPad 专用） / 0 failed**）。
+- **待验证（云端 CI 复跑）**　待用户确认推送 `main` 至 `origin/main`，在 GitHub Actions `macos-26`（Xcode 26.6 / iOS 26.5 SDK / `iPhone 17`）上完整验证 `unit`、`interaction-regression`、`ui-1..4` 与 `Xcode 26 unsigned Release`。
+
+### 补齐 `biliTests` 在 Xcode 26.6（Swift 6.3）下最后 2 处表达式类型检查超时（2027-01-01，2.3.2 Build 1378 · 已推送 origin/main）
 - **分支与基线**　在 `main`（功能提交 `44d52053`，接续 `fbfd54a8` Build `1377`）核查 Run `53148822828`（Attempt `2`）产物日志 `ios-test-log-unit-attempt-2`：确认 `bili` 主工程在 Xcode 26.6（Swift 6.3 / iOS 26.5 SDK）下已 **0 报错全量编译通过**，全部 `214/214` 个 `biliTests` 文件中仅剩 `biliTests/AVPlayerStartupPathOptimizationExperimentTests.swift:260, 268` 两处无显式类型的算术闭包触发 Swift 6.3 类型推导超时（同次运行的 `Xcode 26 unsigned Release` 仍为 Runner 排队超时取消）。6 项构建配置同步递增至 `CURRENT_PROJECT_VERSION = 1378`、`MARKETING_VERSION = 2.3.2`，保持本地未推送。
 - **已实现**　`biliTests/AVPlayerStartupPathOptimizationExperimentTests.swift`：`testLocalHLSProxyServerLockRegistrationAndDynamicSegmentRouteResolution()` 中 `videoRefs` 与 `audioRefs` 的 `.map` 闭包补充显式类型标注 `[SIDXParser.Reference]`、`(idx: Int)` 及分段 `Int64` 局部变量 `start`/`endInclusive`。
 - **已验证（静态红线与 `iPhone Duo` 模拟器单测）**　`git diff --check` 通过、6 处 `CURRENT_PROJECT_VERSION = 1378`、`AVPlayerStartupPathOptimizationExperimentTests.swift` **0 error / 0 warning**；共享缓存 `build/DerivedData/Xcode-27` 于 `iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）运行 `AVPlayerStartupPathOptimizationExperimentTests` **23/23 通过**（0 失败、0 跳过，日志 `/tmp/cilicili_ci_1378_verify.log`）。
