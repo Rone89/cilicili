@@ -71,6 +71,16 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
     var cookieHeader: String
     var accessKey: String?
     var credentialKind: LoginCredentialKind
+    var refreshToken: String? = nil
+    var accessKeyExpiresAt: Int? = nil
+}
+
+nonisolated struct AppAccountTokenMetadata: Equatable, Sendable {
+    let mid: Int
+    let accessKey: String
+    let refreshToken: String?
+    let expiresAt: Int?
+    let credentialKind: LoginCredentialKind
 }
 
 @MainActor final class SessionStore: ObservableObject {
@@ -95,6 +105,7 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
     private let defaults: UserDefaults
     private let sessdataKey = "SESSDATA"
     private let accessKeyKey = "ACCESS_KEY"
+    private let refreshTokenKey = "REFRESH_TOKEN"
     private let loginCookieHeaderKey = "LOGIN_COOKIE_HEADER"
     private let loginCredentialKindKey = "LOGIN_CREDENTIAL_KIND"
     private let accountRegistryKey = "MULTI_ACCOUNT_REGISTRY_V1"
@@ -533,8 +544,8 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
             ScopedCommentDraftCache.shared.remove(accountMID: mid)
         }
         for key in [
-            accountRegistryKey, accountCredentialsBundleKey, sessdataKey, accessKeyKey, loginCookieHeaderKey,
-            loginCredentialKindKey,
+            accountRegistryKey, accountCredentialsBundleKey, sessdataKey, accessKeyKey, refreshTokenKey,
+            loginCookieHeaderKey, loginCredentialKindKey,
         ] {
             try? keychain.delete(key)
         }
@@ -710,9 +721,23 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
         for name in Self.deviceFingerprintCookieNames where mergedCookies[name]?.isEmpty != false {
             if let cached = anonymousDeviceCookies[name]?.trimmedNil { mergedCookies[name] = cached }
         }
+        let incomingAccessKey = cookies["access_key"]?.trimmedNil
+        let resolvedAccessKey = incomingAccessKey ?? (replacesSession ? nil : existing?.accessKey)
+        let incomingRefreshToken = cookies["refresh_token"]?.trimmedNil
+        let resolvedRefreshToken = incomingRefreshToken ?? (replacesSession ? nil : existing?.refreshToken)
+        let incomingExpiresAt: Int? = {
+            if let expiresAt = cookies["access_key_expires_at"]?.trimmedNil.flatMap(Int.init), expiresAt > 0 {
+                return expiresAt
+            }
+            if let expiresIn = cookies["access_key_expires_in"]?.trimmedNil.flatMap(Int.init), expiresIn > 0 {
+                return Int(Date().timeIntervalSince1970) + expiresIn
+            }
+            return nil
+        }()
+        let resolvedExpiresAt = incomingExpiresAt ?? (replacesSession ? nil : existing?.accessKeyExpiresAt)
         let credentials = StoredBiliAccountCredentials(cookieHeader: Self.cookieHeader(from: mergedCookies),
-            accessKey: cookies["access_key"]?.trimmedNil ?? (replacesSession ? nil : existing?.accessKey),
-            credentialKind: credentialKind)
+            accessKey: resolvedAccessKey, credentialKind: credentialKind,
+            refreshToken: resolvedRefreshToken, accessKeyExpiresAt: resolvedExpiresAt)
         try persistAccountCredentials(credentials, for: mid)
         credentialsByMID[mid] = credentials
         if let index = accounts.firstIndex(where: { $0.mid == mid }) {
@@ -803,16 +828,76 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
             try keychain.save(value, for: accountRegistryKey)
         }
     }
+    func appTokenMetadata(forAccountMID mid: Int? = nil) -> AppAccountTokenMetadata? {
+        guard let targetMID = mid ?? mainAccountMID,
+            let credentials = credentialsByMID[targetMID],
+            let accessKey = credentials.accessKey?.trimmedNil
+        else { return nil }
+        return AppAccountTokenMetadata(
+            mid: targetMID, accessKey: accessKey, refreshToken: credentials.refreshToken?.trimmedNil,
+            expiresAt: credentials.accessKeyExpiresAt, credentialKind: credentials.credentialKind)
+    }
+    func updateAccessKeyExpiresAt(_ expiresAt: Int, forAccountMID mid: Int) {
+        guard expiresAt > 0, var credentials = credentialsByMID[mid],
+            credentials.accessKeyExpiresAt != expiresAt
+        else { return }
+        credentials.accessKeyExpiresAt = expiresAt
+        credentialsByMID[mid] = credentials
+        try? persistCredentialsBundle()
+    }
+    func applyRefreshedAppSession(
+        forAccountMID mid: Int, accessKey newAccessKey: String, refreshToken newRefreshToken: String?,
+        expiresAt newExpiresAt: Int?, cookies refreshedCookies: [String: String]
+    ) {
+        guard let trimmedAccessKey = newAccessKey.trimmedNil, var credentials = credentialsByMID[mid] else { return }
+        var mergedCookies = Self.cookieValues(in: credentials.cookieHeader)
+        let allowedRefreshCookies = Set(["SESSDATA", "bili_jct", "DedeUserID", "DedeUserID__ckMd5", "sid", "b_nut"])
+        for (name, value) in refreshedCookies where allowedRefreshCookies.contains(name) {
+            if let trimmed = value.trimmedNil { mergedCookies[name] = trimmed }
+        }
+        mergedCookies["DedeUserID"] = String(mid)
+        credentials.cookieHeader = Self.cookieHeader(from: mergedCookies)
+        credentials.accessKey = trimmedAccessKey
+        if let trimmedRefresh = newRefreshToken?.trimmedNil { credentials.refreshToken = trimmedRefresh }
+        if let newExpiresAt, newExpiresAt > 0 { credentials.accessKeyExpiresAt = newExpiresAt }
+        credentialsByMID[mid] = credentials
+        try? persistAccountCredentials(credentials, for: mid)
+        try? persistCredentialsBundle()
+        if mainAccountMID == mid {
+            syncPublishedMainAccount()
+            try? mirrorMainCredentialsToLegacyKeys()
+        }
+        syncThreadSafeSnapshot()
+    }
+    func markAccessKeyInvalidated(forAccountMID mid: Int, expectedAccessKey: String) {
+        guard var credentials = credentialsByMID[mid],
+            credentials.accessKey?.trimmedNil == expectedAccessKey
+        else { return }
+        credentials.accessKey = nil
+        credentials.accessKeyExpiresAt = nil
+        credentialsByMID[mid] = credentials
+        try? persistAccountCredentials(credentials, for: mid)
+        try? persistCredentialsBundle()
+        if mainAccountMID == mid {
+            syncPublishedMainAccount()
+            try? mirrorMainCredentialsToLegacyKeys()
+        }
+        syncThreadSafeSnapshot()
+    }
     private func persistAccountCredentials(_ credentials: StoredBiliAccountCredentials, for mid: Int) throws {
         try keychain.save(credentials.cookieHeader, for: "MULTI_ACCOUNT_\(mid)_COOKIE_HEADER")
         try keychain.save(credentials.credentialKind.rawValue, for: "MULTI_ACCOUNT_\(mid)_CREDENTIAL_KIND")
         if let accessKey = credentials.accessKey?.trimmedNil {
             try keychain.save(accessKey, for: "MULTI_ACCOUNT_\(mid)_ACCESS_KEY")
         } else { try keychain.delete("MULTI_ACCOUNT_\(mid)_ACCESS_KEY") }
+        if let refreshToken = credentials.refreshToken?.trimmedNil {
+            try keychain.save(refreshToken, for: "MULTI_ACCOUNT_\(mid)_REFRESH_TOKEN")
+        } else { try keychain.delete("MULTI_ACCOUNT_\(mid)_REFRESH_TOKEN") }
     }
     private func deleteAccountCredentials(for mid: Int) throws {
         try keychain.delete("MULTI_ACCOUNT_\(mid)_COOKIE_HEADER")
         try keychain.delete("MULTI_ACCOUNT_\(mid)_ACCESS_KEY")
+        try keychain.delete("MULTI_ACCOUNT_\(mid)_REFRESH_TOKEN")
         try keychain.delete("MULTI_ACCOUNT_\(mid)_CREDENTIAL_KIND")
     }
     private func mirrorMainCredentialsToLegacyKeys() throws {
@@ -823,6 +908,9 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
         if let accessKey = credentials.accessKey?.trimmedNil {
             try keychain.save(accessKey, for: accessKeyKey)
         } else { try keychain.delete(accessKeyKey) }
+        if let refreshToken = credentials.refreshToken?.trimmedNil {
+            try keychain.save(refreshToken, for: refreshTokenKey)
+        } else { try keychain.delete(refreshTokenKey) }
     }
     private func persistCredentialsBundle() throws {
         guard credentialStorageError == nil else { throw KeychainError.recoveryRequired }
@@ -850,7 +938,8 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
         else { return nil }
         return StoredBiliAccountCredentials(
             cookieHeader: header, accessKey: try? keychain.read("MULTI_ACCOUNT_\(mid)_ACCESS_KEY"),
-            credentialKind: loadCredentialKind(from: keychain, key: "MULTI_ACCOUNT_\(mid)_CREDENTIAL_KIND"))
+            credentialKind: loadCredentialKind(from: keychain, key: "MULTI_ACCOUNT_\(mid)_CREDENTIAL_KIND"),
+            refreshToken: try? keychain.read("MULTI_ACCOUNT_\(mid)_REFRESH_TOKEN"))
     }
     private static func loadCredentialKind(from keychain: KeychainStore, key: String) -> LoginCredentialKind {
         (try? keychain.read(key)).flatMap(LoginCredentialKind.init(rawValue:)) ?? .unknown

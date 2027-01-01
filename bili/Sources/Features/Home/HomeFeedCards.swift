@@ -177,6 +177,10 @@ nonisolated enum HomeVideoCardContextMenuPolicy {
         if let recommendationFeedback {
             if (video.owner?.mid ?? 0) > 0 { return true }
             if recommendationFeedback.canSubmit, video.recommendationFeedback?.hasReasons == true { return true }
+            if recommendationFeedback.canSubmit, (video.aid ?? 0) > 0, recommendationFeedback.hasFallbackDislike {
+                return true
+            }
+            if recommendationFeedback.hasLocalHide { return true }
         }
         return false
     }
@@ -399,9 +403,28 @@ struct HomeFeedSkeletonSection: View {
 }
 
 struct HomeRecommendationFeedbackActions {
-    let canSubmit, canSynchronizeBlock, isBusy: Bool
+    let canSubmit, canSynchronizeBlock, isBusy, hasFallbackDislike, hasLocalHide: Bool
     let submit: (VideoItem, RecommendationFeedbackKind, RecommendationFeedbackReason) async -> Void
     let block: (VideoOwner, Bool) async -> Void
+    let submitFallbackDislike: ((VideoItem) async -> Void)?
+    let hideLocally: ((VideoItem) -> Void)?
+    init(
+        canSubmit: Bool, canSynchronizeBlock: Bool, isBusy: Bool,
+        submit: @escaping (VideoItem, RecommendationFeedbackKind, RecommendationFeedbackReason) async -> Void,
+        block: @escaping (VideoOwner, Bool) async -> Void,
+        submitFallbackDislike: ((VideoItem) async -> Void)? = nil,
+        hideLocally: ((VideoItem) -> Void)? = nil
+    ) {
+        self.canSubmit = canSubmit
+        self.canSynchronizeBlock = canSynchronizeBlock
+        self.isBusy = isBusy
+        self.hasFallbackDislike = submitFallbackDislike != nil
+        self.hasLocalHide = hideLocally != nil
+        self.submit = submit
+        self.block = block
+        self.submitFallbackDislike = submitFallbackDislike
+        self.hideLocally = hideLocally
+    }
 }
 
 struct HomeRecommendationFeedbackMenu: ViewModifier {
@@ -474,8 +497,16 @@ struct HomeRecommendationFeedbackMenu: ViewModifier {
                         }
                     }
                     if let actions {
-                        if actions.canSubmit, !actions.isBusy, video.recommendationFeedback?.hasReasons == true {
-                            Button("不感兴趣") { showsFeedbackReasons = true }
+                        if !actions.isBusy {
+                            if actions.canSubmit, video.recommendationFeedback?.hasReasons == true {
+                                Button("不感兴趣") { showsFeedbackReasons = true }
+                            } else if actions.canSubmit, (video.aid ?? 0) > 0,
+                                let fallbackDislike = actions.submitFallbackDislike
+                            {
+                                Button("不感兴趣") { Task { await fallbackDislike(video) } }
+                            } else if let hideLocally = actions.hideLocally {
+                                Button("不感兴趣（仅本机隐藏）") { hideLocally(video) }
+                            }
                         }
                         if (video.owner?.mid ?? 0) > 0, !actions.isBusy {
                             Button("屏蔽该 UP") { showsBlockConfirmation = true }

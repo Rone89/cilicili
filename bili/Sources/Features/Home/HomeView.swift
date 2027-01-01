@@ -500,7 +500,9 @@ struct HomeFeedScreenContent: View {
                     canSubmit: viewModel.canSubmitRecommendationFeedback,
                     canSynchronizeBlock: viewModel.canSynchronizeRecommendationBlock,
                     isBusy: viewModel.isSubmittingRecommendationFeedback,
-                    submit: viewModel.performRecommendationFeedback, block: viewModel.blockRecommendationUP) : nil)
+                    submit: viewModel.performRecommendationFeedback, block: viewModel.blockRecommendationUP,
+                    submitFallbackDislike: viewModel.performFallbackVideoDislike,
+                    hideLocally: viewModel.hideRecommendationLocally) : nil)
     }
     var body: some View {
         let layout = effectiveLayout

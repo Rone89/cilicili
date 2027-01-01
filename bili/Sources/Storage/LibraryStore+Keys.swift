@@ -101,6 +101,7 @@ extension LibraryStore {
     static let blockedHomeRecommendationUPNamesKey = "cc.bili.home.blockedUPNames.v1"
     static let blockedHomeRecommendationUPMIDsKey = "cc.bili.home.blockedUPMIDs.v1"
     static let hiddenHomeRecommendationEntriesKey = "cc.bili.home.hiddenRecommendationEntries.v1"
+    static let softHiddenHomeRecommendationFiltersKey = "cc.bili.home.softHiddenFilters.v1"
     static let videoDetailActionButtonStyleKey = "cc.bili.videoDetail.actionButtonStyle.v1"
     static let showsVideoDetailActionCountsKey = "cc.bili.videoDetail.showsActionCounts.v1"
     static let showsVideoDetailTagsKey = "cc.bili.videoDetail.showsTags.v1"

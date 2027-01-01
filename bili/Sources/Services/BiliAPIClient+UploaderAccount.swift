@@ -762,6 +762,124 @@ extension BiliAPIClient {
             }
         return AppQRCodeLoginPollResult(status: status, message: response.displayMessage, loginData: response.payload)
     }
+    private static let appAccessKeyRefreshWindowSeconds = 5 * 24 * 60 * 60
+    func fetchAppOAuthInfo(accessKey: String, mid: Int) async throws -> AppOAuthInfoData {
+        let profile = BiliAppSigner.Profile.androidHD
+        let buvid = Self.appLoginBuvid()
+        let headers = Self.appSignedHeaders(buvid: buvid, profile: profile, mid: String(mid))
+        let query = BiliAppSigner.sign(["access_key": accessKey], profile: profile)
+        let response: BiliResponse<AppOAuthInfoData> = try await getAppSigned(
+            base: accountPassportURL, path: "/x/passport-login/oauth2/info", query: query,
+            userAgent: profile.userAgent, additionalHeaders: headers,
+            cachePolicy: .reloadIgnoringLocalCacheData)
+        return try response.unwrap()
+    }
+    func refreshAppAccessToken(accessKey: String, refreshToken: String, mid: Int) async throws
+        -> AppTokenRefreshResponseData
+    {
+        let profile = BiliAppSigner.Profile.androidHD
+        let buvid = Self.appLoginBuvid()
+        let headers = Self.appSignedHeaders(buvid: buvid, profile: profile, mid: String(mid))
+        let query = BiliAppSigner.sign(
+            ["access_key": accessKey, "refresh_token": refreshToken], profile: profile)
+        let response: BiliResponse<AppTokenRefreshResponseData> = try await postAppSignedForm(
+            base: accountPassportURL, path: "/x/passport-login/oauth2/refresh_token", query: query,
+            userAgent: profile.userAgent, additionalHeaders: headers)
+        return try response.unwrap()
+    }
+    func confirmAppTokenRefresh(accessKey: String, refreshToken: String, mid: Int, session: String) async throws {
+        let profile = BiliAppSigner.Profile.androidHD
+        let buvid = Self.appLoginBuvid()
+        let headers = Self.appSignedHeaders(buvid: buvid, profile: profile, mid: String(mid))
+        let query = BiliAppSigner.sign(
+            [
+                "access_key": accessKey, "refresh_token": refreshToken,
+                "mid": String(mid), "session": session,
+            ], profile: profile)
+        let response: BiliResponse<EmptyBiliPayload> = try await postAppSignedForm(
+            base: accountPassportURL, path: "/x/passport-login/confirm/refresh", query: query,
+            userAgent: profile.userAgent, additionalHeaders: headers)
+        try response.checkCode()
+    }
+    func ensureAppAccessKeyFreshIfNeeded(now: Date = Date()) async {
+        let taskID = UUID()
+        let (task, isOwner) = await state.joinOrStartAppTokenRefreshTask(id: taskID) { [self] in
+            Task(priority: .utility) {
+                await self.performAppAccessKeyFreshCheck(now: now)
+            }
+        }
+        await task.value
+        if isOwner { await state.finishAppTokenRefreshTask(id: taskID) }
+    }
+    private func performAppAccessKeyFreshCheck(now: Date) async {
+        guard let metadata = await MainActor.run(body: { sessionStore.appTokenMetadata() }) else { return }
+        let nowSeconds = Int(now.timeIntervalSince1970)
+        var resolvedExpiresAt = metadata.expiresAt
+        var confirmedInvalid = false
+        if resolvedExpiresAt == nil {
+            do {
+                let oauth = try await fetchAppOAuthInfo(accessKey: metadata.accessKey, mid: metadata.mid)
+                if let expiresIn = oauth.expiresIn, expiresIn > 0, (oauth.mid ?? metadata.mid) > 0 {
+                    let computedExpiresAt = nowSeconds + expiresIn
+                    resolvedExpiresAt = computedExpiresAt
+                    await MainActor.run {
+                        sessionStore.updateAccessKeyExpiresAt(computedExpiresAt, forAccountMID: metadata.mid)
+                    }
+                } else {
+                    confirmedInvalid = true
+                }
+            } catch let BiliAPIError.api(code, _) where Self.isInvalidAccessKeyAPICode(code) {
+                confirmedInvalid = true
+            } catch {
+                // Transient network or server error: do not invalidate current credentials.
+                return
+            }
+        }
+        let needsRefresh =
+            confirmedInvalid
+            || resolvedExpiresAt.map { ($0 - nowSeconds) < Self.appAccessKeyRefreshWindowSeconds } ?? false
+        guard needsRefresh else { return }
+        guard let refreshToken = metadata.refreshToken, !refreshToken.isEmpty else {
+            if confirmedInvalid || (resolvedExpiresAt.map { $0 <= nowSeconds } ?? false) {
+                await MainActor.run {
+                    sessionStore.markAccessKeyInvalidated(
+                        forAccountMID: metadata.mid, expectedAccessKey: metadata.accessKey)
+                }
+            }
+            return
+        }
+        do {
+            let refreshed = try await refreshAppAccessToken(
+                accessKey: metadata.accessKey, refreshToken: refreshToken, mid: metadata.mid)
+            guard (refreshed.status ?? 0) == 0,
+                let newAccessKey = refreshed.tokenInfo?.accessToken?.trimmedNil,
+                var cookieValues = refreshed.cookieInfo?.cookieValues,
+                let newSESSDATA = cookieValues["SESSDATA"]?.trimmedNil
+            else { return }
+            try await confirmAppTokenRefresh(
+                accessKey: metadata.accessKey, refreshToken: refreshToken, mid: metadata.mid, session: newSESSDATA)
+            cookieValues["b_nut"] = String(nowSeconds)
+            let nextExpiresAt = refreshed.tokenInfo?.expiresIn.flatMap { $0 > 0 ? nowSeconds + $0 : nil }
+            let nextRefreshToken = refreshed.tokenInfo?.refreshToken?.trimmedNil
+            await MainActor.run {
+                sessionStore.applyRefreshedAppSession(
+                    forAccountMID: metadata.mid, accessKey: newAccessKey, refreshToken: nextRefreshToken,
+                    expiresAt: nextExpiresAt, cookies: cookieValues)
+            }
+        } catch let BiliAPIError.api(code, _) where Self.isInvalidAccessKeyAPICode(code) {
+            if confirmedInvalid || (resolvedExpiresAt.map { $0 <= nowSeconds } ?? false) {
+                await MainActor.run {
+                    sessionStore.markAccessKeyInvalidated(
+                        forAccountMID: metadata.mid, expectedAccessKey: metadata.accessKey)
+                }
+            }
+        } catch {
+            // Keep existing credentials on transient failure.
+        }
+    }
+    private static func isInvalidAccessKeyAPICode(_ code: Int) -> Bool {
+        code == -101 || code == -2 || code == 61000 || code == 61001 || code == 61002
+    }
     func fetchNavUser() async throws -> NavUserInfo {
         if let task = await activeNavUserTask() { return try await task.value }
         let task = Task<NavUserInfo, Error>(priority: .utility) { [self] in

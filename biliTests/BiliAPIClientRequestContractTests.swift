@@ -4991,6 +4991,196 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         relaunchedAfterUndo.updateFeed(videos)
         XCTAssertEqual(relaunchedAfterUndo.videos.map(\.id), ["BV1", "BV2", "BV3"])
     }
+    @MainActor func testFallbackVideoDislikeUsesPureAppSignedPostAndSupportsUndo() async throws {
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            return Self.response(for: request, body: #"{"code":0,"data":null}"#)
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let api = try makeAPI(cookieHeader: "SESSDATA=main; DedeUserID=1001", accessKey: "main-access-key")
+        let model = HomeViewModel(api: api, libraryStore: api.libraryStore, sessionStore: api.sessionStore)
+        let webVideo = try XCTUnwrap(
+            JSONDecoder.bili.decode(
+                RecommendFeedItem.self,
+                from: Data(#"{"id":5555,"bvid":"BV1WebDislike","title":"网页视频","owner":{"mid":321,"name":"WebUP"}}"#.utf8)
+            ).asVideoItem())
+        let otherVideo = try HomeFeedbackTestData.video(id: 2, mid: 456)
+        model.updateFeed([webVideo, otherVideo])
+
+        await model.performFallbackVideoDislike(video: webVideo)
+        XCTAssertEqual(model.videos.map(\.id), ["BV2"])
+        XCTAssertTrue(model.canUndoRecommendationFeedback)
+        let dislikeReq = try XCTUnwrap(recorder.requests.last)
+        XCTAssertEqual(dislikeReq.httpMethod, "POST")
+        XCTAssertEqual(dislikeReq.url?.host, "app.bilibili.com")
+        XCTAssertEqual(dislikeReq.url?.path, "/x/v2/view/dislike")
+        let dislikeForm = formValues(in: dislikeReq)
+        XCTAssertEqual(dislikeForm["aid"], "5555")
+        XCTAssertEqual(dislikeForm["dislike"], "0")
+        XCTAssertEqual(dislikeForm["access_key"], "main-access-key")
+        XCTAssertEqual(dislikeForm["appkey"], BiliAppSigner.Profile.androidHD.appKey)
+        XCTAssertNotNil(dislikeForm["sign"])
+        XCTAssertNil(dislikeReq.value(forHTTPHeaderField: "Cookie"))
+        XCTAssertNil(dislikeReq.value(forHTTPHeaderField: "Origin"))
+        XCTAssertNil(dislikeReq.value(forHTTPHeaderField: "Referer"))
+        XCTAssertEqual(dislikeReq.value(forHTTPHeaderField: "app-key"), "android64")
+        XCTAssertEqual(dislikeReq.value(forHTTPHeaderField: "x-bili-mid"), "1001")
+        XCTAssertTrue(BiliRiskControlIdentity.isValidAppBuvid(dislikeReq.value(forHTTPHeaderField: "buvid") ?? ""))
+
+        let relaunched = HomeViewModel(api: api, libraryStore: api.libraryStore, sessionStore: api.sessionStore)
+        relaunched.updateFeed([webVideo, otherVideo])
+        XCTAssertEqual(relaunched.videos.map(\.id), ["BV2"])
+
+        await model.undoLastRecommendationFeedback()
+        let cancelReq = try XCTUnwrap(recorder.requests.last)
+        XCTAssertEqual(cancelReq.url?.path, "/x/v2/view/dislike")
+        XCTAssertEqual(formValues(in: cancelReq)["dislike"], "1")
+        XCTAssertEqual(model.videos.map(\.id), ["BV1WebDislike", "BV2"])
+    }
+    @MainActor func testLocalHideWithoutAccessKeyPersistsAndShowsLoginHintWithUndo() async throws {
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            return Self.response(for: request, body: #"{"code":0}"#)
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let api = try makeAPI(cookieHeader: "SESSDATA=main; DedeUserID=1001", accessKey: nil)
+        let model = HomeViewModel(api: api, libraryStore: api.libraryStore, sessionStore: api.sessionStore)
+        let videos = try [HomeFeedbackTestData.video(id: 1), HomeFeedbackTestData.video(id: 2, mid: 456)]
+        model.updateFeed(videos)
+        model.hideRecommendationLocally(video: videos[0])
+        XCTAssertTrue(recorder.requests.isEmpty)
+        XCTAssertEqual(model.videos.map(\.id), ["BV2"])
+        XCTAssertTrue(model.recommendationFeedbackNotice?.message.contains("短信/扫码登录") == true)
+        let relaunched = HomeViewModel(api: api, libraryStore: api.libraryStore, sessionStore: api.sessionStore)
+        relaunched.updateFeed(videos)
+        XCTAssertEqual(relaunched.videos.map(\.id), ["BV2"])
+        await model.undoLastRecommendationFeedback()
+        XCTAssertEqual(model.videos.map(\.id), ["BV1", "BV2"])
+    }
+    @MainActor func testUploaderAndRegionDislikeReasonsApplySoftFiltersAndRestoreAllOnUndo() async throws {
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            return Self.response(for: request, body: #"{"code":0,"data":null}"#)
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let api = try makeAPI(cookieHeader: "SESSDATA=main; DedeUserID=1001", accessKey: "main-access-key")
+        let model = HomeViewModel(api: api, libraryStore: api.libraryStore, sessionStore: api.sessionStore)
+        let json1 = """
+            {"id":9001,"param":"1001","bvid":"BV1","card_goto":"av","goto":"av","title":"视频1","owner":{"mid":123,"name":"UP123"},
+             "args":{"up_id":123,"up_name":"UP123","rid":21,"rname":"日常","tid":888},
+             "three_point_v2":[{"type":"dislike","reasons":[{"id":4,"name":"UP主:UP123","toast":"将减少该UP推荐"},{"id":12,"name":"分区:日常","toast":"将减少日常推荐"}]}]}
+            """
+        let v1 = try XCTUnwrap(JSONDecoder.bili.decode(RecommendFeedItem.self, from: Data(json1.utf8)).asVideoItem())
+        let v2 = try HomeFeedbackTestData.video(id: 2, mid: 123, rid: 99, tid: 777)
+        let v3 = try HomeFeedbackTestData.video(id: 3, mid: 456, rid: 21, tid: 666)
+        let v4 = try HomeFeedbackTestData.video(id: 4, mid: 789, rid: 88, tid: 555)
+        let all = [v1, v2, v3, v4]
+        model.updateFeed(all)
+
+        let upReason = try XCTUnwrap(v1.recommendationFeedback?.reasons(for: .dislike).first(where: { $0.id == 4 }))
+        await model.performRecommendationFeedback(video: v1, kind: .dislike, reason: upReason)
+        XCTAssertEqual(model.videos.map(\.id), ["BV3", "BV4"])
+        XCTAssertTrue(api.libraryStore.blockedHomeRecommendationUPMIDs.isEmpty)
+        let relaunchedAfterUP = HomeViewModel(api: api, libraryStore: api.libraryStore, sessionStore: api.sessionStore)
+        relaunchedAfterUP.updateFeed(all)
+        XCTAssertEqual(relaunchedAfterUP.videos.map(\.id), ["BV3", "BV4"])
+        await model.undoLastRecommendationFeedback()
+        XCTAssertEqual(model.videos.map(\.id), ["BV1", "BV2", "BV3", "BV4"])
+
+        let regionReason = try XCTUnwrap(v1.recommendationFeedback?.reasons(for: .dislike).first(where: { $0.id == 12 }))
+        await model.performRecommendationFeedback(video: v1, kind: .dislike, reason: regionReason)
+        XCTAssertEqual(model.videos.map(\.id), ["BV2", "BV4"])
+        await model.undoLastRecommendationFeedback()
+        XCTAssertEqual(model.videos.map(\.id), ["BV1", "BV2", "BV3", "BV4"])
+    }
+    @MainActor func testAppAccessKeyRefreshFlowChecksOAuthRefreshesConfirmsAndPersistsNewSession() async throws {
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            switch request.url?.path {
+            case "/x/passport-login/oauth2/info":
+                return Self.response(
+                    for: request,
+                    body: #"{"code":0,"data":{"mid":1001,"access_token":"old-ak","expires_in":259200}}"#)
+            case "/x/passport-login/oauth2/refresh_token":
+                return Self.response(
+                    for: request,
+                    body: """
+                        {"code":0,"data":{"status":0,"token_info":{"access_token":"new-ak","refresh_token":"new-rt","expires_in":2592000},
+                        "cookie_info":{"cookies":[{"name":"SESSDATA","value":"new-sess"},{"name":"bili_jct","value":"new-csrf"},{"name":"DedeUserID","value":"1001"}]}}}
+                        """)
+            case "/x/passport-login/confirm/refresh":
+                return Self.response(for: request, body: #"{"code":0,"data":{}}"#)
+            default:
+                return Self.response(for: request, body: #"{"code":0,"data":{}}"#)
+            }
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let api = try makeAPI(cookieHeader: "SESSDATA=old-sess; DedeUserID=1001; bili_jct=old-csrf", accessKey: "old-ak")
+        try api.sessionStore.saveLoginCookies(
+            [
+                "SESSDATA": "old-sess", "DedeUserID": "1001", "bili_jct": "old-csrf",
+                "access_key": "old-ak", "refresh_token": "old-rt",
+            ],
+            credentialKind: .appSMS)
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        await api.ensureAppAccessKeyFreshIfNeeded(now: now)
+        XCTAssertEqual(
+            recorder.requests.compactMap { $0.url?.path },
+            [
+                "/x/passport-login/oauth2/info",
+                "/x/passport-login/oauth2/refresh_token",
+                "/x/passport-login/confirm/refresh",
+            ])
+        for req in recorder.requests {
+            XCTAssertEqual(req.url?.host, "passport.bilibili.com")
+            XCTAssertNil(req.value(forHTTPHeaderField: "Cookie"))
+            XCTAssertNil(req.value(forHTTPHeaderField: "Origin"))
+            XCTAssertNil(req.value(forHTTPHeaderField: "Referer"))
+            XCTAssertTrue(BiliRiskControlIdentity.isValidAppBuvid(req.value(forHTTPHeaderField: "buvid") ?? ""))
+        }
+        XCTAssertEqual(api.sessionStore.accessKey, "new-ak")
+        XCTAssertEqual(api.sessionStore.sessdata, "new-sess")
+        let meta = try XCTUnwrap(api.sessionStore.appTokenMetadata())
+        XCTAssertEqual(meta.refreshToken, "new-rt")
+        XCTAssertEqual(meta.expiresAt, Int(now.timeIntervalSince1970) + 2_592_000)
+    }
+    @MainActor func testAppAccessKeyInvalidatedWithoutRefreshTokenClearsDeadKeyAndRoutesRecommendToWeb() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            switch request.url?.path {
+            case "/x/passport-login/oauth2/info":
+                return Self.response(for: request, body: #"{"code":-101,"message":"账号未登录"}"#)
+            case "/x/web-interface/nav":
+                return Self.response(
+                    for: request,
+                    body:
+                        #"{"code":0,"data":{"wbi_img":{"img_url":"https://i.example.com/abc.png","sub_url":"https://i.example.com/def.png"}}}"#
+                )
+            default:
+                return Self.response(
+                    for: request,
+                    body: #"{"code":0,"data":{"item":[{"id":999,"bvid":"BV1WebAfterDeadKey","title":"网页回退","goto":"av"}]}}"#)
+            }
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let api = try makeAPI(
+            cookieHeader: "SESSDATA=valid-web-sess; DedeUserID=1001", accessKey: "dead-ak", recommendSource: .app)
+        await api.ensureAppAccessKeyFreshIfNeeded()
+        XCTAssertNil(api.sessionStore.accessKey)
+        XCTAssertTrue(api.sessionStore.isLoggedIn)
+
+        let videos = try await api.fetchRecommendFeed(freshIndex: 0, limit: 1)
+        XCTAssertEqual(videos.map(\.bvid), ["BV1WebAfterDeadKey"])
+        XCTAssertTrue(recorder.requests.filter { $0.url?.path == "/x/v2/feed/index" }.isEmpty)
+        XCTAssertEqual(recorder.requests.filter { $0.url?.path == "/x/web-interface/wbi/index/top/feed/rcmd" }.count, 1)
+    }
     @MainActor func testHomeBlockUPUndoSupportsLocalAndRemoteUnblockWithExactMarker() async throws {
         let recorder = RequestContractRecorder()
         RequestContractURLProtocol.install { request in

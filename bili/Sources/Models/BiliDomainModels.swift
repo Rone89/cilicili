@@ -35,23 +35,49 @@ nonisolated struct AppQRCodeLoginAuthInfo: Decodable, Hashable, Sendable {
 
 nonisolated struct AppQRCodeLoginPollData: Decodable, Hashable, Sendable {
     let accessToken, refreshToken: String?
+    let expiresIn: Int?
     let tokenInfo: AppLoginTokenInfo?
     let cookieInfo: AppLoginCookieInfo?
     enum CodingKeys: String, CodingKey {
-        case accessToken = "access_token", refreshToken = "refresh_token", tokenInfo = "token_info"
-        case cookieInfo = "cookie_info"
+        case accessToken = "access_token", refreshToken = "refresh_token", expiresIn = "expires_in"
+        case tokenInfo = "token_info", cookieInfo = "cookie_info"
     }
     var resolvedAccessKey: String? { [accessToken, tokenInfo?.accessToken].compactMap { $0?.trimmedNil }.first }
+    var resolvedRefreshToken: String? { [refreshToken, tokenInfo?.refreshToken].compactMap { $0?.trimmedNil }.first }
+    var resolvedExpiresIn: Int? { [expiresIn, tokenInfo?.expiresIn].compactMap { $0 }.first { $0 > 0 } }
     var loginCookieValues: [String: String] {
         var values = cookieInfo?.cookieValues ?? [:]
         if let accessKey = resolvedAccessKey { values["access_key"] = accessKey }
+        if let refreshToken = resolvedRefreshToken { values["refresh_token"] = refreshToken }
+        if let expiresIn = resolvedExpiresIn { values["access_key_expires_in"] = String(expiresIn) }
         return values
     }
 }
 
 nonisolated struct AppLoginTokenInfo: Decodable, Hashable, Sendable {
     let accessToken, refreshToken: String?
-    enum CodingKeys: String, CodingKey { case accessToken = "access_token", refreshToken = "refresh_token" }
+    let expiresIn: Int?
+    enum CodingKeys: String, CodingKey {
+        case accessToken = "access_token", refreshToken = "refresh_token", expiresIn = "expires_in"
+    }
+}
+
+nonisolated struct AppOAuthInfoData: Decodable, Hashable, Sendable {
+    let mid: Int?
+    let accessToken: String?
+    let expiresIn: Int?
+    enum CodingKeys: String, CodingKey {
+        case mid, accessToken = "access_token", expiresIn = "expires_in"
+    }
+}
+
+nonisolated struct AppTokenRefreshResponseData: Decodable, Hashable, Sendable {
+    let status: Int?
+    let tokenInfo: AppLoginTokenInfo?
+    let cookieInfo: AppLoginCookieInfo?
+    enum CodingKeys: String, CodingKey {
+        case status, tokenInfo = "token_info", cookieInfo = "cookie_info"
+    }
 }
 
 nonisolated struct AppLoginCookieInfo: Decodable, Hashable, Sendable {

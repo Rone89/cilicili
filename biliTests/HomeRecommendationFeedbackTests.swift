@@ -102,6 +102,90 @@ import XCTest
             try JSONDecoder.bili.decode(RecommendFeedItem.self, from: Data(organicJSON.utf8)).asVideoItem()?.bvid,
             "BV1Play")
     }
+    func testSoftFilterTargetClassifiesUploaderAndRegionReasonsOnly() throws {
+        let video = try HomeFeedbackTestData.video(id: 1, mid: 123, rid: 21, tid: 12345)
+        let metadata = try XCTUnwrap(video.recommendationFeedback)
+        let upReason = try JSONDecoder.bili.decode(
+            RecommendationFeedbackReason.self, from: Data(#"{"id":4,"name":"UP主:UP123"}"#.utf8))
+        let regionReason = try JSONDecoder.bili.decode(
+            RecommendationFeedbackReason.self, from: Data(#"{"id":12,"name":"分区:日常"}"#.utf8))
+        let channelReason = try JSONDecoder.bili.decode(
+            RecommendationFeedbackReason.self, from: Data(#"{"id":13,"name":"频道：生活"}"#.utf8))
+        let genericReason = try JSONDecoder.bili.decode(
+            RecommendationFeedbackReason.self, from: Data(#"{"id":7,"name":"不想看此类内容"}"#.utf8))
+        XCTAssertEqual(
+            HomeRecommendationFeedbackPolicy.softFilterTarget(for: upReason, video: video, metadata: metadata),
+            .uploader(mid: 123, name: "UP123"))
+        XCTAssertEqual(
+            HomeRecommendationFeedbackPolicy.softFilterTarget(for: regionReason, video: video, metadata: metadata),
+            .region(rid: 21, name: "日常"))
+        XCTAssertEqual(
+            HomeRecommendationFeedbackPolicy.softFilterTarget(for: channelReason, video: video, metadata: metadata),
+            .region(rid: 21, name: "日常"))
+        XCTAssertNil(
+            HomeRecommendationFeedbackPolicy.softFilterTarget(for: genericReason, video: video, metadata: metadata))
+    }
+    func testSoftHiddenFiltersPersistPerAccountRespectTTLAndClear() {
+        let suite = "HomeSoftFilterTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LibraryStore(userDefaults: defaults)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertTrue(store.softHideHomeRecommendationUploader(mid: 101, name: "UP101", for: "mid-1|login-appSMS", now: now))
+        XCTAssertTrue(
+            store.softHideHomeRecommendationUploader(
+                mid: 102, name: "ExpiredUP", for: "mid-1|login-appSMS",
+                now: now.addingTimeInterval(-(LibraryStore.softHiddenHomeRecommendationUploaderTTL + 60))))
+        XCTAssertTrue(store.softHideHomeRecommendationRegion(rid: 21, name: "日常", for: "mid-1|login-appSMS", now: now))
+        XCTAssertTrue(
+            store.softHideHomeRecommendationRegion(
+                rid: 22, name: "ExpiredRegion", for: "mid-1|login-appSMS",
+                now: now.addingTimeInterval(-(LibraryStore.softHiddenHomeRecommendationRegionTTL + 60))))
+        XCTAssertTrue(store.softHideHomeRecommendationUploader(mid: 201, name: "UP201", for: "mid-2|login-appSMS", now: now))
+
+        let restored = LibraryStore(userDefaults: defaults)
+        let account1 = restored.softHiddenHomeRecommendationFilters(for: "mid-1|login-appQRCodeTV", now: now)
+        XCTAssertEqual(account1.uploaderMIDs, [101])
+        XCTAssertEqual(account1.regionIDs, [21])
+        let account2 = restored.softHiddenHomeRecommendationFilters(for: "mid-2", now: now)
+        XCTAssertEqual(account2.uploaderMIDs, [201])
+        XCTAssertTrue(account2.regionIDs.isEmpty)
+
+        restored.clearHomeNegativeFeedbackFilters(for: "mid-1", now: now)
+        let cleared = LibraryStore(userDefaults: defaults).softHiddenHomeRecommendationFilters(for: "mid-1", now: now)
+        XCTAssertTrue(cleared.uploaderMIDs.isEmpty)
+        XCTAssertTrue(cleared.regionIDs.isEmpty)
+        XCTAssertEqual(
+            LibraryStore(userDefaults: defaults).softHiddenHomeRecommendationFilters(for: "mid-2", now: now).uploaderMIDs,
+            [201])
+    }
+    func testContextMenuOffersFallbackDislikeForWebCardsAndLocalHideWithoutAccessKey() throws {
+        let webVideo = try XCTUnwrap(
+            JSONDecoder.bili.decode(
+                RecommendFeedItem.self,
+                from: Data(#"{"id":2001,"bvid":"BV1WebCard","title":"Web推荐","owner":{"mid":99,"name":"WebUP"}}"#.utf8)
+            ).asVideoItem())
+        let signedActions = HomeRecommendationFeedbackActions(
+            canSubmit: true, canSynchronizeBlock: true, isBusy: false,
+            submit: { _, _, _ in }, block: { _, _ in },
+            submitFallbackDislike: { _ in }, hideLocally: { _ in })
+        let signedMenu = try XCTUnwrap(
+            HomeFeedNativeContextMenuBuilder.makeMenu(
+                for: webVideo, cardMenuActions: nil, recommendationFeedback: signedActions))
+        let signedTitles = signedMenu.children.compactMap { $0 as? UIMenu }.flatMap(\.children).map(\.title)
+        XCTAssertTrue(signedTitles.contains("不感兴趣"))
+        XCTAssertFalse(signedTitles.contains("不感兴趣（仅本机隐藏）"))
+
+        let unsignedActions = HomeRecommendationFeedbackActions(
+            canSubmit: false, canSynchronizeBlock: true, isBusy: false,
+            submit: { _, _, _ in }, block: { _, _ in },
+            submitFallbackDislike: { _ in }, hideLocally: { _ in })
+        let unsignedMenu = try XCTUnwrap(
+            HomeFeedNativeContextMenuBuilder.makeMenu(
+                for: webVideo, cardMenuActions: nil, recommendationFeedback: unsignedActions))
+        let unsignedTitles = unsignedMenu.children.compactMap { $0 as? UIMenu }.flatMap(\.children).map(\.title)
+        XCTAssertTrue(unsignedTitles.contains("不感兴趣（仅本机隐藏）"))
+    }
 }
 
 nonisolated enum HomeFeedbackTestData {

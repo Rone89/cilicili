@@ -113,6 +113,17 @@ import UIKit
                 }
                 negativeItems.append(
                     UIMenu(title: "不感兴趣", image: UIImage(systemName: "hand.thumbsdown"), children: groups))
+            } else if actions.canSubmit, (video.aid ?? 0) > 0, let fallbackDislike = actions.submitFallbackDislike {
+                negativeItems.append(
+                    UIAction(
+                        title: "不感兴趣", image: UIImage(systemName: "hand.thumbsdown"), attributes: attributes
+                    ) { _ in Task { await fallbackDislike(video) } })
+            } else if let hideLocally = actions.hideLocally {
+                negativeItems.append(
+                    UIAction(
+                        title: "不感兴趣（仅本机隐藏）", image: UIImage(systemName: "hand.thumbsdown"),
+                        attributes: attributes
+                    ) { _ in hideLocally(video) })
             }
             if let owner = video.owner, owner.mid > 0 {
                 var blockActions: [UIMenuElement] = [
@@ -201,6 +212,18 @@ import UIKit
                 result.append(
                     UIAccessibilityCustomAction(name: "不感兴趣") { _ in
                         Task { await actions.submit(video, kind, firstReason) }
+                        return true
+                    })
+            } else if actions.canSubmit, (video.aid ?? 0) > 0, let fallbackDislike = actions.submitFallbackDislike {
+                result.append(
+                    UIAccessibilityCustomAction(name: "不感兴趣") { _ in
+                        Task { await fallbackDislike(video) }
+                        return true
+                    })
+            } else if let hideLocally = actions.hideLocally {
+                result.append(
+                    UIAccessibilityCustomAction(name: "不感兴趣（仅本机隐藏）") { _ in
+                        hideLocally(video)
                         return true
                     })
             }

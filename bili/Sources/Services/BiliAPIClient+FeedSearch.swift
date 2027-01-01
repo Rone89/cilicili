@@ -645,6 +645,26 @@ extension BiliAPIClient {
             cachePolicy: .reloadIgnoringLocalCacheData)
         try response.checkCode()
     }
+    func submitVideoDislike(aid: Int, cancel: Bool = false) async throws {
+        guard aid > 0 else { throw BiliAPIError.missingPayload }
+        let context = await homeRecommendRequestContext()
+        guard !context.guestModeEnabled, let accessKey = context.appAccessKey, !accessKey.isEmpty else {
+            throw BiliAPIError.api(code: -101, message: "推荐点踩需要 APP 登录凭据，请改用短信/扫码登录或选择仅本机隐藏")
+        }
+        let signingProfile = BiliAppSigner.Profile.androidHD
+        let appProfile = BiliAppSigner.Profile.androidLogin
+        let buvid = Self.appLoginBuvid()
+        let userMID = Self.cookieValue(named: "DedeUserID", in: context.cookieHeader)
+        let fields = BiliAppSigner.sign(
+            ["aid": String(aid), "dislike": cancel ? "1" : "0", "access_key": accessKey],
+            profile: signingProfile)
+        var headers = Self.appSignedHeaders(buvid: buvid, profile: signingProfile, mid: userMID)
+        headers["app-key"] = "android64"
+        let response: BiliResponse<EmptyBiliPayload> = try await postAppSignedForm(
+            base: appURL, path: "/x/v2/view/dislike", formFields: fields,
+            userAgent: appProfile.userAgent, additionalHeaders: headers)
+        try response.checkCode()
+    }
     // MARK: - Search
     func searchVideos(keyword: String, page: Int = 1, order: String? = nil) async throws -> [VideoItem] {
         let results: [SearchVideoItem] = try await searchTypedResults(

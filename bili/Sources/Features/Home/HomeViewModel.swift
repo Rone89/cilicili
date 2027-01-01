@@ -6,7 +6,14 @@ import UIKit
 private enum RecommendationUndoRecord {
     case feedback(
         video: VideoItem, metadata: HomeRecommendationFeedbackMetadata, kind: RecommendationFeedbackKind,
-        reason: RecommendationFeedbackReason, feedIndex: Int?, retainedIndex: Int?, markerBeforeFeedRemoval: Int?,
+        reason: RecommendationFeedbackReason, appliedSoftFilter: RecommendationFeedbackSoftFilterTarget?,
+        removedFeedEntries: [(index: Int, video: VideoItem)], removedRetainedEntries: [(index: Int, video: VideoItem)],
+        markerBeforeFeedRemoval: Int?, markerBeforeRetainedRemoval: Int?, accountIdentity: String)
+    case fallbackDislike(
+        video: VideoItem, aid: Int, feedIndex: Int?, retainedIndex: Int?, markerBeforeFeedRemoval: Int?,
+        markerBeforeRetainedRemoval: Int?, accountIdentity: String)
+    case localHide(
+        video: VideoItem, feedIndex: Int?, retainedIndex: Int?, markerBeforeFeedRemoval: Int?,
         markerBeforeRetainedRemoval: Int?, accountIdentity: String)
     case blockUP(
         owner: VideoOwner, synchronizedRemoteBlock: Bool, expectedAccountMID: Int?,
@@ -37,6 +44,8 @@ private enum RecommendationUndoRecord {
     var isDisplayingColdStartSnapshot = false
     var hasUserScrolledDuringColdStartRefresh = false
     var hiddenRecommendationIDs = Set<String>()
+    var softHiddenUploaderMIDs = Set<Int64>()
+    var softHiddenRegionIDs = Set<Int>()
     let libraryStore: LibraryStore
     let sessionStore: SessionStore
     var requestRevision = 0
@@ -54,6 +63,7 @@ private enum RecommendationUndoRecord {
     private var recommendMetadataHydrationAttemptCounts: [String: Int] = [:]
     private var recommendContextCancellable: AnyCancellable?
     private var recommendationFilterCancellable: AnyCancellable?
+    private var negativeFeedbackRevisionCancellable: AnyCancellable?
     private var activeRecommendationUndo: RecommendationUndoRecord?
     init(
         api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore,
@@ -67,8 +77,7 @@ private enum RecommendationUndoRecord {
             libraryStore: libraryStore, sessionStore: sessionStore, storage: snapshotStorage)
         mediaPreloadCoordinator = HomeFeedMediaPreloadCoordinator(api: api, libraryStore: libraryStore)
         mode = initialMode
-        hiddenRecommendationIDs = libraryStore.hiddenHomeRecommendationIDs(
-            for: sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled))
+        reloadPersistedNegativeFeedbackState()
         recommendContextCancellable = Publishers.CombineLatest4(
             libraryStore.$guestModeEnabled, libraryStore.$homeRecommendFeedSourcePreference, sessionStore.$sessdata,
             sessionStore.$accessKey
@@ -76,6 +85,11 @@ private enum RecommendationUndoRecord {
             [weak self] _ in
             guard let self else { return }
             Task { await self.reloadForRecommendContextChange() }
+        }
+        negativeFeedbackRevisionCancellable = libraryStore.homeNegativeFeedbackRevisionPublisher.dropFirst().sink {
+            [weak self] _ in
+            guard let self else { return }
+            self.reloadPersistedNegativeFeedbackState()
         }
         recommendationFilterCancellable = libraryStore.$blockedHomeRecommendationUPMIDs.dropFirst().sink {
             [weak self] blocked in
@@ -117,8 +131,16 @@ private enum RecommendationUndoRecord {
     func filteredIncomingVideos(_ incomingVideos: [VideoItem], for targetMode: HomeFeedMode) -> [VideoItem] {
         guard targetMode == .recommend else { return incomingVideos }
         return HomeRecommendationFeedbackPolicy.filtered(
-            incomingVideos, blockedMIDs: libraryStore.blockedHomeRecommendationUPMIDs
+            incomingVideos, blockedMIDs: libraryStore.blockedHomeRecommendationUPMIDs,
+            softHiddenUPMIDs: softHiddenUploaderMIDs, softHiddenRegionIDs: softHiddenRegionIDs
         ).filter { !hiddenRecommendationIDs.contains($0.id) }
+    }
+    private func reloadPersistedNegativeFeedbackState() {
+        let identity = sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
+        hiddenRecommendationIDs = libraryStore.hiddenHomeRecommendationIDs(for: identity)
+        let soft = libraryStore.softHiddenHomeRecommendationFilters(for: identity)
+        softHiddenUploaderMIDs = soft.uploaderMIDs
+        softHiddenRegionIDs = soft.regionIDs
     }
     func updateLastSeenMarkerIndex(_ index: Int?) {
         lastSeenMarkerIndex = (index != nil && index! > 0 && index! < videos.count) ? index : nil
@@ -283,8 +305,7 @@ private enum RecommendationUndoRecord {
         await refresh(resetCursor: true)
     }
     func reloadForRecommendContextChange() async {
-        hiddenRecommendationIDs = libraryStore.hiddenHomeRecommendationIDs(
-            for: sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled))
+        reloadPersistedNegativeFeedbackState()
         retainedRecommendVideos.removeAll()
         retainedRecommendLastSeenMarkerIndex = nil
         guard mode == .recommend else { return }
@@ -391,12 +412,83 @@ private enum RecommendationUndoRecord {
         isSubmittingRecommendationFeedback = true
         defer { isSubmittingRecommendationFeedback = false }
         let accountIdentity = sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
+        let markerBeforeFeed = lastSeenMarkerIndex
+        let markerBeforeRetained = retainedRecommendLastSeenMarkerIndex
+        do {
+            try await pageCoordinator.api.submitRecommendationFeedback(metadata: metadata, kind: kind, reason: reason)
+            guard
+                accountIdentity
+                    == sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
+            else { return }
+            let softTarget = HomeRecommendationFeedbackPolicy.softFilterTarget(
+                for: reason, video: video, metadata: metadata)
+            var appliedSoftFilter: RecommendationFeedbackSoftFilterTarget?
+            if let softTarget {
+                switch softTarget {
+                case .uploader(let mid, let name):
+                    if libraryStore.softHideHomeRecommendationUploader(mid: mid, name: name, for: accountIdentity) {
+                        appliedSoftFilter = softTarget
+                    }
+                    softHiddenUploaderMIDs.insert(mid)
+                case .region(let rid, let name):
+                    if libraryStore.softHideHomeRecommendationRegion(rid: rid, name: name, for: accountIdentity) {
+                        appliedSoftFilter = softTarget
+                    }
+                    softHiddenRegionIDs.insert(rid)
+                }
+            }
+            let shouldRemove: (VideoItem) -> Bool = { candidate in
+                if candidate.id == video.id { return true }
+                guard let softTarget else { return false }
+                switch softTarget {
+                case .uploader(let mid, _):
+                    return HomeRecommendationFeedbackPolicy.resolvedUploaderMID(for: candidate) == mid
+                case .region(let rid, _):
+                    return candidate.recommendationFeedback?.rid == rid
+                }
+            }
+            let removedFeed = videos.enumerated().compactMap { shouldRemove($0.element) ? ($0.offset, $0.element) : nil }
+            let removedRetained = retainedRecommendVideos.enumerated().compactMap {
+                shouldRemove($0.element) ? ($0.offset, $0.element) : nil
+            }
+            hiddenRecommendationIDs.insert(video.id)
+            libraryStore.hideHomeRecommendation(id: video.id, for: accountIdentity)
+            if !pendingColdStartFreshVideos.isEmpty { pendingColdStartFreshVideos.removeAll(where: shouldRemove) }
+            retainedRecommendLastSeenMarkerIndex = retainedRecommendLastSeenMarkerIndex.map { index in
+                retainedRecommendVideos.prefix(index).filter { !shouldRemove($0) }.count
+            }
+            retainedRecommendVideos.removeAll(where: shouldRemove)
+            if mode == .recommend { pruneRecommendationFeed(where: shouldRemove) }
+            activeRecommendationUndo = .feedback(
+                video: video, metadata: metadata, kind: kind, reason: reason, appliedSoftFilter: appliedSoftFilter,
+                removedFeedEntries: removedFeed, removedRetainedEntries: removedRetained,
+                markerBeforeFeedRemoval: markerBeforeFeed, markerBeforeRetainedRemoval: markerBeforeRetained,
+                accountIdentity: accountIdentity)
+            canUndoRecommendationFeedback = true
+            let defaultToast: String =
+                switch softTarget {
+                case .uploader: "已提交反馈，近期将减少该 UP 推荐"
+                case .region: "已提交反馈，近期将减少该分区推荐"
+                case nil: "已提交推荐反馈"
+                }
+            recommendationFeedbackNotice = .success(reason.toast?.isEmpty == false ? reason.toast! : defaultToast)
+        } catch {
+            clearRecommendationUndo()
+            recommendationFeedbackNotice = .failure("推荐反馈失败：\(error.localizedDescription)")
+        }
+    }
+    func performFallbackVideoDislike(video: VideoItem) async {
+        guard mode == .recommend, !isSubmittingRecommendationFeedback, let aid = video.aid, aid > 0 else { return }
+        clearRecommendationUndo()
+        isSubmittingRecommendationFeedback = true
+        defer { isSubmittingRecommendationFeedback = false }
+        let accountIdentity = sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
         let feedIndex = videos.firstIndex { $0.id == video.id }
         let retainedIndex = retainedRecommendVideos.firstIndex { $0.id == video.id }
         let markerBeforeFeed = lastSeenMarkerIndex
         let markerBeforeRetained = retainedRecommendLastSeenMarkerIndex
         do {
-            try await pageCoordinator.api.submitRecommendationFeedback(metadata: metadata, kind: kind, reason: reason)
+            try await pageCoordinator.api.submitVideoDislike(aid: aid, cancel: false)
             guard
                 accountIdentity
                     == sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
@@ -409,16 +501,42 @@ private enum RecommendationUndoRecord {
             }
             retainedRecommendVideos.removeAll { $0.id == video.id }
             if mode == .recommend { pruneRecommendationFeed { $0.id == video.id } }
-            activeRecommendationUndo = .feedback(
-                video: video, metadata: metadata, kind: kind, reason: reason, feedIndex: feedIndex,
-                retainedIndex: retainedIndex, markerBeforeFeedRemoval: markerBeforeFeed,
-                markerBeforeRetainedRemoval: markerBeforeRetained, accountIdentity: accountIdentity)
+            activeRecommendationUndo = .fallbackDislike(
+                video: video, aid: aid, feedIndex: feedIndex, retainedIndex: retainedIndex,
+                markerBeforeFeedRemoval: markerBeforeFeed, markerBeforeRetainedRemoval: markerBeforeRetained,
+                accountIdentity: accountIdentity)
             canUndoRecommendationFeedback = true
-            recommendationFeedbackNotice = .success(reason.toast?.isEmpty == false ? reason.toast! : "已提交推荐反馈")
+            recommendationFeedbackNotice = .success("已点踩并减少类似推荐")
         } catch {
             clearRecommendationUndo()
-            recommendationFeedbackNotice = .failure("推荐反馈失败：\(error.localizedDescription)")
+            recommendationFeedbackNotice = .failure("推荐点踩失败：\(error.localizedDescription)")
         }
+    }
+    func hideRecommendationLocally(video: VideoItem) {
+        guard mode == .recommend, !isSubmittingRecommendationFeedback else { return }
+        clearRecommendationUndo()
+        let accountIdentity = sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
+        let feedIndex = videos.firstIndex { $0.id == video.id }
+        let retainedIndex = retainedRecommendVideos.firstIndex { $0.id == video.id }
+        let markerBeforeFeed = lastSeenMarkerIndex
+        let markerBeforeRetained = retainedRecommendLastSeenMarkerIndex
+        hiddenRecommendationIDs.insert(video.id)
+        libraryStore.hideHomeRecommendation(id: video.id, for: accountIdentity)
+        if !pendingColdStartFreshVideos.isEmpty { pendingColdStartFreshVideos.removeAll { $0.id == video.id } }
+        retainedRecommendLastSeenMarkerIndex = retainedRecommendLastSeenMarkerIndex.map { index in
+            retainedRecommendVideos.prefix(index).filter { $0.id != video.id }.count
+        }
+        retainedRecommendVideos.removeAll { $0.id == video.id }
+        if mode == .recommend { pruneRecommendationFeed { $0.id == video.id } }
+        activeRecommendationUndo = .localHide(
+            video: video, feedIndex: feedIndex, retainedIndex: retainedIndex,
+            markerBeforeFeedRemoval: markerBeforeFeed, markerBeforeRetainedRemoval: markerBeforeRetained,
+            accountIdentity: accountIdentity)
+        canUndoRecommendationFeedback = true
+        let needsAppLoginHint =
+            sessionStore.isLoggedIn && !libraryStore.guestModeEnabled && (sessionStore.accessKey?.isEmpty != false)
+        recommendationFeedbackNotice = .success(
+            needsAppLoginHint ? "已在本机隐藏（同步 B 站推荐反馈需短信/扫码登录）" : "已在本机隐藏该推荐")
     }
     func blockRecommendationUP(_ owner: VideoOwner, synchronize: Bool) async {
         guard mode == .recommend, owner.mid > 0, !isSubmittingRecommendationFeedback else { return }
@@ -459,11 +577,57 @@ private enum RecommendationUndoRecord {
         defer { isSubmittingRecommendationFeedback = false }
         switch undo {
         case .feedback(
-            let video, let metadata, let kind, let reason, let feedIndex, let retainedIndex, let markerBeforeFeed,
-            let markerBeforeRetained, let accountIdentity):
+            let video, let metadata, let kind, let reason, let appliedSoftFilter, let removedFeed, let removedRetained,
+            let markerBeforeFeed, let markerBeforeRetained, let accountIdentity):
             do {
                 try await pageCoordinator.api.submitRecommendationFeedback(
                     metadata: metadata, kind: kind, reason: reason, cancel: true)
+                if let appliedSoftFilter {
+                    switch appliedSoftFilter {
+                    case .uploader(let mid, _):
+                        libraryStore.removeSoftHiddenHomeRecommendationUploader(mid: mid, for: accountIdentity)
+                    case .region(let rid, _):
+                        libraryStore.removeSoftHiddenHomeRecommendationRegion(rid: rid, for: accountIdentity)
+                    }
+                }
+                libraryStore.unhideHomeRecommendation(id: video.id, for: accountIdentity)
+                guard
+                    accountIdentity
+                        == sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
+                else {
+                    clearRecommendationFeedbackNotice()
+                    return
+                }
+                reloadPersistedNegativeFeedbackState()
+                for entry in removedRetained.sorted(by: { $0.index < $1.index }) {
+                    restoreVideo(
+                        entry.video, at: entry.index,
+                        shiftsMarker: markerBeforeRetained.map { entry.index < $0 } ?? false,
+                        in: &retainedRecommendVideos, markerIndex: &retainedRecommendLastSeenMarkerIndex)
+                }
+                if mode == .recommend {
+                    var restored = videos
+                    var marker = lastSeenMarkerIndex
+                    for entry in removedFeed.sorted(by: { $0.index < $1.index }) {
+                        restoreVideo(
+                            entry.video, at: entry.index,
+                            shiftsMarker: markerBeforeFeed.map { entry.index < $0 } ?? false,
+                            in: &restored, markerIndex: &marker)
+                    }
+                    updateFeed(restored)
+                    updateLastSeenMarkerIndex(marker)
+                }
+                clearRecommendationFeedbackNotice()
+            } catch {
+                clearRecommendationUndo()
+                recommendationFeedbackNotice = .failure("撤销失败：\(error.localizedDescription)")
+            }
+        case .fallbackDislike(
+            let video, let aid, let feedIndex, let retainedIndex, let markerBeforeFeed, let markerBeforeRetained,
+            let accountIdentity):
+            do {
+                try await pageCoordinator.api.submitVideoDislike(aid: aid, cancel: true)
+                libraryStore.unhideHomeRecommendation(id: video.id, for: accountIdentity)
                 guard
                     accountIdentity
                         == sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
@@ -472,7 +636,6 @@ private enum RecommendationUndoRecord {
                     return
                 }
                 hiddenRecommendationIDs.remove(video.id)
-                libraryStore.unhideHomeRecommendation(id: video.id, for: accountIdentity)
                 restoreVideo(
                     video, at: retainedIndex,
                     shiftsMarker: retainedIndex.map { idx in markerBeforeRetained.map { idx < $0 } ?? false } ?? false,
@@ -492,6 +655,33 @@ private enum RecommendationUndoRecord {
                 clearRecommendationUndo()
                 recommendationFeedbackNotice = .failure("撤销失败：\(error.localizedDescription)")
             }
+        case .localHide(
+            let video, let feedIndex, let retainedIndex, let markerBeforeFeed, let markerBeforeRetained,
+            let accountIdentity):
+            libraryStore.unhideHomeRecommendation(id: video.id, for: accountIdentity)
+            guard
+                accountIdentity
+                    == sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
+            else {
+                clearRecommendationFeedbackNotice()
+                return
+            }
+            hiddenRecommendationIDs.remove(video.id)
+            restoreVideo(
+                video, at: retainedIndex,
+                shiftsMarker: retainedIndex.map { idx in markerBeforeRetained.map { idx < $0 } ?? false } ?? false,
+                in: &retainedRecommendVideos, markerIndex: &retainedRecommendLastSeenMarkerIndex)
+            if mode == .recommend {
+                var restored = videos
+                var marker = lastSeenMarkerIndex
+                restoreVideo(
+                    video, at: feedIndex,
+                    shiftsMarker: feedIndex.map { idx in markerBeforeFeed.map { idx < $0 } ?? false } ?? false,
+                    in: &restored, markerIndex: &marker)
+                updateFeed(restored)
+                updateLastSeenMarkerIndex(marker)
+            }
+            clearRecommendationFeedbackNotice()
         case .blockUP(
             let owner, let synchronizedRemote, let expectedMID, let removedFeed, let removedRetained,
             let markerBeforeFeed, let markerBeforeRetained):

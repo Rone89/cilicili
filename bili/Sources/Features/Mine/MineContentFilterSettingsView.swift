@@ -68,6 +68,7 @@ struct MineContentFilterSettingsView: View {
                     PlainSettingsNavigationRow(
                         title: "本地已屏蔽的 UP 主", subtitle: "\(libraryStore.blockedHomeRecommendationUPMIDs.count) 位 UP 主")
                 }
+                HomeNegativeFeedbackTempFilterRow(libraryStore: libraryStore, sessionStore: sessionStore)
                 MineSettingsMenuPicker(
                     "最短时长", get: { libraryStore.recommendMinimumDurationSeconds },
                     set: { libraryStore.setRecommendMinimumDurationSeconds($0) }
@@ -389,6 +390,49 @@ private struct AccountBlacklistSettingsView: View {
         } catch {
             if sessionStore.mainAccountMID == account { errorMessage = error.localizedDescription }
             removing = false
+        }
+    }
+}
+
+private struct HomeNegativeFeedbackTempFilterRow: View {
+    let libraryStore: LibraryStore
+    let sessionStore: SessionStore
+    @State private var showsClearConfirmation = false
+    @State private var revision = 0
+
+    private var accountIdentity: String {
+        sessionStore.recommendCacheIdentityKey(guestModeEnabled: libraryStore.guestModeEnabled)
+    }
+
+    var body: some View {
+        let _ = revision
+        let summary = libraryStore.homeNegativeFeedbackFilterSummary(for: accountIdentity)
+        let totalCount = summary.hiddenVideoCount + summary.softHiddenUploaderCount + summary.softHiddenRegionCount
+        let subtitle: String = {
+            guard totalCount > 0 else { return "暂无临时隐藏或软过滤记录" }
+            var parts: [String] = []
+            if summary.hiddenVideoCount > 0 { parts.append("已隐藏 \(summary.hiddenVideoCount) 条视频") }
+            if summary.softHiddenUploaderCount > 0 { parts.append("临时过滤 \(summary.softHiddenUploaderCount) 位 UP") }
+            if summary.softHiddenRegionCount > 0 { parts.append("临时过滤 \(summary.softHiddenRegionCount) 个分区") }
+            return parts.joined(separator: " · ")
+        }()
+        Button {
+            if totalCount > 0 { showsClearConfirmation = true }
+        } label: {
+            PlainSettingsNavigationRow(title: "不感兴趣临时过滤", subtitle: subtitle)
+        }
+        .buttonStyle(.plain)
+        .disabled(totalCount == 0)
+        .onReceive(libraryStore.homeNegativeFeedbackRevisionPublisher) { value in
+            revision = value
+        }
+        .confirmationDialog("清除不感兴趣临时过滤？", isPresented: $showsClearConfirmation, titleVisibility: .visible) {
+            Button("清除本账号临时过滤记录", role: .destructive) {
+                libraryStore.clearHomeNegativeFeedbackFilters(for: accountIdentity)
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("仅清除本机保存的不感兴趣隐藏记录与临时 UP/分区软过滤，不影响永久屏蔽的 UP 主和 B 站账号黑名单。")
         }
     }
 }

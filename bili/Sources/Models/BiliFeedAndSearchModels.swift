@@ -24,6 +24,11 @@ nonisolated struct RecommendationThreePoint: Codable, Hashable, Sendable {
     let reasons: [RecommendationFeedbackReason]?
 }
 
+nonisolated enum RecommendationFeedbackSoftFilterTarget: Equatable, Sendable {
+    case uploader(mid: Int64, name: String?)
+    case region(rid: Int, name: String?)
+}
+
 nonisolated struct HomeRecommendationFeedbackMetadata: Codable, Hashable, Sendable {
     let goto: String
     let targetID: Int
@@ -31,9 +36,10 @@ nonisolated struct HomeRecommendationFeedbackMetadata: Codable, Hashable, Sendab
     let upMID: Int?
     let rid: Int?
     let tagID: Int?
+    let regionName: String?
     init(
         goto: String, targetID: Int, threePointV2: [RecommendationThreePoint],
-        upMID: Int? = nil, rid: Int? = nil, tagID: Int? = nil
+        upMID: Int? = nil, rid: Int? = nil, tagID: Int? = nil, regionName: String? = nil
     ) {
         self.goto = goto
         self.targetID = targetID
@@ -41,6 +47,7 @@ nonisolated struct HomeRecommendationFeedbackMetadata: Codable, Hashable, Sendab
         self.upMID = upMID
         self.rid = rid
         self.tagID = tagID
+        self.regionName = regionName
     }
     func reasons(for kind: RecommendationFeedbackKind) -> [RecommendationFeedbackReason] {
         var seen = Set<Int>()
@@ -53,11 +60,58 @@ nonisolated struct HomeRecommendationFeedbackMetadata: Codable, Hashable, Sendab
 nonisolated enum HomeRecommendationFeedbackPolicy {
     static func isAvailable(mode: HomeFeedMode) -> Bool { mode == .recommend }
     static func filtered(_ videos: [VideoItem], blockedMIDs: Set<Int64>) -> [VideoItem] {
-        guard !blockedMIDs.isEmpty else { return videos }
+        filtered(videos, blockedMIDs: blockedMIDs, softHiddenUPMIDs: [], softHiddenRegionIDs: [])
+    }
+    static func filtered(
+        _ videos: [VideoItem], blockedMIDs: Set<Int64>, softHiddenUPMIDs: Set<Int64>, softHiddenRegionIDs: Set<Int>
+    ) -> [VideoItem] {
+        guard !blockedMIDs.isEmpty || !softHiddenUPMIDs.isEmpty || !softHiddenRegionIDs.isEmpty else { return videos }
         return videos.filter { video in
-            guard let mid = video.owner?.mid else { return true }
-            return !blockedMIDs.contains(Int64(mid))
+            if let mid = resolvedUploaderMID(for: video) {
+                if blockedMIDs.contains(mid) || softHiddenUPMIDs.contains(mid) { return false }
+            }
+            if !softHiddenRegionIDs.isEmpty, let rid = video.recommendationFeedback?.rid, rid > 0,
+                softHiddenRegionIDs.contains(rid)
+            {
+                return false
+            }
+            return true
         }
+    }
+    static func resolvedUploaderMID(for video: VideoItem) -> Int64? {
+        if let mid = video.owner?.mid, mid > 0 { return Int64(mid) }
+        if let mid = video.recommendationFeedback?.upMID, mid > 0 { return Int64(mid) }
+        return nil
+    }
+    static func softFilterTarget(
+        for reason: RecommendationFeedbackReason, video: VideoItem, metadata: HomeRecommendationFeedbackMetadata
+    ) -> RecommendationFeedbackSoftFilterTarget? {
+        guard let rawName = reason.name?.trimmingCharacters(in: .whitespacesAndNewlines), !rawName.isEmpty else {
+            return nil
+        }
+        let lower = rawName.lowercased()
+        let isUploaderReason =
+            lower.hasPrefix("up主:") || lower.hasPrefix("up主：") || lower.contains("不想看该up")
+            || lower.contains("不想看此up") || lower.contains("不想看这个up")
+        if isUploaderReason {
+            let mid = Int64(metadata.upMID ?? video.owner?.mid ?? 0)
+            guard mid > 0 else { return nil }
+            let name = video.owner?.name.trimmedNil ?? suffixAfterColon(in: rawName)
+            return .uploader(mid: mid, name: name)
+        }
+        let isRegionReason =
+            rawName.hasPrefix("分区:") || rawName.hasPrefix("分区：") || rawName.hasPrefix("频道:")
+            || rawName.hasPrefix("频道：") || rawName.contains("不想看该分区") || rawName.contains("不想看此分区")
+        if isRegionReason {
+            guard let rid = metadata.rid, rid > 0 else { return nil }
+            let name = metadata.regionName?.trimmedNil ?? suffixAfterColon(in: rawName)
+            return .region(rid: rid, name: name)
+        }
+        return nil
+    }
+    private static func suffixAfterColon(in value: String) -> String? {
+        guard let colon = value.firstIndex(where: { $0 == ":" || $0 == "：" }) else { return nil }
+        return String(value[value.index(after: colon)...]).trimmedNil
     }
 }
 
@@ -242,9 +296,10 @@ nonisolated struct RecommendFeedItem: Identifiable, Decodable, Hashable, Sendabl
                 ?? args?.upID.flatMap { $0 > 0 ? $0 : nil }
             let resolvedRID = args?.rid.flatMap { $0 > 0 ? $0 : nil }
             let resolvedTagID = args?.tid.flatMap { $0 > 0 ? $0 : nil }
+            let resolvedRegionName = args?.rname?.trimmedNil
             return HomeRecommendationFeedbackMetadata(
                 goto: target, targetID: id, threePointV2: points,
-                upMID: resolvedUPMID, rid: resolvedRID, tagID: resolvedTagID)
+                upMID: resolvedUPMID, rid: resolvedRID, tagID: resolvedTagID, regionName: resolvedRegionName)
         }()
         let reason = [
             recommendReason?.content, bottomRecommendReason?.content, topRecommendReason?.content,

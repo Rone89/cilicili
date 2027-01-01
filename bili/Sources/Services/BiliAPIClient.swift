@@ -195,6 +195,8 @@ actor BiliAPIClientState {
     private var riskControlTask: Task<Void, Never>?
     private var riskControlTaskID: UUID?
     private var activatedRiskControlKeys: Set<String> = []
+    private var appTokenRefreshTask: Task<Void, Never>?
+    private var appTokenRefreshTaskID: UUID?
     private var videoListTasks: [String: Task<[VideoItem], Error>] = [:]
     private var prewarmedHomeRecommend: PrewarmedHomeRecommendResult?
     private var foregroundClaimedPrewarmKeys: Set<String> = []
@@ -267,6 +269,20 @@ actor BiliAPIClientState {
         guard riskControlTaskID == id else { return }
         riskControlTask = nil
         riskControlTaskID = nil
+    }
+    func joinOrStartAppTokenRefreshTask(
+        id: UUID, factory: @Sendable () -> Task<Void, Never>
+    ) -> (task: Task<Void, Never>, isOwner: Bool) {
+        if let existing = appTokenRefreshTask { return (existing, false) }
+        let task = factory()
+        appTokenRefreshTask = task
+        appTokenRefreshTaskID = id
+        return (task, true)
+    }
+    func finishAppTokenRefreshTask(id: UUID) {
+        guard appTokenRefreshTaskID == id else { return }
+        appTokenRefreshTask = nil
+        appTokenRefreshTaskID = nil
     }
     func isRiskControlActivated(for key: String) -> Bool { activatedRiskControlKeys.contains(key) }
     func markRiskControlActivated(for key: String) { activatedRiskControlKeys.insert(key) }
@@ -655,7 +671,10 @@ nonisolated extension BiliAPIClient {
         }
         let riskControlTask: Task<Void, Never>? =
             shouldWarmRiskControl
-            ? Task { [self] in await self.ensureRiskControlSessionReady(force: false) }
+            ? Task { [self] in
+                await self.ensureRiskControlSessionReady(force: false)
+                await self.ensureAppAccessKeyFreshIfNeeded()
+            }
             : nil
         _ = try? await fetchNavUser()
         if await state.freshCachedWBIKeys() == nil { await prewarmPlaybackSigningKeys() }
@@ -864,6 +883,42 @@ nonisolated extension BiliAPIClient {
         for (key, value) in additionalHeaders { request.setValue(value, forHTTPHeaderField: key) }
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         let data = try await readData(for: request, priority: priority)
+        guard !data.isEmpty else { throw BiliAPIError.emptyData }
+        return try await Self.decode(data, priority: priority)
+    }
+    func postAppSignedForm<T: Decodable & Sendable>(
+        base: URL, path: String, query: [String: String] = [:], formFields: [String: String]? = nil,
+        userAgent: String, additionalHeaders: [String: String] = [:],
+        priority: Float = URLSessionTask.highPriority, retryPolicy: BiliNetworkRetryPolicy = .api
+    ) async throws -> T {
+        let url: URL
+        if let fastURL = Self.fastResolvedRequestURL(base: base, path: path, query: query) {
+            url = fastURL
+        } else {
+            guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
+                throw BiliAPIError.invalidURL
+            }
+            components.path = path
+            if !query.isEmpty {
+                components.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+            }
+            guard let resolved = components.url else { throw BiliAPIError.invalidURL }
+            url = resolved
+        }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.httpMethod = "POST"
+        request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        request.setValue(BiliURLSessionFactory.responseCompressionHeader, forHTTPHeaderField: "Accept-Encoding")
+        request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        request.setValue("no-cache", forHTTPHeaderField: "Pragma")
+        for (key, value) in additionalHeaders { request.setValue(value, forHTTPHeaderField: key) }
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        if let formFields {
+            request.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Self.formBody(from: formFields)
+        }
+        let (data, _) = try await data(for: request, priority: priority, retryPolicy: retryPolicy)
         guard !data.isEmpty else { throw BiliAPIError.emptyData }
         return try await Self.decode(data, priority: priority)
     }
