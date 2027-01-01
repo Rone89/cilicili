@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.2`（Build `1379`，领先 `origin/main` Build `1378` 未推送）
+- **仓库与分支**：https://github.com/Rone89/cilicili · `main` 当前本地版本 `2.3.2`（Build `1380`，领先 `origin/main` Build `1379` 未推送）
 - **最新已发布版本**：`2.3.2`（Build `1358`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.3.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`26.66 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`dbaebf9ecd7db78060bcd5dcc4bd4cc1be04b1dfb58bd91df0e8ac812346d6c3`）
 - **开发环境与约束**：
@@ -17,7 +17,16 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.3.2）
 
-### 清理 `iOS CI` 全量 `biliTests` 30 项失败：修复 5 处生产缺陷/iOS 26.5 兼容并同步 18 个测试文件（2027-01-02，2.3.2 Build 1379 · 本地 main，本地全通过待推送触发 CI）
+### 清除 `iOS CI` 剩余最后 4 项单测失败：播放器暂停 KVO 代次保护、iOS 26.5 搜索控制器失活与 2 处 CI 调度竞态（2027-01-02，2.3.2 Build 1380 · 本地 main，本地全通过待推送触发 CI）
+- **分支与基线**　在 `main`（功能提交 `4aec78dd`，接续 `2e755b61` Build `1379`）核查 Run `53163958427`（产物 `ios-test-log-unit-attempt-1`）：确认 Build `1379` 将 `biliTests` 失败数从 30 项收敛至仅剩 **4 项唯一失败**（另外 28 项修复均已在 Xcode 26.6 / iOS 26.5 / `iPhone 17` 通过），剩余 4 项分别为：① `DeterministicAVPlayerTransportTests.testQueuedPlayingObservationsCannotOverrideSynchronousPause`；② `RootTabBarVisibilityTests.testSearchTabPopRevealRunsAlongsideTransitionAndKeepsBottomSearchVisible`（切离搜索 Tab 后 `searchController.isActive` 仍为 `true`）；③ `AVPlayerStartupPathOptimizationExperimentTests.testStartupPackagePrebuildReturnsImmediatelyWhenWarmupWaitIsZero`（CI VM 调度延迟 0.794s 超出 250ms 阈值）；④ `DanmakuSynchronizedLayerTests.testDenseBurstPrewarmPreservesImminentCacheHitsAndCapsUrgentSyncRasterizationPerTick`（`denseItems[0]` 落缓存后仅等 120ms，CI VM 尚未光栅化完 `#1..#24`）。6 项构建配置同步递增至 `CURRENT_PROJECT_VERSION = 1380`、`MARKETING_VERSION = 2.3.2`，保持本地未推送。
+- **已实现**
+  - **播放器显式暂停 KVO 代次与回弹保护**（`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`、`AVPlayerHLSBridgeEngine+PlaybackAndSeeking.swift`、`AVPlayerHLSBridgeEngine+ObservationAndReadiness.swift`、`AVPlayerHLSBridgeEngine+RecoveryAndObservers.swift`）：引入 `playbackCommandGenerationLock`（`OSAllocatedUnfairLock<UInt64>`）与 `lastExplicitPauseAt` / `isWithinExplicitPauseKVOGrace`（350ms）；`play()` / `pause*()` / `stop()` / `resetPlaybackStateForPrepare` 递增命令代次，`timeControlStatus` 与 `rate` KVO 回调入队前抓取当前代次并在主线程校验，丢弃被新命令覆盖的陈旧任务；若显式暂停后 350ms 内 iOS 26.5 FigPlayer 异步回弹 `rate > 0` / `.playing`，立即补调 `player.rate = 0; player.pause()` 且不改写 `wantsPlayback` 或发布 `.playing`（不影响超过 350ms 后的外部恢复播放）。
+  - **iOS 26.5 切离搜索 Tab 残留 `UISearchController` 失活与防重入**（`bili/Sources/App/NativeBottomBarVisibility.swift`）：`reconcileSearchTabAuxiliaryVisibility` 改为合并遍历 `searchTabs.compactMap(\.viewController)` 与所有非选中 `tabBarController.viewControllers`，通过新增 `findSearchControllers(in:)` 递归查找导航栈与子控制器下的活跃 `UISearchController`，在 `UIView.performWithoutAnimation` 内同步 `resignFirstResponder()` + `isActive = false`（必要时 `dismiss(animated: false)`），并加装 `isReconcilingSearchTabAuxiliary` 防重入守卫；同时在 `NativeRootTabBarTransitionSource.Controller.update(...)` 与 `enforceHiddenTabBarIfNeeded()` 根页稳态无转场分支接入自愈，确保从搜索 Tab 切回首页时立即失活残留搜索框。
+  - **消除 2 处 CI 负载敏感竞态**（`biliTests/AVPlayerStartupPathOptimizationExperimentTests.swift`、`biliTests/DanmakuSynchronizedLayerTests.swift`）：`testStartupPackagePrebuildReturnsImmediatelyWhenWarmupWaitIsZero` 放宽零超时 `.deferred` 返回的 VM 墙钟上限至 `2s`；`testDenseBurstPrewarmPreservesImminentCacheHitsAndCapsUrgentSyncRasterizationPerTick` 改为等待 `denseItems[24]` 入缓存（上限 `5s`）并稳态 `250ms` 后再断言 `#0..#24` 未被远端预热挤出且总后台预热 `< 160`。
+- **已验证（静态红线与 `iPhone Duo` 模拟器 4 组全覆盖回归）**　`git diff --check` 通过、新增行 **0 处** tabBar 隐藏红线、6 处 `CURRENT_PROJECT_VERSION = 1380`、6 处 `MARKETING_VERSION = 2.3.2`、全部改动生产文件 **0 error / 0 warning**；共享缓存 `build/DerivedData/Xcode-27` 于 `iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）执行 `AVPlayerStartupPathOptimizationExperimentTests`、`DanmakuSynchronizedLayerTests/testDenseBurstPrewarmPreservesImminentCacheHitsAndCapsUrgentSyncRasterizationPerTick`、`DeterministicAVPlayerTransportTests` 与 `RootTabBarVisibilityTests`（日志 `/tmp/cilicili_1380_verify.log`，`** TEST SUCCEEDED **`）：**63 passed / 1 skipped（iPad 专用） / 0 failed**。
+- **待验证（云端 CI 复跑）**　待用户确认推送 `main` 至 `origin/main`，在 GitHub Actions `macos-26` 上验证完整 `unit`、`interaction-regression`、`ui-1..4` 与 `Xcode 26 unsigned Release`。
+
+### 清理 `iOS CI` 全量 `biliTests` 30 项失败：修复 5 处生产缺陷/iOS 26.5 兼容并同步 18 个测试文件（2027-01-02，2.3.2 Build 1379 · 已推送 origin/main）
 - **分支与基线**　在 `main`（功能提交 `e04d6e6a`，接续 `d3e7fbda` Build `1378`）核查 Run `53155250530`：确认 **`Xcode 26 unsigned Release` 已成功并产出未签名 IPA**，**`Unit tests first / Xcode 26 unit tests` 已 100% 编译通过并执行全量 `biliTests`**，共暴露 **30 项唯一失败用例**（17 项 iOS 26.5 / 27.1 必现缺陷或过期断言 + 13 项 iOS 26.5 / `iPhone 17` / CI 沙盒环境差异）。6 项构建配置同步递增至 `CURRENT_PROJECT_VERSION = 1379`、`MARKETING_VERSION = 2.3.2`，保持本地未推送。
 - **已实现（5 处生产修复 + 18 个测试文件同步）**
   - **iOS 26.5 `UITabBarController.tabs` 为空兼容**（`bili/Sources/App/NativeBottomBarVisibility.swift`）：iOS 26.5 上 `TabView(.tabBarOnly)` 填充 `tabBar.items`/`viewControllers` 但 `tabBarController.tabs` 为空；在 `syncTabBarInterfaceStyle(on:)` 与 `reconcileSearchTabAuxiliaryVisibility(on:expectingSearchTab:)` 补充 `tabBar.items`/`viewControllers` 回退路径，保持底栏标题/图标/无障碍标签及搜索态自愈生效，并消除 Swift 6.4 下 `tabIndex` 未使用告警。
