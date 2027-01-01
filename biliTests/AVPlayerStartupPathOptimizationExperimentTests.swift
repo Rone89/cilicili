@@ -257,20 +257,24 @@ final class AVPlayerStartupPathOptimizationExperimentTests: XCTestCase {
         let videoURL = URL(string: "https://example.test/long-video.m4s")!
         let audioURL = URL(string: "https://example.test/long-audio.m4s")!
         let segmentCount = 1200
-        let videoRefs = (0..<segmentCount).map { idx in
-            SIDXParser.Reference(
-                range: HTTPByteRange(start: Int64(1024 + idx * 4096), endInclusive: Int64(1024 + (idx + 1) * 4096 - 1)),
+        let videoRefs: [SIDXParser.Reference] = (0..<segmentCount).map { (idx: Int) in
+            let start = Int64(1024) + Int64(idx) * Int64(4096)
+            let endInclusive = start + Int64(4095)
+            return SIDXParser.Reference(
+                range: HTTPByteRange(start: start, endInclusive: endInclusive),
                 duration: 4.0,
-                startTime: Double(idx * 4),
-                startTimeTicks: UInt64(idx * 4000),
+                startTime: Double(idx) * 4.0,
+                startTimeTicks: UInt64(idx) * 4000,
                 timescale: 1000)
         }
-        let audioRefs = (0..<segmentCount).map { idx in
-            SIDXParser.Reference(
-                range: HTTPByteRange(start: Int64(512 + idx * 1024), endInclusive: Int64(512 + (idx + 1) * 1024 - 1)),
+        let audioRefs: [SIDXParser.Reference] = (0..<segmentCount).map { (idx: Int) in
+            let start = Int64(512) + Int64(idx) * Int64(1024)
+            let endInclusive = start + Int64(1023)
+            return SIDXParser.Reference(
+                range: HTTPByteRange(start: start, endInclusive: endInclusive),
                 duration: 4.0,
-                startTime: Double(idx * 4),
-                startTimeTicks: UInt64(idx * 4000),
+                startTime: Double(idx) * 4.0,
+                startTimeTicks: UInt64(idx) * 4000,
                 timescale: 1000)
         }
         let videoRendition = HLSRendition(
