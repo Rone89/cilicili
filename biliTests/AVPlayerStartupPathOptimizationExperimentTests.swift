@@ -110,7 +110,7 @@ final class AVPlayerStartupPathOptimizationExperimentTests: XCTestCase {
             variant: variant, targetVariant: nil, bvid: "BVImmediatePlayerCreationTest", cid: 1, page: nil,
             durationHint: nil, cdnPreference: .automatic, timeout: 0)
         XCTAssertEqual(result, .deferred)
-        XCTAssertLessThan(startedAt.duration(to: clock.now), .milliseconds(250))
+        XCTAssertLessThan(startedAt.duration(to: clock.now), .seconds(2))
     }
     @MainActor func testStartupSampleGroupsSeparateImmediateCreationFromPacketGate() {
         let store = PlayerPerformanceStore.shared

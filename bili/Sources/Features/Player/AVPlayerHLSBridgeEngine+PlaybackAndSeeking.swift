@@ -36,6 +36,8 @@ extension AVPlayerHLSBridgeEngine {
             && item.status == .readyToPlay && (player.rate > 0 || player.timeControlStatus == .playing)
             && !measuresResumeCommand
         wantsPlayback = true
+        lastExplicitPauseAt = nil
+        advancePlaybackCommandGeneration()
         hasObservedActivePlaybackForCurrentIntent = player.rate > 0 || player.timeControlStatus == .playing
         if alreadyPlayingForeground {
             applyTargetAudioState()
@@ -99,6 +101,8 @@ extension AVPlayerHLSBridgeEngine {
         guard !isStopped else { return }
         PlaybackHitchMonitor.shared.stop(owner: self)
         resetActivePlaybackIntentState()
+        lastExplicitPauseAt = CACurrentMediaTime()
+        advancePlaybackCommandGeneration()
         player.rate = 0
         player.pause()
         if deactivatesAudioSession { deactivateAudioSessionIfPossible() }
@@ -110,6 +114,8 @@ extension AVPlayerHLSBridgeEngine {
         #endif
         guard !isStopped else { return }
         resetActivePlaybackIntentState()
+        lastExplicitPauseAt = CACurrentMediaTime()
+        advancePlaybackCommandGeneration()
         player.rate = 0
         player.pause()
         player.cancelPendingPrerolls()
@@ -122,6 +128,8 @@ extension AVPlayerHLSBridgeEngine {
         #endif
         guard !isStopped else { return }
         resetActivePlaybackIntentState()
+        lastExplicitPauseAt = CACurrentMediaTime()
+        advancePlaybackCommandGeneration()
         player.rate = 0
         player.pause()
         cancelNavigationItemBuffering()
@@ -134,6 +142,8 @@ extension AVPlayerHLSBridgeEngine {
         #endif
         guard !isStopped else { return }
         resetActivePlaybackIntentState()
+        lastExplicitPauseAt = CACurrentMediaTime()
+        advancePlaybackCommandGeneration()
         silencePlayerImmediately()
         cancelNavigationItemBuffering()
         publishPlaybackState(.paused)
@@ -146,6 +156,8 @@ extension AVPlayerHLSBridgeEngine {
         PlaybackHitchMonitor.shared.setNetworkSnapshotProvider(nil)
         playbackGeneration &+= 1
         isStopped = true
+        lastExplicitPauseAt = nil
+        advancePlaybackCommandGeneration()
         isVideoSurfaceSuspendedForBackgroundPlayback = false
         resetActivePlaybackIntentState()
         pendingSurfaceDetachTask?.cancel()

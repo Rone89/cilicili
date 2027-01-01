@@ -7,6 +7,7 @@ import Network
 import OSLog
 import SwiftUI
 import UIKit
+import os
 
 @MainActor final class AVPlayerHLSBridgeEngine: PlayerRenderingEngine {
     static let interactiveSeekTolerance = CMTime(seconds: 0.35, preferredTimescale: 600)
@@ -85,6 +86,15 @@ import UIKit
     var lastRecordedAccessLogStallCount = 0
     var lastPlaybackFailureReason: HLSBridgeFailureReason?
     var playbackGeneration = 0
+    nonisolated let playbackCommandGenerationLock = OSAllocatedUnfairLock(initialState: UInt64(0))
+    var lastExplicitPauseAt: CFTimeInterval?
+    var isWithinExplicitPauseKVOGrace: Bool {
+        guard !wantsPlayback, let pausedAt = lastExplicitPauseAt else { return false }
+        return CACurrentMediaTime() - pausedAt < 0.35
+    }
+    func advancePlaybackCommandGeneration() {
+        playbackCommandGenerationLock.withLock { $0 &+= 1 }
+    }
     var playbackFailureRecoveryAttempts: [String: Int] = [:]
     var isPlaybackFailureRecoveryInProgress = false
     var isStopped = true
@@ -253,6 +263,8 @@ import UIKit
         let recoveryKey = playbackFailureRecoveryKey(for: source)
         if !isPlaybackFailureRecoveryInProgress { playbackFailureRecoveryAttempts[recoveryKey] = 0 }
         wantsPlayback = false
+        lastExplicitPauseAt = nil
+        advancePlaybackCommandGeneration()
         didReportFirstFrame = false
         didSeekDirectLiveHLS = false
         isStartupFastStartActive = false

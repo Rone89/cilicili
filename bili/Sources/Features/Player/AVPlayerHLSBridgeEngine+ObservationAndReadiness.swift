@@ -130,12 +130,18 @@ extension AVPlayerHLSBridgeEngine {
     func observePlayerState() {
         playerObservers = [player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
                 let status = player.timeControlStatus
+                let observedCommandGeneration = self?.playbackCommandGenerationLock.withLock { $0 }
                 #if DEBUG
                     let observedAt = CACurrentMediaTime()
                     let reason = player.reasonForWaitingToPlay?.rawValue
                 #endif
                 Task { @MainActor [weak self] in
                     guard let self, !self.isStopped, player.currentItem === self.playerItem else { return }
+                    if let observedCommandGeneration,
+                        self.playbackCommandGenerationLock.withLock({ $0 }) != observedCommandGeneration
+                    {
+                        return
+                    }
                     #if DEBUG
                         self.debugObserveRecoveryStatus(status, reason: reason, at: observedAt)
                     #endif
@@ -144,13 +150,24 @@ extension AVPlayerHLSBridgeEngine {
                     self.handleTimeControlStatus(player.timeControlStatus)
                 }
             }, player.observe(\.rate, options: [.new]) { [weak self] player, _ in
+                let observedCommandGeneration = self?.playbackCommandGenerationLock.withLock { $0 }
                 Task { @MainActor [weak self] in
                     guard let self, !self.isStopped, player.currentItem === self.playerItem else { return }
+                    if let observedCommandGeneration,
+                        self.playbackCommandGenerationLock.withLock({ $0 }) != observedCommandGeneration
+                    {
+                        return
+                    }
                     let rate = player.rate
                     let itemStatus = player.currentItem?.status
                     let timeControlStatus = player.timeControlStatus
                     let currentSeconds = player.currentTime().seconds
                     if rate > 0 {
+                        if self.isWithinExplicitPauseKVOGrace {
+                            player.rate = 0
+                            player.pause()
+                            return
+                        }
                         self.hasObservedActivePlaybackForCurrentIntent = true
                         self.cancelTerminalStallWatchdog()
                         self.updatePlaybackIntent(true)

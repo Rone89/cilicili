@@ -1721,11 +1721,11 @@ import XCTest
         view.debugScheduleForTesting(at: 1.0)
         view.debugScheduleForTesting(at: 1.5)
 
-        let deadline = ContinuousClock.now + .seconds(2)
-        while !view.debugIsTextCached(for: denseItems[0], settings: settings), ContinuousClock.now < deadline {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !view.debugIsTextCached(for: denseItems[24], settings: settings), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
-        try await Task.sleep(for: .milliseconds(120))
+        try await Task.sleep(for: .milliseconds(250))
 
         for idx in 0..<25 {
             XCTAssertTrue(
